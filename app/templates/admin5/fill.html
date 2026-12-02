@@ -1,0 +1,7 @@
+{% extends "admin5/_layout.html" %}{% import "_camp5.html" as cp with context %}{% import "admin5/_head.html" as hd with context %}
+{% block title %}{{ t('c5a.view_fill') }} · {{ cv.name }}{% endblock %}
+{% block content %}
+{{ hd.camp_head(cv, 'fill') }}
+{% if ft %}{{ cp.fill_table(ft, stage_choices, '/admin/campaigns/' ~ cv.id ~ '/fill', true, stage_title) }}
+{% else %}<p class="empty-inline">{{ t('c5a.stages_empty') }}</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,33 @@
+{#- Mon compte: assigned subjects are read-only; administrators manage them. -#}
+{%- set p = c5u_account_prefs(user, lang) if user else None %}
+{%- set project_subjects = r7b_account_projects(user, lang) if user and r7b_account_projects is defined else [] %}
+{% from "auth/_pw_rules.html" import pw_rules with context %}
+{% if p %}
+<link rel="stylesheet" href="/static/r5-user.css">
+<section class="card settings-section">
+  <header class="section-head"><h2>{{ t('c5u.prefs_h') }}</h2></header>
+  <form class="stack-form prefs-form" method="post" action="/account/preferences">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="prefs-subjects"><p class="flabel">{{ t('r7.account.subjects') }}</p>{% for project in project_subjects %}<div class="account-project-subjects"><strong>{{ project.name }}</strong><div class="prefs-subject-chips">{% for label in project.subjects %}<span class="badge neutral">{{ label }}</span>{% else %}<span class="muted">{{ t('r7.account.no_subjects') }}</span>{% endfor %}</div></div>{% else %}<div class="prefs-subject-chips"><span class="muted">{{ t('r7.account.no_subjects') }}</span></div>{% endfor %}<p class="hint">{{ t('r7c.user.subjects_hint') }}</p></div>
+    <div class="toggle-row prefs-toggle">
+      <div><div class="tr-title" id="anon-t">{{ t('c5u.prefs_anon') }}</div>
+      <p class="tr-text" id="anon-d">{{ t('c5u.prefs_anon_text', label=p.label) }}</p>
+      <p class="tr-text" id="anon-h">{{ t('c5u.prefs_anon_scope') }}</p></div>
+      <input type="checkbox" class="switch" role="switch" name="anonymous_default" value="1"{% if p.anonymous %} checked{% endif %} aria-labelledby="anon-t" aria-describedby="anon-d anon-h">
+    </div>
+    <div><button class="btn primary" type="submit">{{ t('form.save') }}</button></div>
+  </form>
+</section>
+{% endif %}
+{% if user and r7b_owner_password_missing is defined and r7b_owner_password_missing(user) %}
+<section class="card settings-section backup-password-card" id="backup-password">
+  <header class="section-head"><h2>{{ t('r7b.account.backup_heading') }}</h2><p class="section-sub">{{ t('r7b.account.backup_text') }}</p></header>
+  {% if request.query_params.get('backup') == 'invalid' %}<div class="alert danger" role="alert"><p>{{ t('r7b.account.backup_invalid') }}</p></div>{% endif %}
+  <form class="stack-form" method="post" action="/account/backup-password"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="fld"><label for="backup-password-field">{{ t('auth.field.new_password') }}</label><input id="backup-password-field" type="password" name="password" autocomplete="new-password" minlength="10" maxlength="128" aria-describedby="backup-password-rules" required></div>
+    {{ pw_rules('backup-password-rules') }}
+    <div class="fld"><label for="backup-confirm">{{ t('auth.field.confirm_new_password') }}</label><input id="backup-confirm" type="password" name="confirm" autocomplete="new-password" maxlength="128" required></div>
+    <div><button class="btn primary" type="submit">{{ t('r7b.account.set_password') }}</button></div>
+  </form>
+</section>
+{% endif %}

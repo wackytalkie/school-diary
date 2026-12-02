@@ -1,0 +1,9 @@
+{#- Diary invitation mail (mockup 5): package layout, diary wording, student label in bold. -#}
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{% if project_name is defined and project_name %}{{ t('r7b.invite.subject', project=project_name) }}{% else %}{{ t('auth.mail.invite.subject', site_name=site_name) }}{% endif %}{% endblock %}
+{% block preheader %}{% if project_name is defined and project_name %}{{ t('r7.mail.invitation_title', inviter=inviter, project=project_name, role=role_label) }}{% else %}{{ t('auth.mail.invite.heading', site_name=site_name) }}{% endif %}{% endblock %}
+{% block heading %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_heading.html" %}{% else %}{{ t('auth.mail.invite.heading', site_name=site_name) }}{% endif %}{% endblock %}
+{% block body %}{% if project_name is defined and project_name %}{{ t('r7b.invite.body', student=student_label, ttl=ttl_text) }}{% else %}{{ t('invite_mail.body_before') }}<strong>{{ student_label }}</strong>{{ t('invite_mail.body_after', ttl=ttl_text) }}{% endif %}{% endblock %}
+{% block before_button %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_details.html" %}{% endif %}{% include "auth/mail/_credentials.html" %}{% endblock %}
+{% block button %}{{ t('auth.mail.invite.button') }}{% endblock %}
+{% block footnote %}{% if project_name is defined and project_name %}{{ t('r7.mail.invite_ignore_project') }}{% else %}{{ t('auth.mail.invite.ignore', site_name=site_name) }}{% endif %}{% endblock %}

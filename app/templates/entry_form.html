@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{% if mode == 'edit' %}{{ t('form.title_edit') }}{% else %}{{ t('form.title_new') }}{% endif %}{% endblock %}
+{% block content %}
+{% set vals = values or {} %}
+{% set errs = errors or {} %}
+<div class="page-head stacked">
+  <h1>{% if mode == 'edit' %}{{ t('form.title_edit') }}{% else %}{{ t('form.title_new') }}{% endif %}</h1>
+  <p class="page-sub">{{ t('form.required_note') }}</p>
+</div>
+{% if preview_valid %}
+<div class="alert ok" role="status">
+  {{ ic.icon('check') }}
+  <div>
+    <p class="alert-title">{{ t('preview.valid_title') }}</p>
+    <p>{{ t('preview.valid_text') }}</p>
+  </div>
+</div>
+{% endif %}
+{% if errs %}
+<div class="alert danger" role="alert">
+  {{ ic.icon('alert') }}
+  <p class="alert-title">{{ t('form.has_errors') }}</p>
+</div>
+{% endif %}
+<form method="post" action="{% if mode == 'preview' %}/admin/questions/preview/frame{% elif mode == 'edit' %}/entries/{{ entry_id }}{% else %}/entries{% endif %}" class="entry-form" novalidate{% if mode == 'preview' %} target="_self"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for q in questions %}
+  {% set v = vals.get(q.id) %}
+  {% set err = errs.get(q.id) %}
+  {% set req_mark %}{% if q.required %}<abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}{% endset %}
+  {% set none_checked = v is none or v == '' %}
+  <div class="field card q-{{ q.type }}{% if err %} has-error{% endif %}">
+    {% if q.type == 'text' %}
+      <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req_mark }}</label>
+      <textarea id="q-{{ q.id }}" name="{{ q.id }}" rows="4"
+        {% if q.max_length %}maxlength="{{ q.max_length }}"{% endif %}
+        aria-describedby="q-{{ q.id }}-hint{% if err %} q-{{ q.id }}-err{% endif %}"
+        {% if q.required %}aria-required="true"{% endif %}
+        {% if err %}aria-invalid="true"{% endif %}>{{ v if v is not none else '' }}</textarea>
+      <p class="hint counter" id="q-{{ q.id }}-hint">{% if q.max_length %}{{ t('form.max_length', n=q.max_length) }}{% endif %}</p>
+    {% else %}
+      <fieldset{% if err %} aria-describedby="q-{{ q.id }}-err"{% endif %}>
+        <legend class="q-label">{{ q.label }}{{ req_mark }}</legend>
+        {% if q.type == 'scale' %}
+          <div class="scale">
+            <div class="segmented scale-seg">
+            {% for n in range(q.min, q.max + 1) %}
+              <input type="radio" name="{{ q.id }}" value="{{ n }}" id="q-{{ q.id }}-{{ n }}" class="seg-input"{% if v is not none and v|string == n|string %} checked{% endif %}>
+              <label class="seg" for="q-{{ q.id }}-{{ n }}">{{ n }}{% if loop.first and q.min_label %}<span class="visually-hidden"> — {{ q.min_label }}</span>{% elif loop.last and q.max_label %}<span class="visually-hidden"> — {{ q.max_label }}</span>{% endif %}</label>
+            {% endfor %}
+            </div>
+            {% if q.min_label or q.max_label %}
+            <div class="scale-ends" aria-hidden="true"><span>{{ q.min_label }}</span><span>{{ q.max_label }}</span></div>
+            {% endif %}
+          </div>
+        {% elif q.type == 'yesno' %}
+          <div class="segmented yesno-seg">
+            <input type="radio" name="{{ q.id }}" value="yes" id="q-{{ q.id }}-yes" class="seg-input"{% if v == 'yes' or v is sameas true %} checked{% endif %}>
+            <label class="seg" for="q-{{ q.id }}-yes">{{ t('answer.yes') }}</label>
+            <input type="radio" name="{{ q.id }}" value="no" id="q-{{ q.id }}-no" class="seg-input"{% if v == 'no' or v is sameas false %} checked{% endif %}>
+            <label class="seg" for="q-{{ q.id }}-no">{{ t('answer.no') }}</label>
+          </div>
+        {% elif q.type == 'choice' %}
+          <div class="choice-list">
+          {% for o in q.options %}
+            <input type="radio" name="{{ q.id }}" value="{{ o.id }}" id="q-{{ q.id }}-o{{ loop.index }}" class="choice-input"{% if v == o.id %} checked{% endif %}>
+            <label class="choice-card" for="q-{{ q.id }}-o{{ loop.index }}"><span class="radio-dot" aria-hidden="true"></span><span>{{ o.label }}</span></label>
+          {% endfor %}
+          </div>
+        {% endif %}
+        {% if not q.required %}
+        <div class="no-answer">
+          <input type="radio" name="{{ q.id }}" value="" id="q-{{ q.id }}-none" class="choice-input"{% if none_checked %} checked{% endif %}>
+          <label class="chip-radio" for="q-{{ q.id }}-none"><span class="radio-dot" aria-hidden="true"></span>{{ t('form.no_answer') }}</label>
+        </div>
+        {% endif %}
+      </fieldset>
+    {% endif %}
+    {% if err %}
+    <p class="error" id="q-{{ q.id }}-err">{{ ic.icon('alert') }}{% set err_key = 'error.' ~ err %}{{ t(err_key) }}</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <div class="form-actions">
+    <button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button>
+    {% if mode == 'preview' %}
+    <a class="btn secondary" href="/admin/questions/preview/frame" target="_self">{{ t('preview.reset') }}</a>
+    {% else %}
+    <a class="btn secondary" href="/entries">{{ t('form.cancel') }}</a>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

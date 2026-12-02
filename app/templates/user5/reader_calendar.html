@@ -1,0 +1,58 @@
+{#- Reader "Calendrier" (mockups 40, 42–45, 64): timeline + Remplissage, read-only, campaign switcher.
+    Desktop and mobile timelines are both rendered and switched by CSS (no JS). -#}
+{% extends "user5/_layout.html" %}
+{% import "_icons.html" as ic %}
+{% import "_viz.html" as viz with context %}
+{% import "_camp5.html" as cp with context %}
+{% import "user5/_reader.html" as rd with context %}
+{% macro reader_cell(cell) -%}
+{%- if cell.state == 'filled' %}<span class="fcell filled">{{ ic.icon('check') }}{{ cell.when_text[:5] }}</span>
+{%- elif cell.state == 'late' %}<span class="fcell late">{{ t('r7.fill.state_late') }}</span>
+{%- elif cell.state == 'missed' %}<span class="fcell missed">{{ t('tl.missed') }}</span>
+{%- elif cell.state == 'open' %}<span class="fcell open">{{ t('c5a.fc_open') }}</span>
+{%- elif cell.state == 'upcoming' %}<span class="fcell upcoming">{{ t('tl.upcoming') }}</span>
+{%- elif cell.state == 'no_lesson' %}<span class="fcell nc">{{ t('r7.fill.state_no_lesson') }}</span>
+{%- elif cell.state in ('vac', 'ferie') %}<span class="fcell off">{{ t('c6a.fc_' ~ cell.state) }}</span>
+{%- elif cell.state == 'absent' %}<span class="fcell absent">{{ t('c6a.fc_absent') }}</span>
+{%- elif cell.state == 'count' %}<span class="fcell {{ 'filled' if cell.count else 'nc' }}">{{ cell.count }}</span>
+{%- else %}<span class="fcell nc" aria-label="{{ t('tl.nc') }}">—</span>{% endif -%}
+{%- endmacro %}
+{% macro reader_fill_table(ft) %}
+<div class="table-card card"><div class="table-wrap"><table class="data fill reader7-fill">
+  <caption class="visually-hidden">{{ t('c5a.fill_caption', stage=stage_title) }}</caption>
+  <thead><tr><th scope="col">{{ t('c5a.fill_person') }}</th>{% for p in ft.periods %}<th scope="col" class="per{% if p.current %} cur{% endif %}">{{ p.start.strftime('%d.%m') }}<span class="d">{{ t('weekday.' ~ p.start.weekday()) }}</span></th>{% endfor %}<th scope="col" class="num">{{ t('c5a.fill_total') }}</th></tr></thead>
+  <tbody>{% for row in ft.rows %}<tr><th scope="row"><div class="person"><span class="avatar {{ row.kind }}" aria-hidden="true">{% if row.kind == 'anon' %}{{ ic.icon('eye-off') }}{% elif row.kind == 'student' %}É{% else %}{{ row.name[:1] }}{% endif %}</span><span><span class="person-name">{{ row.name }}</span>{% if row.subject_label %}<span class="person-subject">{{ row.subject_label }}</span>{% endif %}</span></div></th>{% for cell in row.cells %}<td class="fc{% if ft.periods[loop.index0].current %} cur{% endif %}">{{ reader_cell(cell) }}</td>{% endfor %}<td class="num"><span class="tot">{{ row.done }}{% if row.due is not none %}<span class="muted"> / {{ row.due }}</span>{% endif %}</span></td></tr>{% else %}<tr><td colspan="{{ ft.periods|length + 2 }}" class="muted">{{ t('c5a.fill_empty') }}</td></tr>{% endfor %}</tbody>
+  <tfoot><tr><td>{{ t(ft.footer_label_key) if ft.footer_label_key else t('c5a.fill_per_period') }}</td>{% for p in ft.periods %}<td>{% if p.future %}—{% elif p.off %}{{ t('c6a.foot_opt', n=p.done) }}{% else %}{{ p.done }} / {{ p.n }}{% endif %}</td>{% endfor %}<td><span class="tot">{{ ft.done if ft.done is not none else ft.rows|sum(attribute='done') }}{% if ft.due is not none %}<span class="muted"> / {{ ft.due }}</span>{% endif %}</span></td></tr></tfoot>
+</table></div></div><ul class="viz-legend fill-legend" aria-label="{{ t('c5a.legend') }}"><li><span class="fcell filled sm">✓</span>{{ t('tl.filled') }}</li><li><span class="fcell late sm">!</span>{{ t('r7.fill.state_late') }}</li><li><span class="fcell missed sm">&nbsp;</span>{{ t('tl.missed') }}</li><li><span class="fcell open sm">&nbsp;</span>{{ t('tl.open') }}</li><li><span class="fcell upcoming sm">&nbsp;</span>{{ t('tl.upcoming') }}</li><li><span class="fcell off sm">&nbsp;</span>{{ t('c6a.lg_vac_short') }}</li><li><span class="fcell absent sm">&nbsp;</span>{{ t('c6a.lg_absent_short') }}</li><li><span class="fcell nc sm">—</span>{{ t('r7.fill.state_no_lesson') }}</li></ul>
+{% endmacro %}
+{% block title %}{{ t('c5u.r_tab_calendar') }}{% endblock %}
+{% block content %}
+{% if c is none %}{{ rd.no_campaign(t('c5u.r_tab_calendar')) }}{% else %}
+<div class="page-head">
+  <div><div class="title-row"><h1>{{ cm.name }}</h1>{{ cp.status_badge(cm.status) }}</div>
+  <p class="meta-line"><span class="tnum">{{ cm.dates }}</span><span class="sep">·</span><span>{{ cm.nstages }}</span>{{ rd.ro_note() }}</p></div>
+  {{ rd.camp_switch('/reader/calendar', c.id) }}
+</div>
+<section class="card card-pad r5-desk" aria-labelledby="tl-h">
+  <header class="card-head"><div><h2 id="tl-h">{{ t('c5u.tl_h') }}</h2></div></header>
+  {{ viz.timeline(tl, id='tl') }}
+  {{ viz.legend_tl() }}
+</section>
+<section class="card card-pad r5-mob" aria-labelledby="tl-m-h">
+  <header class="card-head"><div><h2 id="tl-m-h">{{ t('c5u.tl_h') }}</h2><p class="section-sub">{{ t('c5u.tl_mobile') }}</p></div></header>
+  <ol class="reader7-mobile-timeline">{% for item in tl.mobile_stages %}<li><span class="tl-mobile-dot {{ item.state }}" aria-hidden="true"></span><div><strong>{{ item.title }}</strong><span>{{ item.dates }}</span></div><span class="badge neutral">{{ t('per.' ~ item.periodicity) }}</span></li>{% endfor %}</ol>
+  {% if tl.mobile_offdays %}<ul class="reader7-mobile-offdays">{% for item in tl.mobile_offdays %}<li><strong>{{ t(item.label_key) if item.label_key else item.label }}</strong><span>{{ item.dates }}</span></li>{% endfor %}</ul>{% endif %}
+  {{ viz.legend_tl() }}
+</section>
+<h2 class="r5-sub-h">{{ t('c5u.r_fill_h') }}</h2>
+{% if ft %}
+<form class="card toolbar r5-stage-filter" method="get" action="/reader/calendar">
+  <input type="hidden" name="{{ 'project' if scoped_project else 'campaign' }}" value="{{ c.id }}">
+  <div class="fld"><label for="f-stage">{{ t('r7c.user.questionnaire') }}</label><select id="f-stage" name="stage">{% for sid, label in stage_choices %}<option value="{{ sid }}"{% if sid == ft.stage.id %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  {% if ft.custom %}<div class="fld"><label for="f-window">{{ t('r7c.user.weeks') }}</label><select id="f-window" name="window">{% for window in ft.windows %}<option value="{{ window.key }}"{% if window.key == ft.window.key %} selected{% endif %}>{{ window.label }}</option>{% endfor %}</select></div>{% endif %}
+  <div class="fld-actions"><button class="btn primary" type="submit">{{ ic.icon('filter') }}{{ t('c5u.r_show') }}</button></div>
+</form>
+{{ reader_fill_table(ft) }}
+{% endif %}
+{% endif %}
+{% endblock %}

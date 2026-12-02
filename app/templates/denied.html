@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ t('denied.title') }}{% endblock %}
+{% block main_class %}main-narrow{% endblock %}
+{% block content %}
+<section class="card status-card">
+  <span class="confirm-icon danger">{{ ic.icon('lock') }}</span>
+  <h1>{{ t('denied.title') }}</h1>
+  <p class="status-text" role="alert">{% set reason_key = 'denied.' ~ reason %}{{ t(reason_key) }}</p>
+  <a class="btn secondary" href="/">{{ t('denied.home') }}</a>
+</section>
+{% endblock %}

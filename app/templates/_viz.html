@@ -1,0 +1,141 @@
+{# Round 5 shared SVG macros (owner: admin agent B; used by reader pages too). Server-side SVG, no JS (CSP self).
+   Geometry from app/charts.py; colours only via CSS classes (static/r5-common.css). Import WITH context (uses t). #}
+{% macro check_path(x, y, s=1) -%}<path class="tl-check" d="M{{ x - 4*s }},{{ y }} l{{ 3*s }},{{ 3*s }} l{{ 5*s }},{{ -6*s }}"/>{%- endmacro %}
+
+{% macro timeline(tl, id='tl', title=None) %}
+<div class="viz-scroll">
+<svg class="viz tl" viewBox="0 0 {{ tl.width }} {{ tl.height }}" width="{{ tl.width }}" height="{{ tl.height }}" role="img" aria-labelledby="{{ id }}-t {{ id }}-d">
+  <title id="{{ id }}-t">{{ title or t('c5a.tl_title') }}</title>
+  <desc id="{{ id }}-d">{{ t('c5a.tl_desc') }}</desc>
+  {{ hatch_defs() }}
+  {# month row #}
+  {% for m in tl.months %}
+  <text class="tl-month" x="{{ m.x + 4 }}" y="{{ tl.y_month }}">{{ m.label }}</text>
+  <line class="tl-month-sep" x1="{{ m.x }}" x2="{{ m.x }}" y1="0" y2="{{ tl.y_week + 6 }}"/>
+  {% endfor %}
+  {# week ticks (Mondays) #}
+  {% for w in tl.weeks %}
+  <line class="tl-grid" x1="{{ w.x }}" x2="{{ w.x }}" y1="{{ tl.y_week + 6 }}" y2="{{ tl.height }}"/>
+  <text class="tl-week" x="{{ w.x + 3 }}" y="{{ tl.y_week }}">{{ w.label }}</text>
+  {% endfor %}
+  {#- R6: school holidays / public holidays / absences (hatched / dotted, behind everything) and the cancellation #}
+  {% for h in tl.holidays or [] %}<g class="tl-hol {{ h.kind }}"><title>{{ h.label }}</title><rect x="{{ h.x }}" y="{{ tl.y_week + 8 }}" width="{{ h.w }}" height="{{ tl.y_flag - tl.y_week - 8 }}"/></g>{% if h.kind in ('vac', 'absent') and h.w > 40 and not (tl.cancel and h.x + h.w > tl.cancel.x) %}<text class="tl-hol-label{% if h.kind == 'absent' %} abs{% endif %}" x="{{ h.x + h.w / 2 }}" y="{{ tl.y_people - 16 }}" text-anchor="middle">{{ h.short or h.label }}</text>{% endif %}{% endfor %}
+  {% if tl.cancel %}<g class="tl-cancel"><rect x="{{ tl.cancel.x }}" y="{{ tl.y_week + 8 }}" width="{{ tl.cancel.w }}" height="{{ tl.height - tl.y_week - 8 }}"/><text x="{{ tl.cancel.x + 8 }}" y="{{ tl.y_people - 16 }}">{{ tl.cancel.label }}</text></g>{% endif %}
+  {# stages #}
+  {% if tl.stages %}<text class="tl-section" x="0" y="{{ tl.stages[0].y + 17 }}">{{ t('c5a.tl_stages') }}</text>{% endif %}
+  {% for s in tl.stages %}
+  <g class="tl-stage {{ s.state }}">
+    <title>{{ s.title }}</title>
+    <rect x="{{ s.x + 1 }}" y="{{ s.y }}" width="{{ s.w - 2 }}" height="{{ s.h }}" rx="6"/>
+    {% for t in s.ticks %}<line class="tl-tick" x1="{{ t }}" x2="{{ t }}" y1="{{ s.y + 6 }}" y2="{{ s.y + s.h - 6 }}"/>{% endfor %}
+    <text x="{{ s.x + 10 }}" y="{{ s.y + 17 }}">{{ s.name }}{% if s.w > 260 %}<tspan class="tl-stage-meta" dx="8">{{ s.per }}</tspan>{% endif %}</text>
+  </g>
+  {% endfor %}
+  {# teachers #}
+  <line class="tl-divider" x1="0" x2="{{ tl.right }}" y1="{{ tl.y_people - 10 }}" y2="{{ tl.y_people - 10 }}"/>
+  {% for r in tl.rows %}
+  <text class="tl-person" x="0" y="{{ r.y + 17 }}">{{ r.name }}</text>
+  {% for l in r.lines %}<line class="tl-nc" x1="{{ l.x1 }}" x2="{{ l.x2 }}" y1="{{ l.y }}" y2="{{ l.y }}"><title>{{ l.title }}</title></line>{% endfor %}
+  {% for c in r.cells %}
+  <g class="tl-cell {{ c.state }}"><title>{{ c.title }}</title>
+    <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}" rx="4"/>
+    {% if c.state == 'filled' and c.w >= 14 %}{{ check_path(c.x + c.w/2, c.y + c.h/2 - 1) }}{% endif %}
+  </g>
+  {% endfor %}
+  {% endfor %}
+  {# today #}
+  {% if tl.today_x %}
+  <line class="tl-today" x1="{{ tl.today_x }}" x2="{{ tl.today_x }}" y1="{{ tl.y_week + 8 }}" y2="{{ tl.y_flag }}"/>
+  <g class="tl-today-flag"><rect x="{{ tl.today_x - 56 }}" y="{{ tl.y_flag }}" width="112" height="20" rx="10"/><text x="{{ tl.today_x }}" y="{{ tl.y_flag + 14 }}" text-anchor="middle">{{ tl.today_label }}</text></g>
+  {% endif %}
+</svg>
+</div>
+{% endmacro %}
+
+{#- R6: hatch (holidays) and dot (absences) patterns, referenced by CSS fill: url(#r6-hatch) / url(#r6-dots) #}
+{% macro hatch_defs() -%}
+<defs><pattern id="r6-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="r6-hatch-bg" width="6" height="6"/><line class="r6-hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern><pattern id="r6-dots" width="6" height="6" patternUnits="userSpaceOnUse"><rect class="r6-dots-bg" width="6" height="6"/><circle class="r6-dots-dot" cx="3" cy="3" r="1.1"/></pattern></defs>
+{%- endmacro %}
+
+{% macro legend_tl() %}
+<ul class="viz-legend" aria-label="{{ t('c5a.legend') }}">
+  <li><span class="lg-cell filled">{{ check_svg() }}</span>{{ t('tl.filled') }}</li>
+  <li><span class="lg-cell missed"></span>{{ t('tl.missed') }}</li>
+  <li><span class="lg-cell open"></span>{{ t('tl.open') }}</li>
+  <li><span class="lg-cell upcoming"></span>{{ t('tl.upcoming') }}</li>
+  <li><span class="lg-nc"></span>{{ t('tl.nc') }}</li>
+  <li><span class="lg-cell vac"></span>{{ t('c6a.lg_vac') }}</li>
+  <li><span class="lg-cell absent"></span>{{ t('c6a.lg_absent') }}</li>
+  <li><span class="lg-today"></span>{{ t('c5a.tl_today') }}</li>
+</ul>
+{% endmacro %}
+{% macro check_svg() -%}<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{%- endmacro %}
+
+{# ---------- shared chart frame ---------- #}
+{% macro frame(c) %}
+  {% for g in c.grid %}
+  <line class="viz-grid{% if loop.first %} base{% endif %}" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ g.y }}" y2="{{ g.y }}"/>
+  <text class="viz-ylabel" x="{{ c.left - 8 }}" y="{{ g.y + 4 }}" text-anchor="end">{{ g.label }}</text>
+  {% endfor %}
+  {% for s in c.seps %}<line class="viz-sep" x1="{{ s.x }}" x2="{{ s.x }}" y1="8" y2="{{ c.bottom + 40 }}"/>{% endfor %}
+  {% for s in c.stage_labels %}<text class="viz-stage" x="{{ s.x }}" y="16">{% if s.name != s.full %}<title>{{ s.full }}</title>{% endif %}{{ s.name }}</text>{% endfor %}
+  {% for sl in c.slots %}
+  {% if sl.label %}<text class="viz-xlabel{% if sl.future %} future{% endif %}{% if sl.current %} current{% endif %}" x="{{ sl.cx }}" y="{{ c.bottom + 18 }}" text-anchor="middle">{{ sl.label }}</text>{% endif %}
+  {% if c.hide_n %}{% if sl.current %}<text class="viz-xsub" x="{{ sl.cx }}" y="{{ c.bottom + 32 }}" text-anchor="middle">{{ t('viz.today') }}</text>{% endif %}
+  {% else %}<text class="viz-xsub" x="{{ sl.cx }}" y="{{ c.bottom + 32 }}" text-anchor="middle">{% if sl.n %}{{ t('viz.n', n=sl.n) }}{% elif sl.future %}{{ t('viz.future') }}{% elif sl.off %}{{ t('c6a.x_vac') }}{% else %}—{% endif %}</text>{% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% macro chart(c, id, title, desc) %}
+{% if c.truncated %}<p class="hint viz-trunc">{{ t('c5a.viz_truncated', date=c.first_shown.strftime('%d.%m.%Y')) }}</p>{% endif %}
+<svg class="viz chart" viewBox="0 0 {{ c.width }} {{ c.height }}" width="{{ c.width }}" height="{{ c.height }}" role="img" aria-labelledby="{{ id }}-t {{ id }}-d">
+  <title id="{{ id }}-t">{{ title }}</title>
+  <desc id="{{ id }}-d">{{ desc }}</desc>
+  {% if c.holidays %}{{ hatch_defs() }}{% endif %}
+  {% for h in c.holidays or [] %}<g class="viz-hol"><title>{{ t('c6a.hol_optional', label=h.label) }}</title><rect x="{{ h.x }}" y="{{ c.top - 12 }}" width="{{ h.w }}" height="{{ c.bottom - c.top + 12 }}"/></g><text class="viz-hol-label" x="{{ h.x + h.w / 2 }}" y="{{ c.top - 2 }}" text-anchor="middle">{{ h.short or h.label }}</text>{% endfor %}
+  {{ frame(c) }}
+  {% if c.kind == 'line' %}
+    {% for b in c.bands %}<polygon class="viz-band" points="{{ b }}"/>{% endfor %}
+    {% for b in c.singles %}<rect class="viz-band" x="{{ b.x }}" y="{{ b.y }}" width="12" height="{{ b.h }}" rx="6"/>{% endfor %}
+    {% for p in c.paths %}<path class="viz-line" d="{{ p }}"/>{% endfor %}
+    {% if c.s2 %}
+    {% for p in c.s2.paths %}<path class="viz-line2" d="{{ p }}"/>{% endfor %}
+    {% for p in c.s2.pts %}<g class="viz-pt2{% if p.current %} current{% endif %}"><title>{{ p.title }}</title><rect class="viz-hit" x="{{ p.x - 12 }}" y="{{ p.y - 12 }}" width="24" height="24"/><rect x="{{ p.x - 5 }}" y="{{ p.y - 5 }}" width="10" height="10" rx="1.5"/></g>
+    <text class="viz-value2" x="{{ p.x + 8 }}" y="{{ p.y + 17 }}">{{ p.mean }}</text>{% endfor %}
+    {% endif %}
+    {% if c.s3 %}
+    {% for p in c.s3.paths %}<path class="viz-line3" d="{{ p }}"/>{% endfor %}
+    {% for p in c.s3.pts %}<g class="viz-pt3{% if p.current %} current{% endif %}"><title>{{ p.title }}</title><rect class="viz-hit" x="{{ p.x - 12 }}" y="{{ p.y - 12 }}" width="24" height="24"/><path d="M{{ p.x }},{{ p.y - 6.5 }} L{{ p.x + 6 }},{{ p.y + 4.5 }} L{{ p.x - 6 }},{{ p.y + 4.5 }} Z"/></g>
+    <text class="viz-value3" x="{{ p.x - 8 }}" y="{{ p.y + 18 }}" text-anchor="end">{{ p.mean }}</text>{% endfor %}
+    {% endif %}
+    {% for p in c.pts %}
+    <g class="viz-pt{% if p.current %} current{% endif %}"><title>{{ p.title }}</title>
+      <circle class="viz-hit" cx="{{ p.x }}" cy="{{ p.y }}" r="14"/>
+      <circle cx="{{ p.x }}" cy="{{ p.y }}" r="5"/>
+    </g>
+    <text class="viz-value" x="{{ p.x }}" y="{{ p.ymax - 8 }}" text-anchor="middle">{{ p.mean }}</text>
+    {% endfor %}
+  {% elif c.kind == 'bar' %}
+    {% for b in c.bars %}
+    <g class="viz-bar{% if b.current %} current{% endif %}"><title>{{ b.title }}</title>
+      <path d="M{{ b.x }},{{ b.y + b.h }} V{{ b.y + 4 }} q0,-4 4,-4 H{{ b.x + b.w - 4 }} q4,0 4,4 V{{ b.y + b.h }} Z"/>
+    </g>
+    <text class="viz-value" x="{{ b.cx }}" y="{{ b.y - 6 }}" text-anchor="middle">{{ b.label }}</text>
+    {% endfor %}
+  {% elif c.kind == 'gbar' %}
+    {% for b in c.gbars %}<g class="viz-gbar {{ b.cls }}{% if b.current %} current{% endif %}"><title>{{ b.title }}</title><rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="2"/></g>
+    <text class="viz-mini" x="{{ b.cx }}" y="{{ b.y - 4 }}" text-anchor="middle">{{ b.label }}</text>{% endfor %}
+  {% elif c.kind == 'multi' %}
+    {% for r in c.rows %}
+    <text class="viz-rowlabel" x="0" y="{{ r.base - 6 }}">{{ r.label }}</text>
+    <line class="viz-grid base" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ r.base }}" y2="{{ r.base }}"/>
+    {% for b in r.bars %}<g class="viz-bar{% if b.current %} current{% endif %}{% if b.zero %} zero{% endif %}"><title>{{ b.title }}</title><rect x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}" rx="3"/></g>
+    <text class="viz-mini" x="{{ b.cx + b.w/2 + 4 }}" y="{{ r.base - 4 }}">{{ b.label }}</text>{% endfor %}
+    {% endfor %}
+  {% elif c.kind == 'stack' %}
+    {% for col in c.cols %}{% for s in col.segs %}
+    <g class="viz-seg {{ s.cls }}{% if col.current %} current{% endif %}"><title>{{ s.title }}</title><rect x="{{ col.x }}" y="{{ s.y }}" width="{{ col.w }}" height="{{ s.h }}" rx="2"/></g>
+    {% endfor %}{% endfor %}
+  {% endif %}
+</svg>
+{% endmacro %}

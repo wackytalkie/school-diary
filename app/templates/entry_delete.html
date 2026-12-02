@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% import "_ui.html" as ui with context %}
+{% block title %}{{ t('delete.title') }}{% endblock %}
+{% block content %}
+<section class="card confirm">
+  <div class="confirm-head">
+    <span class="confirm-icon danger">{{ ic.icon('trash') }}</span>
+    <div>
+      <h1>{{ t('delete.title') }}</h1>
+      <p class="lead-muted">{{ t('delete.text') }}</p>
+    </div>
+  </div>
+  <article class="entry entry-preview">
+    <header class="entry-head">
+      <div class="entry-meta">
+        <time class="entry-time" datetime="{{ entry.created_local.isoformat() }}">{{ ui.day_title(entry.created_local.date()) }} · {{ entry.created_local.strftime('%H:%M') }}</time>
+      </div>
+    </header>
+    {{ ui.answers(entry.answers_display) }}
+  </article>
+  <div class="form-actions">
+    <form method="post" action="/entries/{{ entry.id }}/delete" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn danger-fill">{{ ic.icon('trash') }}{{ t('delete.confirm') }}</button>
+    </form>
+    <a class="btn secondary" href="/entries">{{ t('form.cancel') }}</a>
+  </div>
+</section>
+{% endblock %}

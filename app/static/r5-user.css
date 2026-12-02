@@ -1,0 +1,208 @@
+/* Round 5 — teacher / student / reader pages (agent C). Shared components (timeline, charts, fill table, field
+   types) live in r5-common.css (agent B); this file adds only what the user pages need, taken from the approved
+   mockup CSS (docs/round5/src/tpl/mock5.css). Colours only from style.css variables (light + dark). */
+
+/* ---------- teacher home (34–39) ---------- */
+.todo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.todo-head h2 { font-size: 17px; }
+.todo { padding: 20px 24px; margin-bottom: 12px; display: grid; grid-template-columns: 1fr auto; gap: 8px 24px; align-items: center; }
+.todo.is-due { border-color: var(--accent-line); border-left: 3px solid var(--accent); }
+.todo .kicker { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.todo h3 { font-size: 17px; margin-top: 4px; }
+.todo .excerpt { color: var(--text-2); font-size: 14px; margin-top: 6px; max-width: 560px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.todo .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font-size: 14px; }
+.todo .status-line .due { color: var(--text-2); }
+.todo .actions { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.st-pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.st-pill .icon { width: 14px; height: 14px; }
+.st-pill.due { background: var(--accent-soft); color: var(--accent); }
+.st-pill.done { background: var(--ok-soft); color: var(--ok); }
+.st-pill.free { background: var(--surface-2); color: var(--text-2); font-weight: 500; }
+.past { padding: 0; margin-bottom: 24px; }
+.past-row { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.past-row:first-child { border-top: 0; }
+.past-row .grow { flex: 1; min-width: 0; }
+.past-row .q-title { font-weight: 500; }
+.past-row .camp-sub { margin-top: 0; }
+.section-title { font-size: 13px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin: 28px 0 10px; }
+.closed-label { padding-right: 12px; }
+
+/* ---------- stage form (36–37, 58–60) ---------- */
+.instruction { padding: 18px 20px; margin-bottom: 16px; border-color: var(--accent-line); background: var(--accent-soft); }
+.instruction .ins-title { display: flex; gap: 8px; align-items: center; font-weight: 600; color: var(--accent); font-size: 14px; }
+.instruction p { margin-top: 8px; font-size: 15px; color: var(--text); }
+.instruction p + p { margin-top: 6px; }
+.period-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: -8px 0 20px; font-size: 14px; color: var(--text-2); }
+.answers-card { padding: 4px 0 0; }
+.answers-card .entry-head { padding: 14px 20px; border-bottom: 1px solid var(--border); }
+.anon-card .check { align-items: flex-start; font-weight: 500; font-size: 15px; }
+.anon-card .check input { margin-top: 3px; }
+.anon-card .hint { margin-left: 30px; }
+.alert.info { background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
+.alert.info p { color: var(--text); }
+
+/* ---------- student (71–76) ---------- */
+.week-strip { list-style: none; margin: 14px 0 0; padding: 0; display: flex; gap: 8px; }
+.ws { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ws-d { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.ws-box { width: 32px; height: 32px; border-radius: 8px; border: 1px dashed var(--border-strong); display: flex; align-items: center; justify-content: center; }
+.ws.done .ws-box { background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok); }
+.ws.done .ws-box svg { width: 16px; height: 16px; }
+.ws.today .ws-box { border: 1.5px solid var(--accent); background: var(--surface); }
+.ws.today .ws-d { color: var(--accent); }
+.ws.missed .ws-box { background: var(--warn-soft); border: 1px solid var(--warn-line); }
+.ws.none .ws-box { border-style: dotted; opacity: .5; }
+
+/* ---------- reader Entrées (82–85) ---------- */
+.filters6 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; padding: 16px; margin-bottom: 16px; }
+.filters6 .fld-actions { padding: 0; }
+.filters6 .fld-period { grid-column: span 2; }
+.filters6 .fld-period .field-row { flex-wrap: nowrap; }
+.r5-stage-filter { grid-template-columns: minmax(0, 420px) auto; margin-bottom: 16px; }
+
+/* desktop / mobile variants of the server-rendered SVGs (no JS: both are rendered, CSS shows one) */
+.r5-mob { display: none; }
+
+@media (max-width: 720px) {
+  .todo { grid-template-columns: 1fr; padding: 16px; }
+  .todo .actions { grid-column: 1; grid-row: auto; flex-direction: row; }
+  .todo .actions .btn { flex: 1; }
+  .past-row { padding: 12px 16px; flex-wrap: wrap; }
+  .instruction { padding: 14px 16px; }
+  .filters6 { grid-template-columns: minmax(0, 1fr); }
+  .filters6 .fld-period { grid-column: auto; }
+  .filters6 .fld-period input[type="date"] { width: auto !important; flex: 1; min-width: 0; }
+  .filters6 .fld-actions { grid-column: auto !important; }
+  .r5-stage-filter { grid-template-columns: minmax(0, 1fr); }
+  .r5-desk { display: none; }
+  .r5-mob { display: block; }
+}
+
+/* former inline styles of the mockups (CSP style-src 'self' forbids style attributes) */
+.past-row .st-pill { padding: 0 8px; }
+.checks-hint { margin: -4px 0 10px; }
+.hint.flush { margin: 0; }
+.week-note { margin-top: 4px; }
+.page-sub.required-note { margin: -4px 0 16px; }
+.r5-sub-h { font-size: 17px; margin: 24px 0 12px; }
+.filters6 .fld-period input[type="date"] { width: 180px; }
+.filters6 .r5-actions-3 { grid-column: 3; }
+.prefs-form { max-width: none; }
+.prefs-subject { max-width: 320px; }
+.toggle-row.prefs-toggle { padding: 4px 0 0; border: 0; }
+.prefs-subjects { margin-bottom: 18px; }
+.prefs-subject-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* ---------- round 7 fill overview ---------- */
+.fill7-head { gap: 8px; align-items: flex-start; flex-direction: column; }
+.fill7-head .page-sub { margin-left: 0; text-align: left; }
+.fill7-notice { align-items: center; margin-bottom: 16px; }
+.fill7-notice > p { flex: 1; }
+.fill7-notice-action { margin-left: auto; }
+.fill7-card { padding: 0; margin-bottom: 12px; overflow: hidden; border-color: var(--accent-line); border-left: 3px solid var(--accent); }
+.fill7-card-head { padding: 18px 22px; border-bottom: 1px solid var(--border); }
+.fill7-card-head .kicker { color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.fill7-card-head h2 { font-size: 17px; margin-top: 4px; }
+.fill7-row { display: flex; align-items: center; gap: 18px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.fill7-card-head + .fill7-row { border-top: 0; }
+.fill7-row.is-no-lesson { background: var(--surface-2); color: var(--text-2); }
+.fill7-row-main { flex: 1; min-width: 0; }
+.fill7-date { font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fill7-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+.fill7-state .st-pill.warn { color: var(--warn); background: var(--warn-soft); }
+.st-pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
+.fill7-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.fill7-actions form { margin: 0; }
+.fill7-empty { margin-bottom: 20px; }
+.custom-form-day { display: flex; align-items: center; gap: 6px; margin: 22px 0 8px; font-size: 19px; }
+.fill7-reader-note { margin: 12px 0 20px; color: var(--text-2); }
+
+@media (max-width: 720px) {
+  .fill7-notice { align-items: flex-start; flex-wrap: wrap; }
+  .fill7-notice-action { margin-left: 24px; }
+  .fill7-card-head { padding: 18px 16px; }
+  .fill7-row { display: block; padding: 16px; }
+  .fill7-actions { justify-content: stretch; margin-top: 12px; }
+  .fill7-actions form, .fill7-actions .btn { flex: 1 1 auto; }
+  .fill7-actions form .btn { width: 100%; }
+}
+
+/* final thanks of a finished campaign (home, teacher + student) */
+.thanks-card { padding: 20px 24px; margin-bottom: 12px; border-color: var(--ok-line); background: var(--ok-soft); }
+.thanks-card .kicker { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.thanks-card h3 { font-size: 17px; margin-top: 4px; display: flex; gap: 8px; align-items: center; }
+.thanks-card h3 .icon { color: var(--ok); }
+.thanks-text { margin-top: 8px; font-size: 15px; color: var(--text); max-width: 720px; }
+@media (max-width: 720px) { .thanks-card { padding: 16px; } }
+.week-note + .thanks-card { margin-top: 16px; }
+/* anonymous profile: read-only note on the form (assumption 41) */
+.anon-note { padding: 14px 20px; }
+.anon-note-text { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--text-2); margin: 0; }
+.anon-note-text .icon { margin-top: 3px; flex: none; color: var(--accent); }
+
+/* ---------- round 6 (agent C): parent absences page uses the flush settings card of the admin pages ---------- */
+.settings-section.flush { padding: 0; }
+.settings-section.flush > .section-head { padding: 24px 24px 0; }
+.settings-section.flush > .table-wrap { margin: 0; }
+.abs-intro { max-width: 620px; }
+.filters5 .fld-roles { grid-row: 3; }
+@media (max-width: 720px) { .filters5 .fld-roles { grid-row: auto; } }
+
+/* ---------- Round 7b participant pages ---------- */
+.account-project-subjects { margin-top: 10px; }
+.account-project-subjects strong { display: block; font-size: 14px; }
+.backup-password-card { border: 2px solid var(--warn-line); }
+.fill7-group { margin-top: 24px; }
+.fill7-group-title { margin-bottom: 10px; color: var(--text-2); font-size: 14px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; }
+.projects7-head { align-items: flex-end; }
+.projects7-fill { align-items: center; justify-content: flex-start; margin-bottom: 20px; }
+.projects7-fill > .icon { flex: none; }
+.projects7-fill p { flex: 1; }
+.projects7-fill-link { color: var(--ok); font-weight: 650; }
+.projects7-fill .btn.primary { color: white; }
+.projects7-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.project7-card { display: flex; min-height: 238px; flex-direction: column; padding: 22px; }
+.project7-card h2 { margin-top: 5px; font-size: 20px; }
+.project7-student { color: var(--text-2); }
+.project7-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.project7-card footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 20px; }
+.project7-open { display: inline-flex; align-items: center; gap: 7px; color: var(--ok); font-weight: 600; }
+.project7-open .icon { width: 16px; height: 16px; }
+.projects7-empty { text-align: center; }
+.projects7-empty .empty-mark { color: var(--text-3); }
+.projects7-empty .empty-mark.icon { width: 40px; height: 40px; }
+.projects7-empty h2 { font-size: 19px; }
+.projects7-empty p { margin-top: 8px; color: var(--text-2); }
+.filters6.is-scoped { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.entries7-filter { display: grid; grid-template-columns: minmax(0, 360px) auto; align-items: end; gap: 12px; margin-bottom: 20px; }
+details.r7-hint { display: inline; }
+details.r7-hint > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; vertical-align: 1px; margin-left: 6px; background: var(--surface); }
+details.r7-hint > summary::-webkit-details-marker { display: none; }
+details.r7-hint[open] > summary { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+details.r7-hint > .r7-hint-body { display: block; margin-top: 8px; padding: 10px 12px; border-radius: var(--r-control); background: var(--surface-2); font-size: 13px; line-height: 1.5; color: var(--text-2); font-weight: 400; max-width: 680px; }
+.reader7-fill .person { align-items: center; }
+.reader7-fill .avatar .icon { width: 16px; height: 16px; }
+.reader7-fill .person-subject { display: block; margin-top: 2px; color: var(--text-2); font-size: 12px; font-weight: 400; }
+.reader7-fill .fcell.late { color: var(--warn); background: var(--warn-soft); }
+.reader7-mobile-timeline, .reader7-mobile-offdays { margin: 12px 0 0; padding: 0; list-style: none; }
+.reader7-mobile-timeline li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--border); }
+.reader7-mobile-timeline li:first-child { border-top: 0; }
+.reader7-mobile-timeline li div span { display: block; margin-top: 3px; color: var(--text-2); font-size: 13px; }
+.tl-mobile-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); }
+.tl-mobile-dot.current, .tl-mobile-dot.open, .tl-mobile-dot.running { background: var(--ok); }
+.tl-mobile-dot.done, .tl-mobile-dot.filled { background: var(--accent); }
+.reader7-mobile-offdays { padding-top: 8px; border-top: 1px solid var(--border); }
+.reader7-mobile-offdays li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; color: var(--text-2); font-size: 13px; }
+@media (max-width: 720px) {
+  .projects7-head { align-items: stretch; }
+  .projects7-head .btn, .projects7-fill .btn { width: 100%; }
+  .projects7-fill { align-items: stretch; flex-direction: column; }
+  .projects7-grid { grid-template-columns: minmax(0, 1fr); }
+  .project7-card { min-height: 0; padding: 18px 16px; }
+  .project7-card footer { flex-wrap: wrap; }
+  .project7-card footer .btn { margin-left: auto; }
+  .filters6.is-scoped { grid-template-columns: minmax(0, 1fr); }
+  .entries7-filter { grid-template-columns: minmax(0, 1fr); }
+  .fill7-head { align-items: flex-start; }
+  .fill7-head .page-sub { margin-left: 0; text-align: left; }
+}

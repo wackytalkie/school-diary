@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% set vals = values or {} %}
+{% set errs = errors or {} %}
+{% set type_key = 'qtype.' ~ qtype %}
+{% macro err(field) -%}
+{%- set e = errs.get(field) -%}
+{%- if e -%}
+{%- set e_key = e if e.startswith('error.') else 'error.' ~ e -%}
+<p class="error" id="err-{{ field }}">{{ ic.icon('alert') }}{{ t(e_key) }}</p>
+{%- endif -%}
+{%- endmacro %}
+{% macro aria(field) -%}
+{%- if errs.get(field) %} aria-invalid="true" aria-describedby="err-{{ field }}"{% endif -%}
+{%- endmacro %}
+{% macro v(field) -%}{{ vals.get(field) if vals.get(field) is not none else '' }}{%- endmacro %}
+{% macro labels(prefix, title, fr_required=true) %}
+<fieldset class="form-section labels{% if errs.get(prefix ~ '_fr') or errs.get(prefix ~ '_lt') or errs.get(prefix ~ '_en') %} has-error{% endif %}">
+  <legend class="section-label">{{ title }}</legend>
+  <div class="lang-inputs">
+    <div class="fld">
+      <label for="{{ prefix }}_fr">{{ t('qform.lang_fr') }}{% if fr_required %} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}</label>
+      <input type="text" id="{{ prefix }}_fr" name="{{ prefix }}_fr" value="{{ v(prefix ~ '_fr') }}" maxlength="500"{{ aria(prefix ~ '_fr') }}>
+      {{ err(prefix ~ '_fr') }}
+    </div>
+    <div class="fld">
+      <label for="{{ prefix }}_lt">{{ t('qform.lang_lt') }}</label>
+      <input type="text" id="{{ prefix }}_lt" name="{{ prefix }}_lt" value="{{ v(prefix ~ '_lt') }}" maxlength="500"{{ aria(prefix ~ '_lt') }}>
+      {{ err(prefix ~ '_lt') }}
+    </div>
+    <div class="fld">
+      <label for="{{ prefix }}_en">{{ t('qform.lang_en') }}</label>
+      <input type="text" id="{{ prefix }}_en" name="{{ prefix }}_en" value="{{ v(prefix ~ '_en') }}" maxlength="500"{{ aria(prefix ~ '_en') }}>
+      {{ err(prefix ~ '_en') }}
+    </div>
+  </div>
+  <p class="hint">{{ t('qform.fallback_hint') }}</p>
+</fieldset>
+{% endmacro %}
+{% block title %}{% if mode == 'edit' %}{{ t('qform.title_edit') }}{% else %}{{ t('qform.title_new') }}{% endif %}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="/admin/questions">{{ t('questions.title') }}</a><span aria-hidden="true">/</span><span>{% if mode == 'edit' %}{{ v('key') }}{% else %}{{ t(type_key) }}{% endif %}</span></nav>
+<div class="page-head stacked">
+  <h1>{% if mode == 'edit' %}{{ t('qform.title_edit') }}{% else %}{{ t('qform.title_new') }}{% endif %}</h1>
+  <p class="page-sub">{{ t('form.required_note') }}</p>
+</div>
+{% if errs %}
+<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('qform.has_errors') }}</p></div>
+{% endif %}
+<form method="post" action="{% if mode == 'edit' %}/admin/questions/{{ question_id }}{% else %}/admin/questions{% endif %}" class="question-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="card form-card">
+
+  <div class="form-section ro-grid">
+    <p class="readonly"><span class="ro-label">{{ t('questions.type') }}</span> <span class="badge neutral">{{ t(type_key) }}</span></p>
+    {% if mode == 'new' %}
+    <input type="hidden" name="type" value="{{ qtype }}">
+    {% endif %}
+  </div>
+
+  <div class="form-section{% if errs.get('key') %} has-error{% endif %}">
+    {% if mode == 'new' %}
+    <label for="key" class="section-label">{{ t('questions.key') }}</label>
+    <input type="text" id="key" name="key" value="{{ v('key') }}" maxlength="64" pattern="[a-z0-9_]+" aria-describedby="key-hint{% if errs.get('key') %} err-key{% endif %}"{% if errs.get('key') %} aria-invalid="true"{% endif %}>
+    <p class="hint" id="key-hint">{{ t('qform.key_hint') }}</p>
+    {{ err('key') }}
+    {% else %}
+    <p class="readonly"><span class="ro-label">{{ t('questions.key') }}</span> <code>{{ v('key') }}</code></p>
+    <p class="hint">{{ t('qform.key_fixed') }}</p>
+    {% endif %}
+  </div>
+
+  {{ labels('label', t('qform.question_label')) }}
+
+  <div class="form-section">
+    <label class="check">
+      <input type="checkbox" name="required" value="1"{% if vals.get('required') %} checked{% endif %}>
+      <span>{{ t('qform.required') }}</span>
+    </label>
+    {{ err('required') }}
+  </div>
+
+  {% if qtype == 'scale' %}
+  </div>
+  <div class="card form-card">
+  <div class="form-section{% if errs.get('min') or errs.get('max') %} has-error{% endif %}">
+    {% if mode == 'new' %}
+    <div class="lang-inputs two">
+      <div class="fld">
+        <label for="min" class="section-label">{{ t('qform.min') }}</label>
+        <input type="number" id="min" name="min" value="{{ v('min') }}" step="1"{{ aria('min') }}>
+        {{ err('min') }}
+      </div>
+      <div class="fld">
+        <label for="max" class="section-label">{{ t('qform.max') }}</label>
+        <input type="number" id="max" name="max" value="{{ v('max') }}" step="1"{{ aria('max') }}>
+        {{ err('max') }}
+      </div>
+    </div>
+    <p class="hint">{{ t('qform.scale_hint') }}</p>
+    {% else %}
+    <p class="readonly"><span class="ro-label">{{ t('qform.min') }}</span> <span class="score">{{ v('min') }}</span> <span class="ro-label ro-gap">{{ t('qform.max') }}</span> <span class="score">{{ v('max') }}</span></p>
+    <p class="hint">{{ t('qform.scale_fixed') }}</p>
+    {% endif %}
+  </div>
+  {{ labels('min_label', t('qform.min_label'), false) }}
+  {{ labels('max_label', t('qform.max_label'), false) }}
+  {% endif %}
+
+  {% if qtype == 'text' %}
+  </div>
+  <div class="card form-card">
+  <div class="form-section{% if errs.get('max_length') %} has-error{% endif %}">
+    <label for="max_length" class="section-label">{{ t('qform.max_length') }}</label>
+    <input type="number" id="max_length" name="max_length" value="{{ v('max_length') }}" min="1" max="10000" step="1" aria-describedby="max_length-hint{% if errs.get('max_length') %} err-max_length{% endif %}"{% if errs.get('max_length') %} aria-invalid="true"{% endif %}>
+    <p class="hint" id="max_length-hint">{{ t('qform.max_length_hint') }}</p>
+    {{ err('max_length') }}
+  </div>
+  {% endif %}
+
+  {% if qtype == 'choice' %}
+  {% set opts = options or [] %}
+  {% set ns = namespace(blank=0) %}
+  {% for o in opts %}{% if not o.id and not o.label_fr and not o.label_lt and not o.label_en %}{% set ns.blank = ns.blank + 1 %}{% endif %}{% endfor %}
+  {% set wanted = 3 if (mode == 'new' and opts|length == ns.blank) else 2 %}
+  {% set extra = wanted - ns.blank if wanted > ns.blank else 0 %}
+  {% set rows = opts|list + [{'id': '', 'label_fr': '', 'label_lt': '', 'label_en': '', 'hidden': false}] * extra %}
+  </div>
+  <div class="card form-card">
+  <fieldset class="form-section{% if errs.get('options') %} has-error{% endif %}">
+    <legend class="section-label">{{ t('qform.options') }}</legend>
+    <p class="hint">{{ t('qform.options_hint') }}</p>
+    {{ err('options') }}
+    <div class="table-wrap">
+    <table class="data options-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t('qform.option_pos') }}</th>
+          <th scope="col">{{ t('qform.option_id') }}</th>
+          <th scope="col">{{ t('qform.lang_fr') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></th>
+          <th scope="col">{{ t('qform.lang_lt') }}</th>
+          <th scope="col">{{ t('qform.lang_en') }}</th>
+          <th scope="col">{{ t('questions.hidden') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in rows %}
+        {% set row_no = loop.index %}
+        {% set hid_value = o.id if o.id else 'new' ~ loop.index0 %}
+        <tr class="option-row{% if o.hidden %} muted-row{% endif %}">
+          <td><input type="number" name="opt_pos" value="{{ row_no }}" min="1" step="1" class="pos-input" aria-label="{{ t('qform.option_row', n=row_no) }} — {{ t('qform.option_pos') }}"></td>
+          <td>
+            <input type="hidden" name="opt_id" value="{{ o.id or '' }}">
+            {% if o.id %}<code>{{ o.id }}</code>{% else %}<span class="badge accent">{{ t('qform.option_new') }}</span>{% endif %}
+          </td>
+          <td><input type="text" name="opt_label_fr" value="{{ o.label_fr or '' }}" maxlength="200" aria-label="{{ t('qform.option_row', n=row_no) }} — {{ t('qform.lang_fr') }}"></td>
+          <td><input type="text" name="opt_label_lt" value="{{ o.label_lt or '' }}" maxlength="200" aria-label="{{ t('qform.option_row', n=row_no) }} — {{ t('qform.lang_lt') }}"></td>
+          <td><input type="text" name="opt_label_en" value="{{ o.label_en or '' }}" maxlength="200" aria-label="{{ t('qform.option_row', n=row_no) }} — {{ t('qform.lang_en') }}"></td>
+          <td class="center"><input type="checkbox" name="opt_hidden" value="{{ hid_value }}"{% if o.hidden %} checked{% endif %} aria-label="{{ t('qform.option_row', n=row_no) }} — {{ t('questions.hidden') }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="hint">{{ t('qform.option_pos_hint') }} {{ t('qform.fallback_hint') }}</p>
+  </fieldset>
+  {% endif %}
+
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button>
+    <a class="btn secondary" href="/admin/questions">{{ t('form.cancel') }}</a>
+  </div>
+</form>
+{% endblock %}

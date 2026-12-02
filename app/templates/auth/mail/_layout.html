@@ -1,0 +1,26 @@
+{# Local mail frame: project invitation facts can be placed before the action. #}
+{%- set font = "Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" -%}
+{%- set host = (base_url or '').split('//')[-1].rstrip('/') -%}
+<!DOCTYPE html>
+<html lang="{{ lang|default('') }}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
+<title>{% block subject %}{% endblock %}</title></head>
+<body style="margin:0;padding:0;background-color:#F7F8FA;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{% block preheader %}{% endblock %}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F7F8FA;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;"><tr><td style="padding:0 4px 16px 4px;font-family:{{ font }};">
+<div style="font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.01em;color:#2346D6;">{{ site_name }}</div>
+<div style="width:28px;height:3px;line-height:3px;font-size:0;background-color:#E1324A;border-radius:2px;margin-top:8px;">&nbsp;</div>
+</td></tr><tr><td style="background-color:#FFFFFF;border:1px solid #E3E7EE;border-radius:12px;padding:28px;font-family:{{ font }};color:#0E1525;">
+<div style="font-size:20px;font-weight:700;line-height:28px;color:#0E1525;">{% block heading %}{% endblock %}</div>
+<p style="font-size:15px;line-height:22px;color:#0E1525;margin:12px 0 0;">{% block hello %}{% if name %}{{ t('auth.mail.hello', name=name) }}{% else %}{{ t('auth.mail.hello_noname') }}{% endif %}{% endblock %}</p>
+<p style="font-size:15px;line-height:22px;color:#0E1525;margin:12px 0 0;">{% block body %}{% endblock %}</p>
+{% block before_button %}{% endblock %}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;"><tr><td align="center" bgcolor="#2346D6" style="border-radius:8px;background-color:#2346D6;">
+<a href="{% block button_href %}{{ link }}{% endblock %}" style="display:inline-block;padding:12px 20px;font-family:{{ font }};font-size:15px;line-height:20px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:8px;">{% block button %}{% endblock %}</a>
+</td></tr></table>
+{% block details %}{% endblock %}
+<p style="font-size:13px;line-height:20px;color:#5B6476;margin:16px 0 0;padding-top:16px;border-top:1px solid #E3E7EE;">{% block footnote %}{% endblock %}</p>
+</td></tr><tr><td style="padding:16px 4px;font-family:{{ font }};font-size:12px;line-height:18px;color:#8A93A6;">{{ site_name }}{% if host %} &middot; {{ host }}{% endif %} &middot; {{ t('auth.footer.copyright') }}</td></tr>
+</table></td></tr></table></body></html>

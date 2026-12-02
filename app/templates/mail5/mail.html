@@ -1,0 +1,69 @@
+{#- Round-5 scheduler mails (R5.5, mockups 48–51, 77–78). Inline styles only, table layout — same frame as the
+    round-4 mails. ``m`` = scheduler.MailModel; every text is already translated (recipient language). -#}
+{%- set F = "font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" -%}
+<!DOCTYPE html>
+<html lang="{{ m.lang }}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
+<title>{{ m.subject }}</title></head>
+<body style="margin:0;padding:0;background-color:#F7F8FA;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{ m.title }}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F7F8FA;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;"><tr><td style="padding:0 4px 16px 4px;{{ F }}">
+<div style="font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.01em;color:#2346D6;">{{ m.brand }}</div>
+<div style="width:28px;height:3px;line-height:3px;font-size:0;background-color:#E1324A;border-radius:2px;margin-top:8px;">&nbsp;</div>
+</td></tr>
+<tr><td style="background:#FFFFFF;border:1px solid #E3E7EE;border-radius:12px;padding:28px;{{ F }}color:#0E1525;">
+<div style="font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#5B6476;line-height:18px;">{{ m.kicker }}</div>
+<div style="font-size:20px;font-weight:700;line-height:28px;margin-top:4px;">{{ m.title }}</div>
+{%- for b in m.blocks %}
+{%- if b.type == 'p' %}
+<p style="font-size:15px;line-height:22px;color:#0E1525;margin:12px 0 0;">{{ b.html }}</p>
+{%- elif b.type == 'small' %}
+<p style="font-size:13px;line-height:20px;color:#5B6476;margin:{{ '16px' if b.gap else '8px' }} 0 0;">{{ b.html }}</p>
+{%- elif b.type == 'box' %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 0;"><tr><td style="{% if b.ok %}background:#E7F6F0;border:1px solid #BFE6D6;{% else %}background:#EEF2FF;border:1px solid #C9D4FB;{% endif %}border-radius:8px;padding:14px 16px;">
+<div style="font-size:13px;font-weight:600;color:{{ '#12805C' if b.ok else '#2346D6' }};line-height:18px;">{{ b.title }}</div><div style="font-size:15px;line-height:22px;color:#0E1525;margin-top:6px;">{{ b.html }}</div></td></tr></table>
+{%- elif b.type == 'facts' %}
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0 0;font-size:14px;line-height:20px;">{% for k, v in b.rows %}<tr><td style="color:#5B6476;padding:2px 16px 2px 0;white-space:nowrap;vertical-align:top;">{{ k }}</td><td style="color:#0E1525;padding:2px 0;font-weight:600;">{{ v }}</td></tr>{% endfor %}</table>
+{%- elif b.type == 'divider' %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:24px 0 0;"><tr><td style="border-top:1px solid #E3E7EE;padding-top:20px;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#8A93A6;">{{ b.label }}</td></tr></table>
+{%- elif b.type == 'h2' %}
+<div style="font-size:18px;font-weight:700;line-height:26px;margin-top:8px;">{{ b.label }}</div>
+{%- elif b.type == 'button' %}
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:20px 0 4px;"><tr><td style="background:#2346D6;border-radius:8px;"><a href="{{ b.url }}" style="display:inline-block;padding:12px 20px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;">{{ b.label }}</a></td></tr></table>
+{%- elif b.type == 'answers' %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 0;border-top:1px solid #E3E7EE;">{% for label, value in b.rows %}<tr><td width="38%" valign="top" style="padding:11px 14px 11px 0;border-bottom:1px solid #E3E7EE;font-size:13px;color:#5B6476;">{{ label }}</td><td valign="top" style="padding:11px 0;border-bottom:1px solid #E3E7EE;font-size:14px;color:#0E1525;white-space:pre-wrap;word-break:break-word;">{{ value }}</td></tr>{% endfor %}</table>
+{%- elif b.type == 'digest' %}
+{%- for p in b.projects %}
+<div style="font-size:17px;font-weight:700;line-height:24px;margin-top:22px;">{{ p.name }}</div>
+<div style="font-size:13px;color:#5B6476;margin-top:2px;">{{ p.student }}</div>
+{%- for c in p.cards %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0 0;border:1px solid #E3E7EE;border-radius:8px;border-collapse:separate;">
+<tr><td colspan="2" style="background:#F1F3F7;padding:10px 14px;border-bottom:1px solid #E3E7EE;border-radius:8px 8px 0 0;"><div style="font-size:14px;font-weight:600;color:#0E1525;">{{ c.name }}</div><div style="font-size:12px;color:#5B6476;margin-top:2px;">{{ c.sub }}</div></td></tr>
+{%- for who, st, txt in c.rows %}<tr><td style="padding:8px 14px;font-size:14px;color:#0E1525;border-bottom:1px solid #E3E7EE;">{{ who }}</td><td align="right" style="padding:8px 14px;border-bottom:1px solid #E3E7EE;white-space:nowrap;"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;{% if st == 'ok' %}background:#E7F6F0;color:#12805C;{% elif st == 'miss' %}color:#B4233C;{% else %}background:#F1F3F7;color:#5B6476;{% endif %}">{{ txt }}</span></td></tr>{% endfor %}
+<tr><td colspan="2" style="padding:10px 14px;font-size:13px;"><a href="{{ c.url }}" style="color:#2346D6;text-decoration:none;font-weight:600;">{{ c.link }}</a></td></tr>
+</table>
+{%- endfor %}
+{%- endfor %}
+{%- if not b.projects %}
+{%- for c in b.cards %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 0;border:1px solid #E3E7EE;border-radius:8px;border-collapse:separate;">
+<tr><td colspan="2" style="background:#F1F3F7;padding:10px 14px;border-bottom:1px solid #E3E7EE;border-radius:8px 8px 0 0;"><div style="font-size:14px;font-weight:600;color:#0E1525;">{{ c.name }}</div><div style="font-size:12px;color:#5B6476;margin-top:2px;">{{ c.sub }}</div></td></tr>
+{%- for who, st, txt in c.rows %}<tr><td style="padding:8px 14px;font-size:14px;color:#0E1525;border-bottom:1px solid #E3E7EE;">{{ who }}</td><td align="right" style="padding:8px 14px;border-bottom:1px solid #E3E7EE;white-space:nowrap;"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;{% if st == 'ok' %}background:#E7F6F0;color:#12805C;{% elif st == 'miss' %}color:#B4233C;{% else %}background:#F1F3F7;color:#5B6476;{% endif %}">{{ txt }}</span></td></tr>{% endfor %}
+<tr><td colspan="2" style="padding:10px 14px;font-size:13px;"><a href="{{ c.url }}" style="color:#2346D6;text-decoration:none;font-weight:600;">{{ c.link }}</a></td></tr>
+</table>
+{%- endfor %}
+{%- endif %}
+{%- elif b.type == 'reminder_days' %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 0;border:1px solid #E3E7EE;border-radius:8px;border-collapse:separate;">
+{%- if b.headers %}<tr><th align="left" style="padding:8px 12px;background:#F1F3F7;font-size:11px;text-transform:uppercase;color:#5B6476;">{{ b.headers[0] }}</th><th align="left" style="padding:8px 12px;background:#F1F3F7;font-size:11px;text-transform:uppercase;color:#5B6476;">{{ b.headers[1] }}</th><th align="right" style="padding:8px 12px;background:#F1F3F7;font-size:11px;text-transform:uppercase;color:#5B6476;">{{ b.headers[2] }}</th></tr>{% endif %}
+{%- for row in b.rows %}<tr><td style="padding:9px 12px;border-bottom:1px solid #E3E7EE;font-size:14px;color:#0E1525;white-space:nowrap;"><strong>{{ row.date }}</strong></td><td style="padding:9px 12px;border-bottom:1px solid #E3E7EE;font-size:14px;color:#0E1525;">{% if row.subject %}{{ row.subject }} · {% endif %}{{ row.stage }}<div style="font-size:12px;color:#5B6476;margin-top:2px;">{{ row.project }}</div></td><td align="right" style="padding:9px 12px;border-bottom:1px solid #E3E7EE;font-size:12px;color:#5B6476;white-space:nowrap;">{{ row.until }}</td></tr>{% endfor %}
+</table>
+{%- endif %}
+{%- endfor %}
+<p style="font-size:13px;line-height:20px;color:#5B6476;margin:20px 0 0;padding-top:16px;border-top:1px solid #E3E7EE;">{{ m.address }} · {{ m.reason }}</p>
+</td></tr>
+<tr><td style="padding:16px 4px;{{ F }}font-size:12px;color:#8A93A6;">{{ m.brand_footer }}</td></tr>
+</table></td></tr></table>
+</body></html>

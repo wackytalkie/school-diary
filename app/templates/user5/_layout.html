@@ -1,0 +1,7 @@
+{#- Round-5 teacher / student / reader pages (agent C): shared components (r5-common.css, owned by B) + user pages. -#}
+{% extends "base.html" %}
+{% block head_extra %}{{ super() }}
+<link rel="stylesheet" href="/static/r5-common.css">
+<link rel="stylesheet" href="/static/r5-user.css">
+{% endblock %}
+{% block main_nav %}{% set nav7 = r7_nav_context(request, user) %}{% include "_nav7.html" %}{% endblock %}

@@ -1,0 +1,48 @@
+{# Shared UI macros. Import with context: {% import "_ui.html" as ui with context %} #}
+{% macro lang_switch(extra_class='') -%}
+<nav class="langs {{ extra_class }}" aria-label="{{ t('nav.language') }}">
+  {%- for code, label in languages %}
+  {%- if code == lang %}
+  <span class="lang current" aria-current="true" title="{{ label }}"><span aria-hidden="true">{{ code|upper }}</span><span class="visually-hidden">{{ label }}</span></span>
+  {%- else %}
+  <a class="lang" href="/lang/{{ code }}" hreflang="{{ code }}" lang="{{ code }}" title="{{ label }}"><span aria-hidden="true">{{ code|upper }}</span><span class="visually-hidden">{{ label }}</span></a>
+  {%- endif %}
+  {%- endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro day_title(day) -%}
+{%- set wd_key = 'weekday.' ~ day.weekday() -%}
+{%- set m_key = 'month.' ~ day.month -%}
+{%- set wd = t(wd_key) -%}
+{{ t('date.day_format', weekday=wd, weekday_lc=wd|lower, day=day.day, month=t(m_key), year=day.year) }}
+{%- endmacro %}
+
+{% macro count_label(n) -%}
+{%- if n == 1 %}{{ t('entries.count_one', n=n) }}{% else %}{{ t('entries.count_many', n=n) }}{% endif -%}
+{%- endmacro %}
+
+{% macro initials(name, email) -%}
+{%- set parts = (name or '').split() -%}
+{%- if parts %}{{ (parts[0][0] ~ (parts[-1][0] if parts|length > 1 else ''))|upper }}{% else %}{{ (email or '?')[0]|upper }}{% endif -%}
+{%- endmacro %}
+
+{% macro answer_value(value) -%}
+{%- if not value -%}<span class="value-empty">{{ t('answer.empty') }}</span>
+{%- elif value == t('answer.yes') -%}<span class="pill accent">{{ value }}</span>
+{%- elif value == t('answer.no') -%}<span class="pill neutral">{{ value }}</span>
+{%- elif value|length <= 3 and value.lstrip('-').isdigit() -%}<span class="score">{{ value }}</span>
+{%- else -%}<span class="value-text">{{ value }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro answers(items) -%}
+<dl class="answers">
+  {%- for label, value in items %}
+  <div class="answer-row">
+    <dt>{{ label }}</dt>
+    <dd>{{ answer_value(value) }}</dd>
+  </div>
+  {%- endfor %}
+</dl>
+{%- endmacro %}

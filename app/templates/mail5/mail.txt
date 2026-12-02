@@ -1,0 +1,48 @@
+{#- Plain-text alternative of mail.html (same blocks). Rendered without autoescape. -#}
+{{ m.kicker }}
+
+{{ m.title }}
+{% for b in m.blocks %}
+{%- if b.type in ('p', 'small') %}
+{{ b.text }}
+{% elif b.type == 'box' %}
+{{ b.title }}:
+{{ b.body_text }}
+{% elif b.type == 'facts' %}
+{% for k, v in b.rows %}{{ k }}: {{ v }}
+{% endfor %}
+{%- elif b.type == 'divider' %}
+--- {{ b.label }} ---
+{% elif b.type == 'h2' %}
+{{ b.label }}
+{% elif b.type == 'button' %}
+{{ b.label }}: {{ b.url }}
+{% elif b.type == 'answers' %}
+{% for label, value in b.rows %}{{ label }}: {{ value|replace('\n', '\n    ') }}
+{% endfor %}
+{% elif b.type == 'digest' %}
+{%- for p in b.projects %}
+{{ p.name }}
+{{ p.student }}
+{% for c in p.cards %}{{ c.name }}
+{{ c.sub }}
+{% for who, st, txt in c.rows %}  - {{ who }}: {{ txt }}
+{% endfor %}  {{ c.link }} {{ c.url }}
+{% endfor %}{% endfor %}
+{% if not b.projects %}
+{%- for c in b.cards %}
+{{ c.name }}
+{{ c.sub }}
+{% for who, st, txt in c.rows %}  - {{ who }}: {{ txt }}
+{% endfor %}  {{ c.link }} {{ c.url }}
+{% endfor %}
+{% endif %}
+{% elif b.type == 'reminder_days' %}
+{% if b.headers %}{{ b.headers[0] }} | {{ b.headers[1] }} | {{ b.headers[2] }}
+{% endif %}{% for row in b.rows %}- {{ row.date }} | {% if row.subject %}{{ row.subject }} · {% endif %}{{ row.stage }} · {{ row.project }} | {{ row.until }}
+{% endfor %}
+{%- endif %}
+{%- endfor %}
+--
+{{ m.address }}
+{{ m.reason }}

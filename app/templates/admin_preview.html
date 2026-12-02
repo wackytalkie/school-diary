@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ t('preview.title') }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('preview.title') }}</h1>
+    <p class="page-sub">{{ t('preview.intro') }}</p>
+  </div>
+  <nav class="view-switch" aria-label="{{ t('preview.view') }}">
+    {% if view == 'desktop' %}
+    <span class="view-opt current" aria-current="page">{{ ic.icon('monitor') }}{{ t('preview.desktop') }}</span>
+    <a class="view-opt" href="/admin/questions/preview?view=mobile">{{ ic.icon('phone') }}{{ t('preview.mobile') }}</a>
+    {% else %}
+    <a class="view-opt" href="/admin/questions/preview?view=desktop">{{ ic.icon('monitor') }}{{ t('preview.desktop') }}</a>
+    <span class="view-opt current" aria-current="page">{{ ic.icon('phone') }}{{ t('preview.mobile') }}</span>
+    {% endif %}
+  </nav>
+</div>
+{% if view == 'mobile' %}
+<div class="preview-stage">
+  <div class="phone-frame">
+    <span class="phone-notch" aria-hidden="true"></span>
+    <iframe class="preview-frame phone-screen" src="/admin/questions/preview/frame" width="390" height="780"
+            title="{{ t('preview.frame_title') }}" loading="eager"></iframe>
+  </div>
+</div>
+{% else %}
+<div class="browser-frame">
+  <div class="browser-bar" aria-hidden="true">
+    <span class="browser-dots"><span></span><span></span><span></span></span>
+    <span class="browser-url">{{ site_host }}/entries/new</span>
+  </div>
+  <iframe class="preview-frame desktop-screen" src="/admin/questions/preview/frame" width="1120" height="860"
+          title="{{ t('preview.frame_title') }}" loading="eager"></iframe>
+</div>
+{% endif %}
+<p class="preview-note">{{ ic.icon('info') }}{{ t('preview.note') }}</p>
+{% endblock %}

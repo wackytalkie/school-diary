@@ -1,0 +1,9 @@
+{#- Reader invitation (R5.1, package v0.1.1 override): read-only access wording, student label in bold. -#}
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{% if project_name is defined and project_name %}{{ t('r7b.invite.subject', project=project_name) }}{% else %}{{ t('c5u.mail.invite_reader.subject') }}{% endif %}{% endblock %}
+{% block preheader %}{% if project_name is defined and project_name %}{{ t('r7b.invite.heading', project=project_name, role=role_label) }}{% else %}{{ t('c5u.mail.invite_reader.heading') }}{% endif %}{% endblock %}
+{% block heading %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_heading.html" %}{% else %}{{ t('c5u.mail.invite_reader.heading') }}{% endif %}{% endblock %}
+{% block body %}{% if project_name is defined and project_name %}{{ t('r7b.invite.body', student=student_label, ttl=ttl_text) }}{% else %}{{ t('c5u.mail.invite_reader.body_before') }}<strong>{{ student_label }}</strong>{{ t('c5u.mail.invite_reader.body_after', ttl=ttl_text) }}{% endif %}{% endblock %}
+{% block before_button %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_details.html" %}{% endif %}{% include "auth/mail/_credentials.html" %}{% endblock %}
+{% block button %}{{ t('auth.mail.invite.button') }}{% endblock %}
+{% block footnote %}{% if project_name is defined and project_name %}{{ t('r7.mail.invite_ignore_project') }}{% else %}{{ t('auth.mail.invite.ignore', site_name=site_name) }}{% endif %}{% endblock %}

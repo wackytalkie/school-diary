@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ t('privacy.title') }}{% endblock %}
+{% block main_class %}main-reading{% endblock %}
+{% block content %}
+<article class="card prose">
+  <div class="prose-head">
+    <span class="confirm-icon accent">{{ ic.icon('shield') }}</span>
+    <h1>{{ t('privacy.title') }}</h1>
+    <p class="lead-muted">{{ t('privacy.intro') }}</p>
+  </div>
+  <section><h2>{{ t('privacy.controller_h') }}</h2><p>{{ t('r7e.privacy.controller', contact=contact_email) }}</p></section>
+  <section><h2>{{ t('privacy.data_h') }}</h2><p>{{ t('r7e.privacy.data') }}</p></section>
+  <section><h2>{{ t('privacy.signin_h') }}</h2><p>{{ t('r7e.privacy.signin') }}</p></section>
+  <section><h2>{{ t('privacy.purpose_h') }}</h2><p>{{ t('r7e.privacy.purpose') }}</p></section>
+  <section><h2>{{ t('privacy.access_h') }}</h2><p>{{ t('r7e.privacy.access') }}</p></section>
+  <section><h2>{{ t('c6u.privacy_parent_h') }}</h2><p>{{ t('r7e.privacy.parent') }}</p></section>
+  <section><h2>{{ t('c5u.privacy_anon_h') }}</h2><p>{{ t('r7e.privacy.anon') }}</p></section>
+  <section><h2>{{ t('c5u.privacy_student_h') }}</h2><p>{{ t('r7e.privacy.student') }}</p></section>
+  <section><h2>{{ t('c5u.privacy_campaigns_h') }}</h2><p>{{ t('r7e.privacy.questionnaires') }}</p></section>
+  <section><h2>{{ t('privacy.storage_h') }}</h2><p>{{ t('privacy.storage') }}</p></section>
+  <section><h2>{{ t('privacy.retention_h') }}</h2><p>{{ t('r7e.privacy.retention') }}</p></section>
+  <section><h2>{{ t('privacy.rights_h') }}</h2><p>{{ t('privacy.rights') }}</p></section>
+  <section><h2>{{ t('privacy.contact_h') }}</h2><p>{{ t('privacy.contact') }} <a href="mailto:{{ contact_email }}">{{ contact_email }}</a></p></section>
+  <p class="prose-foot"><a class="btn secondary" href="/">{{ t('denied.home') }}</a></p>
+</article>
+{% endblock %}

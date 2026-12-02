@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% import "_ui.html" as ui with context %}
+{% block title %}{{ t('entries.title') }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ t('entries.title') }}</h1>
+  {% if days %}
+  <a class="btn primary" href="/entries/new">{{ ic.icon('plus') }}{{ t('entries.new') }}</a>
+  {% endif %}
+</div>
+{% if not days %}
+<div class="empty-state card">
+  <img src="/static/img/diary-mark.svg" width="40" height="40" alt="" class="empty-mark">
+  <h2 class="empty-title">{{ t('entries.empty') }}</h2>
+  <p class="empty-text">{{ t('entries.empty_hint') }}</p>
+  <a class="btn primary" href="/entries/new">{{ ic.icon('plus') }}{{ t('entries.new') }}</a>
+</div>
+{% endif %}
+{% for day, entries in days %}
+<section class="day" aria-labelledby="day-{{ day.isoformat() }}">
+  <header class="day-head">
+    <h2 id="day-{{ day.isoformat() }}"><time datetime="{{ day.isoformat() }}">{{ ui.day_title(day) }}</time></h2>
+    <span class="day-count">{{ ui.count_label(entries|length) }}</span>
+  </header>
+  {% for e in entries %}
+  <article class="entry card">
+    <header class="entry-head">
+      <div class="entry-meta">
+        <time class="entry-time" datetime="{{ e.created_local.isoformat() }}">{{ e.created_local.strftime('%H:%M') }}</time>
+        {% if e.updated_local %}
+        <span class="edited">{{ t('entries.edited', time=e.updated_local.strftime('%d.%m.%Y %H:%M')) }}</span>
+        {% endif %}
+      </div>
+      <div class="entry-actions">
+        <a class="btn text sm" href="/entries/{{ e.id }}/edit" title="{{ t('entries.edit') }}">{{ ic.icon('edit') }}<span class="btn-label">{{ t('entries.edit') }}</span></a>
+        <a class="btn text sm danger" href="/entries/{{ e.id }}/delete" title="{{ t('entries.delete') }}">{{ ic.icon('trash') }}<span class="btn-label">{{ t('entries.delete') }}</span></a>
+      </div>
+    </header>
+    {{ ui.answers(e.answers_display) }}
+  </article>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

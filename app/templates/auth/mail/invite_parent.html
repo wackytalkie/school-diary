@@ -1,0 +1,9 @@
+{#- Parent invitation (R6.1, package v0.2.0 allow_any_domain): "vous", any address, password only. -#}
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{% if project_name is defined and project_name %}{{ t('r7b.invite.subject', project=project_name) }}{% else %}{{ t('c5u.mail.invite_parent.subject', student_label=student_label) }}{% endif %}{% endblock %}
+{% block preheader %}{% if project_name is defined and project_name %}{{ t('r7b.invite.heading', project=project_name, role=role_label) }}{% else %}{{ t('c5u.mail.invite_parent.heading') }}{% endif %}{% endblock %}
+{% block heading %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_heading.html" %}{% else %}{{ t('c5u.mail.invite_parent.heading') }}{% endif %}{% endblock %}
+{% block body %}{% if project_name is defined and project_name %}{{ t('r7b.invite.body', student=student_label, ttl=ttl_text) }}{% else %}{{ t('c5u.mail.invite_parent.body_before') }}<strong>{{ student_label }}</strong>{{ t('c5u.mail.invite_parent.body_after', ttl=ttl_text) }}{% endif %}{% endblock %}
+{% block before_button %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_details.html" %}{% endif %}<p style="font-size:13px;line-height:20px;color:#5B6476;margin:0;">{{ t('auth.mail.login_id', email=email) }} — {{ t('c5u.mail.invite_parent.password_only') }}<br>{{ t('auth.mail.site_address', url=base_url) }}</p>{% endblock %}
+{% block button %}{{ t('auth.mail.invite.button') }}{% endblock %}
+{% block footnote %}{% if project_name is defined and project_name %}{{ t('r7.mail.invite_ignore_project') }}{% else %}{{ t('auth.mail.invite.ignore', site_name=site_name) }}{% endif %}{% endblock %}

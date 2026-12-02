@@ -1,0 +1,61 @@
+{% extends "user5/_layout.html" %}
+{% import "_icons.html" as ic %}
+{% import "_ui.html" as ui with context %}
+{% import "user5/_cards.html" as cards_m with context %}
+{% block title %}{{ t('nav.fill') }}{% endblock %}
+{% block content %}
+{% if parent %}<div class="page-head stacked"><h1>{{ hello }}</h1><div class="page-sub">{{ intro }}<details class="r7-hint"><summary aria-label="{{ t('r7e.more_information') }}">?</summary><span class="r7-hint-body">{{ t('r7e.parent_help') }}</span></details></div></div><div class="todo-head"><h2>{{ t('c5u.todo_h') }}</h2><span class="muted small">{{ t('c5u.today', date=today_text) }}</span></div>
+{% elif student %}<div class="page-head stacked"><h1>{{ student_hello }}</h1><p class="page-sub">{{ student_intro }}</p></div>
+{% else %}<div class="page-head fill7-head"><h1>{{ t('nav.fill') }}</h1><p class="page-sub">{{ t('c5u.today', date=today_text) }}</p></div>{% endif %}
+
+{% if notice %}
+<div class="alert ok fill7-notice" role="status">
+  {{ ic.icon('check') }}
+  <p><span class="alert-title">{{ t('r7.fill.no_lesson_noted') }}</span> {{ t('r7.fill.no_lesson_notice', date=notice.date_text, subject=notice.subject_label) }}</p>
+  <form method="post" action="/fill/{{ notice.stage_id }}/no-lesson/undo" class="inline fill7-notice-action">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="day" value="{{ notice.date.isoformat() }}"><input type="hidden" name="subject_id" value="{{ notice.subject_id }}">
+    <button class="btn secondary sm" type="submit">{{ t('r7.fill.undo') }}</button>
+  </form>
+</div>
+{% endif %}
+
+{% for group in groups %}
+<section class="fill7-group">
+{% if show_group_titles %}<h2 class="fill7-group-title">{{ group.name }} · {{ group.student_label }} · {{ group.role_label }}</h2>{% endif %}
+{% for c in group.cards %}
+  {% if c.kind == 'custom' %}
+  <article class="card fill7-card">
+    <header class="fill7-card-head"><p class="kicker">{{ c.kicker }}</p><h2>{{ c.title }}</h2></header>
+    {% for r in c.rows %}
+    <div class="fill7-row{% if r.state == 'no_lesson' %} is-no-lesson{% endif %}">
+      <div class="fill7-row-main">
+        <p class="fill7-date">{% if r.today %}{{ t('r7.fill.today_prefix') }} · {% endif %}{{ r.date_text }}{% if r.subject_label %} <span class="badge neutral">{{ r.subject_label }}</span>{% endif %}</p>
+        <p class="fill7-state"><span class="st-pill {{ 'warn' if r.state == 'late' else ('free' if r.state == 'no_lesson' else 'due') }}">{% if r.state != 'no_lesson' %}{{ ic.icon('alert' if r.state == 'late' else 'edit') }}{% endif %}{% if r.state == 'late' %}{{ t('r7.fill.state_late') }}{% elif r.state == 'no_lesson' %}{{ t('r7.fill.state_no_lesson') }}{% else %}{{ t('r7.fill.state_today') }}{% endif %}</span><span class="muted">{{ r.state_text }}</span></p>
+      </div>
+      <div class="fill7-actions">
+        {% if r.mark_no_lesson %}<form method="post" action="/fill/{{ c.stage.id }}/no-lesson"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="day" value="{{ r.date.isoformat() }}"><input type="hidden" name="subject_id" value="{{ r.subject_id }}"><button class="btn secondary" type="submit">{{ t('r7.fill.no_lesson') }}</button></form>{% endif %}
+        {% if r.undo_no_lesson %}<form method="post" action="/fill/{{ c.stage.id }}/no-lesson/undo"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="day" value="{{ r.date.isoformat() }}"><input type="hidden" name="subject_id" value="{{ r.subject_id }}"><button class="btn secondary" type="submit">{{ t('r7.fill.undo') }}</button></form>{% endif %}
+        {% if r.state != 'no_lesson' %}<a class="btn primary" href="/fill/{{ c.stage.id }}?day={{ r.date.isoformat() }}{% if r.subject_id %}&amp;subject_id={{ r.subject_id }}{% endif %}">{{ ic.icon('edit') }}{{ t('nav.fill') }}</a>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </article>
+  {% else %}
+  {{ cards_m.todo_card(c.ordinary) }}
+  {% endif %}
+{% endfor %}
+</section>
+{% endfor %}
+{% for note in reader_notes %}<p class="fill7-reader-note">{{ note }}</p>{% endfor %}
+{% if not open_count and not reader_notes %}<div class="card empty-state fill7-empty"><h2>{{ t('r7b.empty.nothing_to_fill') }}</h2><p>{{ t('r7b.fill.empty_hint') }}</p></div>{% endif %}
+{% if week_note %}<p class="muted small week-note">{{ week_note }}</p>{% endif %}
+
+{% if parent and past %}
+<h2 class="section-title">{{ t('c5u.past_h') }}</h2>
+<div class="card past">{% for r in past %}<div class="past-row"><span class="st-pill {{ 'done' if r.ok else 'free' }}">{{ ic.icon('check' if r.ok else 'alert') }}</span><div class="grow"><span class="q-title">{{ r.title }}</span><span class="camp-sub">{{ r.sub }}</span></div>{% if r.viewable %}<a class="btn text sm" href="/fill/{{ r.id }}">{{ ic.icon('eye') }}<span class="btn-label">{{ t('c5u.see') }}</span></a>{% endif %}</div>{% endfor %}</div>
+{% endif %}
+{% if parent %}
+<h2 class="section-title">{{ t('c6u.p_answers_h') }}</h2>
+{% for day, entries in days %}<section class="day"><header class="day-head"><h3><time datetime="{{ day.isoformat() }}">{{ ui.day_title(day) }}</time></h3><span class="day-count">{{ ui.count_label(entries|length) }}</span></header>{% for e in entries %}<article class="entry card" id="entry-{{ e.id }}"><header class="entry-head"><div class="entry-meta"><time class="entry-time">{{ e.created_local.strftime('%H:%M') }}</time>{% if e.badge %}<span class="badge neutral">{{ e.badge }}</span>{% endif %}</div>{% if e.editable %}<div class="entry-actions"><a class="btn text sm" href="/entries/{{ e.id }}/edit">{{ ic.icon('edit') }}<span class="btn-label">{{ t('entries.edit') }}</span></a></div>{% else %}<div class="entry-actions"><span class="muted small closed-label">{{ closed_label(e) }}</span></div>{% endif %}</header>{{ ui.answers(e.answers_display) }}</article>{% endfor %}</section>{% else %}<p class="muted">{{ t('entries.empty') }}</p>{% endfor %}
+{% endif %}
+{% endblock %}

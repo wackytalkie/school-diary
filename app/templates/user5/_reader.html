@@ -1,0 +1,18 @@
+{#- Reader page bits (mockups 40–47, 64, 82–85). Import WITH context. -#}
+{% import "_icons.html" as ic %}
+{% macro ro_note() -%}<span class="ro-note">{{ ic.icon('eye') }}{{ t('c5u.ro') }}</span>{%- endmacro %}
+
+{#- Campaign switcher (assumption 36): only when the reader has several campaigns. -#}
+{% macro camp_switch(action, current_id) %}
+{% if campaigns|length > 1 %}
+<form class="camp-switch" method="get" action="{{ action }}">
+  <div class="fld"><label for="cs">{{ t('c5u.r_campaign') }}</label><select id="cs" name="campaign">{% for cid, name in campaigns %}<option value="{{ cid }}"{% if cid == current_id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <button type="submit" class="btn secondary">{{ t('c5u.r_show') }}</button>
+</form>
+{% endif %}
+{% endmacro %}
+
+{% macro no_campaign(title) %}
+<div class="page-head"><div><h1>{{ title }}</h1><p class="meta-line">{{ ro_note() }}</p></div></div>
+<div class="card empty-state"><p class="empty-text">{{ t('c5u.r_none') }}</p></div>
+{% endmacro %}

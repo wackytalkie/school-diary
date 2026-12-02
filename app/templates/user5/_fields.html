@@ -1,0 +1,108 @@
+{#- Stage form fields (mockups 36, 58–60, 74): the round-4 field markup + the new types (date, time, moment,
+    subject, checks). Import WITH context. -#}
+{% import "_icons.html" as ic %}
+{% macro box_svg() -%}<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{%- endmacro %}
+
+{% macro req(q) -%}{% if q.required %}<abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}{%- endmacro %}
+
+{% macro err_line(q, err) -%}
+{% if err %}<p class="error" id="q-{{ q.id }}-err">{{ ic.icon('alert') }}{{ t('error.' ~ err) }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro no_answer(q, v) -%}
+{% if not q.required %}
+<div class="no-answer">
+  <input type="radio" name="{{ q.id }}" value="" id="q-{{ q.id }}-none" class="choice-input"{% if v is none or v == '' %} checked{% endif %}>
+  <label class="chip-radio" for="q-{{ q.id }}-none"><span class="radio-dot" aria-hidden="true"></span>{{ t('form.no_answer') }}</label>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro field(q, v, err) %}
+<div class="field card q-{{ q.type }}{% if err %} has-error{% endif %}">
+{% if q.type == 'text' %}
+  <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
+  <textarea id="q-{{ q.id }}" name="{{ q.id }}" rows="{{ 3 if is_free else 4 }}"{% if q.max_length %} maxlength="{{ q.max_length }}"{% endif %} aria-describedby="q-{{ q.id }}-hint{% if err %} q-{{ q.id }}-err{% endif %}"{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}>{{ v if v is not none else '' }}</textarea>
+  <p class="hint counter" id="q-{{ q.id }}-hint">{% if q.max_length %}{{ t('form.max_length', n=q.max_length) }}{% endif %}</p>
+{% elif q.type == 'date' %}
+  {%- set b = date_bounds.get(q.id) %}
+  <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
+  <div class="field-row"><input type="date" id="q-{{ q.id }}" name="{{ q.id }}" value="{{ v or '' }}"{% if custom %} min="{{ custom_day.isoformat() }}" max="{{ custom_day.isoformat() }}" readonly{% elif b %} min="{{ b.min.isoformat() }}" max="{{ b.max.isoformat() }}"{% endif %} aria-describedby="q-{{ q.id }}-h{% if err %} q-{{ q.id }}-err{% endif %}"{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}></div>
+  <p class="hint" id="q-{{ q.id }}-h">{% if b and b.n > 0 %}{{ t('c5u.date_hint', n=b.n, date=b.min.strftime('%d.%m.%Y')) }}{% else %}{{ t('c5u.date_hint_today') }}{% endif %}</p>
+{% elif q.type == 'time' %}
+  <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
+  <div class="field-row"><input type="time" id="q-{{ q.id }}" name="{{ q.id }}" value="{{ v or '' }}" aria-describedby="q-{{ q.id }}-h{% if err %} q-{{ q.id }}-err{% endif %}"{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}></div>
+  <p class="hint" id="q-{{ q.id }}-h">{{ t('c5u.time_hint') if q.required else t('c5u.time_hint_opt') }}</p>
+{% elif q.type == 'subject' %}
+  <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
+  <select id="q-{{ q.id }}" name="{{ q.id }}"{% if subject_prefilled %} aria-describedby="q-{{ q.id }}-h"{% endif %}{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}>
+    {% if not q.required %}<option value=""{% if not v %} selected{% endif %}>{{ t('form.no_answer') }}</option>{% elif not v %}<option value="" selected disabled>{{ t('c5u.subject_choose') }}</option>{% endif %}
+    {% for o in q.options %}<option value="{{ o.id }}"{% if v == o.id %} selected{% endif %}>{{ o.label }}</option>{% endfor %}
+  </select>
+  {% if subject_prefilled %}<p class="hint" id="q-{{ q.id }}-h">{{ t('c5u.subject_hint') }}</p>{% endif %}
+{% else %}
+  <fieldset{% if err %} aria-describedby="q-{{ q.id }}-err"{% endif %}>
+    <legend class="q-label">{{ q.label }}{{ req(q) }}</legend>
+    {% if q.type == 'scale' %}
+      <div class="scale">
+        <div class="segmented scale-seg">
+        {% for n in range(q.min, q.max + 1) %}
+          <input type="radio" name="{{ q.id }}" value="{{ n }}" id="q-{{ q.id }}-{{ n }}" class="seg-input"{% if v is not none and v|string == n|string %} checked{% endif %}>
+          <label class="seg" for="q-{{ q.id }}-{{ n }}">{{ n }}{% if loop.first and q.min_label %}<span class="visually-hidden"> — {{ q.min_label }}</span>{% elif loop.last and q.max_label %}<span class="visually-hidden"> — {{ q.max_label }}</span>{% endif %}</label>
+        {% endfor %}
+        </div>
+        {% if q.min_label or q.max_label %}<div class="scale-ends" aria-hidden="true"><span>{{ q.min_label }}</span><span>{{ q.max_label }}</span></div>{% endif %}
+      </div>
+    {% elif q.type == 'yesno' %}
+      <div class="segmented yesno-seg">
+        <input type="radio" name="{{ q.id }}" value="yes" id="q-{{ q.id }}-yes" class="seg-input"{% if v == 'yes' or v is sameas true %} checked{% endif %}>
+        <label class="seg" for="q-{{ q.id }}-yes">{{ t('answer.yes') }}</label>
+        <input type="radio" name="{{ q.id }}" value="no" id="q-{{ q.id }}-no" class="seg-input"{% if v == 'no' or v is sameas false %} checked{% endif %}>
+        <label class="seg" for="q-{{ q.id }}-no">{{ t('answer.no') }}</label>
+      </div>
+    {% elif q.type in ('choice', 'moment') %}
+      <div class="choice-list">
+      {% for o in q.options %}
+        <input type="radio" name="{{ q.id }}" value="{{ o.id }}" id="q-{{ q.id }}-o{{ loop.index }}" class="choice-input"{% if v == o.id %} checked{% endif %}>
+        <label class="choice-card" for="q-{{ q.id }}-o{{ loop.index }}"><span class="radio-dot" aria-hidden="true"></span><span>{{ o.label }}</span></label>
+      {% endfor %}
+      </div>
+    {% elif q.type == 'checks' %}
+      {%- set picked = v if v is iterable and v is not string else ([v] if v else []) %}
+      <p class="hint checks-hint">{{ t('c5u.checks_hint') }}</p>
+      <div class="choice-list">
+      {% for o in q.options %}
+        <input type="checkbox" name="{{ q.id }}" value="{{ o.id }}" id="q-{{ q.id }}-o{{ loop.index }}" class="choice-input"{% if o.id in picked %} checked{% endif %}>
+        <label class="choice-card" for="q-{{ q.id }}-o{{ loop.index }}"><span class="box-dot" aria-hidden="true">{{ box_svg() }}</span><span>{{ o.label }}</span></label>
+      {% endfor %}
+      </div>
+    {% endif %}
+    {% if q.type != 'checks' %}{{ no_answer(q, v) }}{% endif %}
+  </fieldset>
+{% endif %}
+  {{ err_line(q, err) }}
+</div>
+{% endmacro %}
+
+{% macro form(questions, values, errors) %}
+{%- set vals = values or {} %}{% set errs = errors or {} %}
+<form method="post" action="{{ action }}" class="entry-form" id="fill7-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for q in questions %}
+  {%- set pair_start = q.type == 'date' and loop.nextitem is defined and loop.nextitem.type == 'time' %}
+  {%- set pair_end = q.type == 'time' and loop.previtem is defined and loop.previtem.type == 'date' %}
+  {% if pair_start %}<div class="two-fields">{% endif %}
+  {{ field(q, vals.get(q.id), errs.get(q.id)) }}
+  {% if pair_end %}</div>{% endif %}
+  {% endfor %}
+  {% if profile_anon %}
+  <div class="card anon-card anon-note">
+    <p class="anon-note-text">{{ ic.icon('eye-off') }}<span>{{ t('c5u.anon_note', label=profile_anon) }} <a href="/auth/account">{{ t('c5u.anon_note_link') }}</a></span></p>
+  </div>
+  {% endif %}
+  <div class="form-actions">
+    <button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button>
+    <a class="btn secondary" href="{{ cancel }}">{{ t('form.cancel') }}</a>
+  </div>
+</form>
+{% endmacro %}

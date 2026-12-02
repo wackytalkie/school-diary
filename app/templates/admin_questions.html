@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ t('questions.title') }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ t('questions.title') }}</h1>
+    <p class="page-sub">{{ t('questions.intro') }}</p>
+  </div>
+  <form method="get" action="/admin/questions/new" class="new-question">
+    <label for="new-type" class="visually-hidden">{{ t('questions.new_type') }}</label>
+    <select id="new-type" name="type" title="{{ t('questions.new_type') }}">
+      {% for code in ['scale', 'yesno', 'choice', 'text'] %}
+      {% set type_key = 'qtype.' ~ code %}
+      <option value="{{ code }}">{{ t(type_key) }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn primary">{{ ic.icon('plus') }}{{ t('questions.new') }}</button>
+  </form>
+  <a class="btn secondary" href="/admin/questions/preview">{{ ic.icon('eye') }}{{ t('questions.preview') }}</a>
+</div>
+{% if not questions %}
+<div class="empty-state card">
+  <img src="/static/img/diary-mark.svg" width="40" height="40" alt="" class="empty-mark">
+  <h2 class="empty-title">{{ t('questions.empty') }}</h2>
+</div>
+{% else %}
+<div class="table-card card">
+<div class="table-wrap">
+<table class="data questions">
+  <thead>
+    <tr>
+      <th scope="col" class="num">{{ t('questions.position') }}</th>
+      <th scope="col">{{ t('questions.label') }}</th>
+      <th scope="col">{{ t('questions.type') }}</th>
+      <th scope="col">{{ t('questions.required') }}</th>
+      <th scope="col">{{ t('questions.status') }}</th>
+      <th scope="col" class="num">{{ t('questions.answers') }}</th>
+      <th scope="col" class="end">{{ t('questions.actions') }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for q in questions %}
+    {% set type_key = 'qtype.' ~ q.type %}
+    <tr{% if q.hidden %} class="muted-row"{% endif %}>
+      <td class="num">{{ loop.index }}</td>
+      <td class="q-cell">
+        <span class="q-title">{{ q.label_fr }}</span>
+        <code class="q-key" title="{{ t('questions.key') }}">{{ q.key }}</code>
+      </td>
+      <td><span class="badge neutral">{{ t(type_key) }}</span></td>
+      <td>{% if q.required %}<span class="badge accent">{{ t('answer.yes') }}</span>{% else %}<span class="muted">{{ t('answer.no') }}</span>{% endif %}</td>
+      <td>{% if q.hidden %}<span class="badge warn">{{ t('questions.hidden') }}</span>{% else %}<span class="badge ok">{{ t('questions.visible') }}</span>{% endif %}</td>
+      <td class="num">{{ q.answers }}</td>
+      <td class="end">
+        <div class="row-actions">
+          <div class="btn-group">
+            <form method="post" action="/admin/questions/{{ q.id }}/move" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="direction" value="up">
+              <button type="submit" class="btn secondary sm icon-only"{% if loop.first %} disabled{% endif %} aria-label="{{ t('questions.move_up') }}" title="{{ t('questions.move_up') }}">{{ ic.icon('up') }}</button>
+            </form>
+            <form method="post" action="/admin/questions/{{ q.id }}/move" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="direction" value="down">
+              <button type="submit" class="btn secondary sm icon-only"{% if loop.last %} disabled{% endif %} aria-label="{{ t('questions.move_down') }}" title="{{ t('questions.move_down') }}">{{ ic.icon('down') }}</button>
+            </form>
+          </div>
+          <form method="post" action="/admin/questions/{{ q.id }}/visibility" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn secondary sm">{% if q.hidden %}{{ ic.icon('eye') }}{{ t('questions.show') }}{% else %}{{ ic.icon('eye-off') }}{{ t('questions.hide') }}{% endif %}</button>
+          </form>
+          <a class="btn secondary sm" href="/admin/questions/{{ q.id }}/edit">{{ ic.icon('edit') }}{{ t('questions.edit') }}</a>
+        </div>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+</div>
+{% endif %}
+{% endblock %}

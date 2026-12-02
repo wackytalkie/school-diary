@@ -1,0 +1,338 @@
+{% extends "admin5/_layout.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ t(r7key('admin.global.title')) if modern_settings else t('settings.title') }}{% endblock %}
+{% block content %}
+{% include "admin7/_owner_banner.html" %}
+{% set errs = errors or {} %}
+{% set frm = form or {} %}
+{% macro err(field) -%}
+{%- set e = errs.get(field) -%}
+{%- if e -%}
+{%- set e_key = e if e.startswith('error.') else 'error.' ~ e -%}
+<p class="error" id="err-{{ field }}">{{ ic.icon('alert') }}{{ t(e_key) }}</p>
+{%- endif -%}
+{%- endmacro %}
+<div class="page-head">
+  <div><h1>{{ t(r7key('admin.global.title')) if modern_settings else t('settings.title') }}</h1>{% if modern_settings %}<p class="page-sub">{{ t(r7key('admin.global.intro')) }}</p>{% endif %}</div>
+</div>
+
+<details class="card settings-details">
+  <summary><strong>{{ t('r7c.admin.login_title') }}</strong><span>{{ t('r7.admin.login_state', google=t('settings.login_on') if google_enabled else t('settings.login_off')) }}</span></summary>
+  <div class="settings-detail-body">
+  <form method="post" action="/admin/settings/login" class="login-methods">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="toggle-row">
+      <div>
+        <div class="tr-title" id="pw-login-title">{{ t('settings.login_password') }} <span class="badge ok">{{ t('settings.login_always') }}</span></div>
+        <div class="tr-text">{{ t('r7e.admin.login_password_text') }}</div>
+      </div>
+      <span class="switch on locked" aria-hidden="true"></span>
+    </div>
+    <div class="toggle-row">
+      <div>
+        <div class="tr-title" id="google-login-title">{{ t('settings.login_google') }} {% if google_enabled %}<span class="badge ok">{{ t('settings.login_on') }}</span>{% else %}<span class="badge neutral">{{ t('settings.login_off') }}</span>{% endif %}</div>
+        <div class="tr-text" id="google-login-text">{{ t('r7e.admin.login_google_text', domain=allowed_domain) }}</div>
+      </div>
+      <input type="checkbox" class="switch" role="switch" name="google_login_enabled" value="1" aria-labelledby="google-login-title" aria-describedby="google-login-text"{% if google_enabled %} checked{% endif %}>
+    </div>
+    <div class="toggle-row info-row">
+      <div><div class="tr-title">{{ t('r7e.admin.login_captcha') }} <span class="badge ok">{{ t('settings.login_always') }}</span></div><div class="tr-text">{{ t('r7e.admin.login_captcha_text') }}</div></div>
+    </div>
+    <div class="toggle-row">
+      <div><div class="tr-title">{{ t('r7e.admin.login_sender') }}</div><div class="tr-text">{{ t('r7e.admin.login_sender_text') }}</div></div>
+      <strong class="nowrap">{{ mail_sender or '—' }}</strong>
+    </div>
+    <div class="toggle-actions"><button type="submit" class="btn primary">{{ t('form.save') }}</button></div>
+  </form>
+</div></details>
+
+<details class="card settings-details{% if request.query_params.get('domain_error') %} sec-error{% endif %}" id="domains"{% if request.query_params.get('domain_error') %} open{% endif %}>
+  <summary><strong>{{ t(r7key('admin.domains.title')) }}</strong><span>{% for role in domain_roles %}{{ t('r7e.admin.role_pl_reader') if role == 'reader' else t('c6a.role_pl_' ~ role) }} : {{ global_domains[role]|join(', ') if global_domains[role] else t(r7key('admin.domains.any')) }}{% if not loop.last %} · {% endif %}{% endfor %}</span></summary>
+  <div class="settings-detail-body"><p class="section-sub">{{ t('r7e.admin.domains_global_intro') }}</p>
+  {% if request.query_params.get('domain_error') %}<div class="alert danger"><p>{{ t(r7key('error.invalid_domain')) }}</p></div>{% endif %}
+  <form method="post" action="/admin/settings/domains"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="domain-global-rows">{% for role in domain_roles %}<div class="domain-global-row"><label for="global-domain-{{ role }}">{{ t('r7e.admin.role_pl_reader') if role == 'reader' else t('c6a.role_pl_' ~ role) }}</label><div><input id="global-domain-{{ role }}" name="domains_{{ role }}" value="{{ global_domains[role]|join(', ') }}" placeholder="{{ t(r7key('admin.domains.any')) }}"></div></div>{% endfor %}</div>
+  <p class="hint">{{ t('r7e.admin.domains_footer') }}</p><div class="form-actions"><button class="btn primary">{{ t('form.save') }}</button></div></form></div>
+</details>
+
+{% if not modern_settings %}<details class="card settings-details{% if errs.get('student_label') %} sec-error{% endif %}"{% if errs.get('student_label') %} open{% endif %}>
+  <summary><strong>{{ t('settings.label_h') }}</strong><span>{% if errs.get('student_label') %}{{ t('r7.admin.error_to_fix') }} · {% endif %}« {{ student_label }} »</span></summary>
+  <div class="settings-detail-body">
+  <form method="post" action="/admin/settings/label" class="inline-form label-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="fld grow{% if errs.get('student_label') %} has-error{% endif %}">
+      <label for="student_label">{{ t('settings.label_field') }}</label>
+      <input type="text" id="student_label" name="student_label" maxlength="120" required
+        value="{{ frm.get('student_label') if frm.get('student_label') is not none else student_label }}"
+        aria-describedby="student_label-hint{% if errs.get('student_label') %} err-student_label{% endif %}"{% if errs.get('student_label') %} aria-invalid="true"{% endif %}>
+      <p class="hint" id="student_label-hint">{{ t('settings.label_hint') }}</p>
+      {{ err('student_label') }}
+    </div>
+    <div class="fld-actions"><button type="submit" class="btn primary">{{ t('form.save') }}</button></div>
+  </form>
+</div></details>
+
+<details class="card settings-details{% if errs.get('email') or errs.get('lang') or errs.get('recipient_id') %} sec-error{% endif %}"{% if errs.get('email') or errs.get('lang') or errs.get('recipient_id') %} open{% endif %}>
+  <summary><strong>{{ t('settings.notify_h') }}</strong><span>{% if errs.get('email') or errs.get('lang') or errs.get('recipient_id') %}{{ t('r7.admin.error_to_fix') }} · {% endif %}{{ t('r7.admin.notify_state', n=recipients|length, smtp=t('r7.admin.configured') if smtp_configured else t('r7.admin.not_configured')) }}</span></summary>
+  <div class="settings-detail-body"><p class="section-sub">{{ t('r7.admin.notify_intro') }}</p>
+  {% if not smtp_configured %}
+  <div class="alert warn" role="alert">{{ ic.icon('alert') }}<p>{{ t('settings.smtp_missing') }}</p></div>
+  {% endif %}
+
+  <div class="subsection">
+    <h3>{{ t('settings.recipients_h') }}</h3>
+    {% if not recipients %}
+    <p class="empty-inline">{{ ic.icon('mail') }}{{ t('settings.recipients_empty') }}</p>
+    {% else %}
+    <div class="table-wrap bordered">
+    <table class="data recipients r7-card-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t('settings.email') }}</th>
+          <th scope="col">{{ t('settings.lang') }}</th>
+          <th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in recipients %}
+        <tr>
+          <td class="email" data-label="{{ t('settings.email') }}">{{ r.email }}</td>
+          <td data-label="{{ t('settings.lang') }}">{% for code, label in languages %}{% if code == r.lang %}<span class="lang-cell"><span class="badge neutral">{{ code|upper }}</span> <span class="lang-name">{{ label }}</span></span>{% endif %}{% endfor %}</td>
+          <td class="end">
+            <form method="post" action="/admin/settings/recipients/{{ r.id }}/delete" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn danger sm" title="{{ t('settings.remove') }}">{{ ic.icon('trash') }}<span class="btn-label">{{ t('settings.remove') }}</span></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="subsection">
+    <h3>{{ t('settings.add_h') }}</h3>
+    <form method="post" action="/admin/settings/recipients" class="inline-form recipient-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="fld grow{% if errs.get('email') %} has-error{% endif %}">
+        <label for="r-email">{{ t('settings.email') }}</label>
+        <input type="email" id="r-email" name="email" value="{{ frm.get('email') or '' }}" maxlength="254" required{% if errs.get('email') %} aria-invalid="true" aria-describedby="err-email"{% endif %}>
+        {{ err('email') }}
+      </div>
+      <div class="fld{% if errs.get('lang') %} has-error{% endif %}">
+        <label for="r-lang">{{ t('settings.lang') }}</label>
+        <select id="r-lang" name="lang"{% if errs.get('lang') %} aria-invalid="true" aria-describedby="err-lang"{% endif %}>
+          {% for code, label in languages %}
+          <option value="{{ code }}"{% if (frm.get('lang') or 'fr') == code %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {{ err('lang') }}
+      </div>
+      <div class="fld-actions">
+        <button type="submit" class="btn primary">{{ ic.icon('plus') }}{{ t('settings.add') }}</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="subsection">
+    <h3>{{ t('settings.test_h') }}</h3>
+    {% if test_result %}
+    <div class="alert {% if test_result.ok %}ok{% else %}danger{% endif %}" role="status">
+      {% if test_result.ok %}{{ ic.icon('check') }}{% else %}{{ ic.icon('alert') }}{% endif %}
+      <p><span class="alert-title">{% if test_result.ok %}{{ t('settings.test_ok') }}{% else %}{{ t('settings.test_error') }}{% endif %}</span>{% if test_result.message %} {{ test_result.message }}{% endif %}</p>
+    </div>
+    {% endif %}
+    {% if recipients %}
+    <form method="post" action="/admin/settings/test-mail" class="inline-form test-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="fld grow{% if errs.get('recipient_id') %} has-error{% endif %}">
+        <label for="t-recipient">{{ t('settings.test_recipient') }}</label>
+        <select id="t-recipient" name="recipient_id"{% if errs.get('recipient_id') %} aria-invalid="true" aria-describedby="err-recipient_id"{% endif %}>
+          {% for r in recipients %}
+          <option value="{{ r.id }}"{% if frm.get('recipient_id') is not none and frm.get('recipient_id')|string == r.id|string %} selected{% endif %}>{{ r.email }}</option>
+          {% endfor %}
+        </select>
+        {{ err('recipient_id') }}
+      </div>
+      <div class="fld-actions">
+        <button type="submit" class="btn secondary">{{ ic.icon('mail') }}{{ t('settings.test_send') }}</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="hint">{{ t('settings.test_need_recipient') }}</p>
+    {% endif %}
+  </div>
+</div></details>
+
+<details class="card settings-details">
+  <summary><strong>{{ t('settings.log_h') }}</strong><span>{{ t('r7.admin.log_state', n=log|length, errors=log|rejectattr('ok')|list|length) }}</span></summary>
+  <div class="settings-detail-body">
+  {% if not log %}
+  <p class="empty-inline">{{ ic.icon('mail') }}{{ t('settings.log_empty') }}</p>
+  {% else %}
+  <div class="table-wrap bordered">
+  <table class="data log r7-card-table">
+    <thead>
+      <tr>
+        <th scope="col">{{ t('settings.log_time') }}</th>
+        <th scope="col">{{ t('settings.log_recipient') }}</th>
+        <th scope="col" class="num">{{ t('settings.log_entry') }}</th>
+        <th scope="col">{{ t('settings.log_result') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in log %}
+      <tr{% if not row.ok %} class="error-row"{% endif %}>
+        <td class="tnum nowrap log-time" data-label="{{ t('settings.log_time') }}">{% if row.at %}{{ row.at.strftime('%d.%m.%Y %H:%M') }}{% else %}{{ t('answer.empty') }}{% endif %}</td>
+        <td class="email log-recipient" data-label="{{ t('settings.log_recipient') }}">{{ row.recipient }}</td>
+        <td class="num log-entry" data-label="{{ t('settings.log_entry') }}">{% if row.entry_id is not none %}{{ row.entry_id }}{% else %}{{ t('answer.empty') }}{% endif %}</td>
+        <td class="result" data-label="{{ t('settings.log_result') }}">{% if row.ok %}<span class="badge ok">{{ t('settings.log_ok') }}</span>{% else %}<span class="badge rouge">{{ t('settings.log_error')|trim(' :') }}</span> <span class="err-text">{{ row.error or '' }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div></details>{% endif %}
+{% macro listcard(kind, title, sub, newlabel) %}
+{% set lv = lists[kind] %}{% set lerr = lv.errors %}
+<details class="card settings-details flush{% if lerr %} sec-error{% endif %}" aria-labelledby="{{ kind }}-h" id="{{ kind }}-details"{% if lerr or request.query_params.get('open') == kind %} open{% endif %}>
+  {% set state_key = 'r7c.admin.' ~ kind ~ '_state' %}<summary><strong id="{{ kind }}-h">{{ title }}</strong><span>{% if lerr %}{{ t('r7.admin.error_to_fix') }} · {% endif %}{{ t(state_key, n=lv.rows|length, hidden=lv.rows|selectattr('hidden')|list|length) }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ sub }}</p>
+  {% if lerr %}<div class="alert danger s5-22" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('qform.has_errors') }}</p></div>{% endif %}
+  <form method="post" action="/admin/settings/lists/{{ kind }}" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">{{ t('c5a.list_save') }}</button>
+  <div class="table-wrap s5-14">
+  <table class="data options-table list-table r7-card-table">
+    <thead><tr><th scope="col" class="num">{{ t('qform.option_pos') }}</th><th scope="col">{{ t('c5a.lang_fr') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></th><th scope="col">{{ t('c5a.lang_lt') }}</th><th scope="col">{{ t('c5a.lang_en') }}</th><th scope="col">{{ t('c5a.th_status') }}</th><th scope="col" class="num">{{ t('c5a.th_answers') }}</th><th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th></tr></thead>
+    <tbody>
+    {% for r in lv.rows %}{% set re = lerr.get(r.id|string) or {} %}{% set row_no = loop.index %}
+    <tr{% if r.hidden %} class="muted-row"{% endif %}>
+      <td class="num" data-label="{{ t('qform.option_pos') }}">{{ loop.index }}<input type="hidden" name="item_id" value="{{ r.id }}"></td>
+      {% for l in ('fr', 'lt', 'en') %}<td data-label="{{ t('c5a.lang_' ~ l) }}"{% if re.get(l) %} class="has-error"{% endif %}><input type="text" name="{{ l }}" value="{{ r.labels.get(l) or '' }}" maxlength="120" aria-label="{{ row_no }} — {{ t('c5a.lang_' ~ l) }}"{% if re.get(l) %} aria-invalid="true" title="{{ t(re.get(l)) }}"{% endif %}></td>{% endfor %}
+      <td data-label="{{ t('c5a.th_status') }}">{% if r.hidden %}<span class="badge warn">{{ t('c5a.hidden_m') }}</span>{% else %}<span class="badge ok">{{ t('c5a.visible') }}</span>{% endif %}</td>
+      <td class="num" data-label="{{ t('c5a.th_answers') }}">{{ r.uses }}</td>
+      <td class="end"><div class="row-actions">
+        <div class="btn-group"><button type="submit" formaction="/admin/settings/lists/{{ kind }}/{{ r.id }}/move" name="direction" value="up" class="btn secondary sm icon-only"{% if loop.first %} disabled{% endif %} aria-label="{{ t('c5a.up') }}" title="{{ t('c5a.up') }}">{{ ic.icon('up') }}</button><button type="submit" formaction="/admin/settings/lists/{{ kind }}/{{ r.id }}/move" name="direction" value="down" class="btn secondary sm icon-only"{% if loop.last %} disabled{% endif %} aria-label="{{ t('c5a.down') }}" title="{{ t('c5a.down') }}">{{ ic.icon('down') }}</button></div>
+        <button type="submit" formaction="/admin/settings/lists/{{ kind }}/{{ r.id }}/visibility" class="btn secondary sm">{% if r.hidden %}{{ ic.icon('eye') }}{{ t('c5a.show_item') }}{% else %}{{ ic.icon('eye-off') }}{{ t('c5a.hide') }}{% endif %}</button>
+      </div></td>
+    </tr>
+    {% endfor %}
+    {% set ne = lerr.get('new') or {} %}
+    <tr class="new-row">
+      <td class="num"><span class="badge accent">+</span></td>
+      <td{% if ne.get('fr') %} class="has-error"{% endif %}><input type="text" name="new_fr" value="{{ lv.new.get('fr') or '' }}" maxlength="120" placeholder="{{ newlabel }}" aria-label="{{ t('c5a.list_new') }} — {{ t('c5a.lang_fr') }}"{% if ne.get('fr') %} aria-invalid="true" title="{{ t(ne.get('fr')) }}"{% endif %}></td>
+      <td><input type="text" name="new_lt" value="{{ lv.new.get('lt') or '' }}" maxlength="120" aria-label="{{ t('c5a.list_new') }} — {{ t('c5a.lang_lt') }}"></td>
+      <td><input type="text" name="new_en" value="{{ lv.new.get('en') or '' }}" maxlength="120" aria-label="{{ t('c5a.list_new') }} — {{ t('c5a.lang_en') }}"></td>
+      <td colspan="3" class="muted small">{{ t('c5a.list_new_hint') }}</td>
+    </tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="list-actions"><button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('c5a.list_save') }}</button><span class="hint s5-19">{{ t('c5a.list_hint') }}</span></div>
+  </form>
+</div></details>
+{% endmacro %}
+{{ listcard('subject', t('c5a.list_subjects'), t('c5a.list_subjects_sub'), t('c5a.list_new_subject')) }}
+{{ listcard('moment', t('c5a.list_moments'), t('c5a.list_moments_sub'), t('c5a.list_new_moment')) }}
+
+{#- ===== R6.6: school-holiday series (Vacances scolaires) + public-holiday lists (Jours fériés), mockups 114–116, 147–149 ===== -#}
+{% set H6 = hol %}{% set herr = H6.errors or {} %}{% set hv = H6['values'] or {} %}
+{% macro wd_date(d) %}{{ t('weekday.' ~ d.weekday())|lower }} {{ d.strftime('%d.%m.%Y') }}{% endmacro %}
+{% macro herr_p(field) %}{% if herr.get(field) %}<p class="error" id="herr-{{ field }}">{{ ic.icon('alert') }}{{ t('c6a.err_end_before' if herr.get(field) == 'error.end_before_start' else herr.get(field)) }}</p>{% endif %}{% endmacro %}
+<details class="card settings-details flush{% if herr %} sec-error{% endif %}" aria-labelledby="vac-h" id="vacances"{% if herr %} open{% endif %}>
+  <summary><strong id="vac-h">{{ t('c6a.vac_h') }}</strong><span>{% if herr %}{{ t('r7.admin.error_to_fix') }} · {% endif %}{{ t('r7.admin.holiday_series_state', n=H6.series|length, names=H6.series|map(attribute='name')|join(' · ')) }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ t('r7.admin.holidays_intro') }}</p>
+  {% if herr.get('series') %}<div class="alert danger s5-22" role="alert">{{ ic.icon('alert') }}<p>{{ t(herr.get('series')) }}</p></div>{% endif %}
+  {% if H6.series %}
+  <div class="table-wrap">
+  <table class="data vac-table r6-series r7-card-table">
+    <thead><tr><th scope="col">{{ t('c6a.th_series') }}</th><th scope="col" class="num">{{ t('c6a.th_periods') }}</th><th scope="col">{{ t('c6a.th_used_by') }}</th><th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th></tr></thead>
+    <tbody>
+    {% for x in H6.series %}{% set is_cur = H6.cur and x.id == H6.cur.id %}
+    {% if H6.rename == x.id %}
+    <tr class="edit-row"><td colspan="4"><form class="r6-series-rename" method="post" action="/admin/settings/holidays/{{ x.id }}/rename" novalidate><input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% if H6.cur %}<input type="hidden" name="serie" value="{{ H6.cur.id }}">{% endif %}<div class="fld grow{% if herr.get('name') %} has-error{% endif %}"><label for="ren-{{ x.id }}">{{ t('c6a.series_name') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></label><input id="ren-{{ x.id }}" name="name" type="text" value="{{ hv.get('name') if H6.form == 'rename' else x.name }}" maxlength="80"{% if herr.get('name') %} aria-invalid="true" aria-describedby="herr-name"{% endif %}>{{ herr_p('name') }}</div><div class="fld-actions"><button class="btn primary" type="submit">{{ ic.icon('check') }}{{ t('form.save') }}</button><a class="btn secondary" href="/admin/settings{% if H6.cur %}?serie={{ H6.cur.id }}{% endif %}#vacances">{{ t('form.cancel') }}</a></div></form></td></tr>
+    {% else %}
+    <tr{% if is_cur %} class="r6-current"{% endif %}>
+      <td data-label="{{ t('c6a.th_series') }}"><a class="q-title" href="/admin/settings?serie={{ x.id }}#vac-serie">{{ x.name }}</a>{% if is_cur %}<span class="person-mail">{{ t('c6a.series_open_below') }}</span>{% endif %}</td>
+      <td class="num" data-label="{{ t('c6a.th_periods') }}">{{ x.n_periods }}</td>
+      <td data-label="{{ t('c6a.th_used_by') }}">{% if x.used %}{{ pl('c5a.n_campaign', x.used) }}{% else %}<span class="muted">{{ t('c6a.no_campaign') }}</span>{% endif %}</td>
+      <td class="end"><div class="row-actions">{% if not is_cur %}<a class="btn secondary sm" href="/admin/settings?serie={{ x.id }}#vac-serie">{{ ic.icon('eye') }}{{ t('c5a.open') }}</a>{% endif %}<a class="btn secondary sm" href="/admin/settings?{% if H6.cur %}serie={{ H6.cur.id }}&amp;{% endif %}rename={{ x.id }}#vacances">{{ ic.icon('edit') }}{{ t('c6a.rename') }}</a>{% if not x.used %}<form method="post" action="/admin/settings/holidays/{{ x.id }}/delete" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="btn danger sm">{{ ic.icon('trash') }}{{ t('entries.delete') }}</button></form>{% endif %}</div></td>
+    </tr>
+    {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <form class="vac-add" method="post" action="/admin/settings/holidays" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h3>{{ t('c6a.series_new') }}</h3>
+    {% set ne = H6.form == 'new' %}
+    <div class="vac-dates"><div class="fld r6-series-name{% if ne and herr.get('name') %} has-error{% endif %}"><label for="s-new">{{ t('c6a.series_name') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></label><input id="s-new" name="name" type="text" maxlength="80" value="{{ hv.get('name') if ne else '' }}" placeholder="{{ t('c6a.series_ph') }}"{% if ne and herr.get('name') %} aria-invalid="true" aria-describedby="herr-name"{% endif %}>{% if ne %}{{ herr_p('name') }}{% endif %}</div>
+    <div class="fld-actions"><button class="btn primary" type="submit">{{ ic.icon('plus') }}{{ t('c6a.series_create') }}</button></div></div>
+    <p class="hint">{{ t('c6a.series_new_hint') }}</p>
+  </form>
+</div>
+
+{% if H6.cur %}{% set ser = H6.cur %}
+<details class="settings-details nested-series flush{% if herr and H6.form in ('add', 'edit') %} sec-error{% endif %}" aria-labelledby="ser-h" id="vac-serie"{% if (herr and H6.form in ('add', 'edit')) or request.query_params.get('serie') %} open{% endif %}>
+  <summary><strong id="ser-h">{{ ser.name }}</strong><span>{{ pl('c6a.n_periods', H6.periods|length) }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ t('c6a.series_periods_sub') }} {% if H6.cur_used %}{{ pl('c6a.series_used', H6.cur_used) }}{% else %}{{ t('c6a.series_unused') }}{% endif %}</p>
+  {% if H6.periods %}
+  <div class="table-wrap s5-14">
+  <table class="data vac-table r7-card-table">
+    <thead><tr><th scope="col">{{ t('c6a.th_name') }}</th><th scope="col">{{ t('admin.filter_from') }}</th><th scope="col">{{ t('admin.filter_to') }}</th><th scope="col" class="num">{{ t('c6a.th_school_days') }}</th><th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th></tr></thead>
+    <tbody>
+    {% for v in H6.periods %}
+    {% if H6.edit == v.id %}{% set ev = hv if H6.form == 'edit' else {'name_fr': v.names.get('fr', ''), 'name_lt': v.names.get('lt', ''), 'name_en': v.names.get('en', ''), 'start': v.start.isoformat(), 'end': v.end.isoformat()} %}
+    <tr class="edit-row">
+      <td colspan="5">
+        <form class="vac-edit" method="post" action="/admin/settings/holidays/{{ ser.id }}/periods/{{ v.id }}" novalidate>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="lang-inputs">{% for l in ('fr', 'lt', 'en') %}<div class="fld{% if H6.form == 'edit' and herr.get('name_' ~ l) %} has-error{% endif %}"><label for="e-{{ l }}">{{ t('c5a.lang_' ~ l) }}{% if l == 'fr' %} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}</label><input id="e-{{ l }}" name="name_{{ l }}" type="text" maxlength="120" value="{{ ev.get('name_' ~ l) }}">{% if H6.form == 'edit' %}{{ herr_p('name_' ~ l) }}{% endif %}</div>{% endfor %}</div>
+          <div class="vac-dates"><div class="fld{% if H6.form == 'edit' and herr.get('start') %} has-error{% endif %}"><label for="e-from">{{ t('admin.filter_from') }}</label><input id="e-from" name="start" type="date" value="{{ ev.get('start') }}">{% if H6.form == 'edit' %}{{ herr_p('start') }}{% endif %}</div><div class="fld{% if H6.form == 'edit' and herr.get('end') %} has-error{% endif %}"><label for="e-to">{{ t('c6a.to_incl') }}</label><input id="e-to" name="end" type="date" value="{{ ev.get('end') }}">{% if H6.form == 'edit' %}{{ herr_p('end') }}{% endif %}</div>
+          <div class="fld-actions"><button class="btn primary" type="submit">{{ ic.icon('check') }}{{ t('form.save') }}</button><a class="btn secondary" href="/admin/settings?serie={{ ser.id }}#vac-serie">{{ t('form.cancel') }}</a></div></div>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr>
+      <td data-label="{{ t('c6a.th_name') }}"><span class="q-title">{{ v.names.get('fr') or v.name }}</span><span class="person-mail">{{ v.names.get('lt') or '—' }} · {{ v.names.get('en') or '—' }}</span></td>
+      <td class="tnum nowrap" data-label="{{ t('admin.filter_from') }}">{{ wd_date(v.start) }}</td>
+      <td class="tnum nowrap" data-label="{{ t('admin.filter_to') }}">{{ wd_date(v.end) }}</td>
+      <td class="num" data-label="{{ t('c6a.th_school_days') }}">{{ v.school_days }}</td>
+      <td class="end"><div class="row-actions"><a class="btn secondary sm" href="/admin/settings?serie={{ ser.id }}&amp;edit={{ v.id }}#vac-serie">{{ ic.icon('edit') }}{{ t('c5a.edit') }}</a><form method="post" action="/admin/settings/holidays/{{ ser.id }}/periods/{{ v.id }}/delete" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="btn danger sm">{{ ic.icon('trash') }}{{ t('entries.delete') }}</button></form></div></td>
+    </tr>
+    {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="empty-inline s5-22">{{ ic.icon('info') }}{{ t('c6a.series_empty') }}</p>{% endif %}
+  {% set ae = H6.form == 'add' %}{% set av = hv if ae else {} %}
+  <form class="vac-add" method="post" action="/admin/settings/holidays/{{ ser.id }}/periods" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <h3>{{ t('c6a.period_add_h', name=ser.name) }}</h3>
+    <div class="lang-inputs">{% for l in ('fr', 'lt', 'en') %}<div class="fld{% if ae and herr.get('name_' ~ l) %} has-error{% endif %}"><label for="n-{{ l }}">{{ t('c5a.lang_' ~ l) }}{% if l == 'fr' %} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}</label><input id="n-{{ l }}" name="name_{{ l }}" type="text" maxlength="120" value="{{ av.get('name_' ~ l) or '' }}"{% if l == 'fr' %} placeholder="{{ t('c6a.period_ph') }}"{% endif %}>{% if ae %}{{ herr_p('name_' ~ l) }}{% endif %}</div>{% endfor %}</div>
+    <div class="vac-dates"><div class="fld{% if ae and herr.get('start') %} has-error{% endif %}"><label for="n-from">{{ t('admin.filter_from') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></label><input id="n-from" name="start" type="date" value="{{ av.get('start') or '' }}">{% if ae %}{{ herr_p('start') }}{% endif %}</div><div class="fld{% if ae and herr.get('end') %} has-error{% endif %}"><label for="n-to">{{ t('c6a.to_incl') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></label><input id="n-to" name="end" type="date" value="{{ av.get('end') or '' }}">{% if ae %}{{ herr_p('end') }}{% endif %}</div>
+    <div class="fld-actions"><button class="btn primary" type="submit">{{ ic.icon('plus') }}{{ t('settings.add') }}</button></div></div>
+    <p class="hint">{{ t('c6a.period_hint') }}</p>
+  </form>
+</div></details>
+{% endif %}
+</details>
+
+<details class="card settings-details" aria-labelledby="fer-h" id="feries">
+  <summary><strong id="fer-h">{{ t('c6a.ph_h') }}</strong><span>{{ t('r7.admin.public_holiday_state', years=H6.year, lt=H6.ph_lists[0].rows|length, fr=H6.ph_lists[1].rows|length) }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ t('r7.admin.public_holidays_intro') }}</p>
+  {% for L6 in H6.ph_lists %}
+  <h3 class="r6-feries-h">{{ t('c6a.ph_title_' ~ L6.code) }}<span class="muted small">{{ pl('unit.day', L6.rows|length) }} · {{ t('c6a.ph_rule_' ~ L6.code) }} · {{ pl('c6a.ph_used', L6.campaigns) }}</span></h3>
+  <ul class="holiday-list">
+  {% for r in L6.rows %}
+    <li class="{{ 'we' if r.weekend }}"><span class="hd-date tnum">{{ t('weekday.' ~ r.date.weekday())[:3]|lower }}. {{ r.date.strftime('%d.%m.%Y') }}</span><span class="hd-name">{{ r.name }}</span>{% if r.weekend %}<span class="badge neutral">{{ t('c6a.tag_weekend') }}</span>{% elif r.vacation %}<span class="badge neutral" title="{{ r.vacation }}">{{ t('c6a.tag_vac') }}</span>{% endif %}</li>
+  {% endfor %}
+  </ul>
+  {% endfor %}
+</div></details>
+<details class="card settings-details" id="owner-transfer"><summary><strong>{{ t(r7key('admin.transfer.title')) }}</strong><span>{{ t(r7key('admin.transfer.current'), name=owner_account.name or owner_account.email, email=owner_account.email) if owner_account else '' }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ t(r7key('admin.transfer.settings_intro')) }}</p>{% if owner_candidates %}<form method="post" action="/admin/owner/transfer" class="transfer-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="phase" value="confirm"><div class="fld"><label for="settings-new-owner">{{ t(r7key('admin.transfer.new_owner')) }}</label><select id="settings-new-owner" name="new_email" required><option value="" selected disabled>{{ t('r7c.admin.transfer_choose') }}</option>{% for account in owner_candidates %}<option value="{{ account.email }}">{{ account.name or account.email }} · {{ account.email }}</option>{% endfor %}</select></div><div class="fld"><label for="settings-owner-confirm">{{ t(r7key('admin.transfer.confirm_email')) }}</label><input id="settings-owner-confirm" type="email" name="confirmation" required></div><label class="check-row"><input type="checkbox" name="keep_admin" value="1" checked> {{ t(r7key('admin.transfer.keep_admin')) }}</label><p class="hint">{{ t(r7key('admin.transfer.mail_note')) }}</p><div class="form-actions"><button class="btn danger">{{ t('r7e.admin.transfer.review') }}</button></div></form>{% else %}<p class="muted">{{ t(r7key('admin.transfer.none')) }}</p>{% endif %}</div></details>
+{% endblock %}

@@ -1,0 +1,26 @@
+{#- Sheet 33 (mockups 167–168): account page of an ADMINISTRATOR (owner or added) — "Aussi parent", owner only. #}
+{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}{% import "_ui.html" as ui with context %}
+{% block title %}{{ t('teachers.admin') }} · {{ acc.name or acc.email }}{% endblock %}
+{% block content %}{% include "admin7/_owner_banner.html" %}
+{%- set nm = acc.name or acc.email %}
+<nav class="crumbs"><a href="/admin/teachers">{{ t('nav.teachers') }}</a><span aria-hidden="true">/</span><span>{{ nm }}</span></nav>
+<div class="page-head stacked"><h1>{{ t('c6a.adm_h_own') if own else t('teachers.admin') }}</h1><p class="page-sub">{{ t('c6a.adm_sub_owner') if info.owner else t('c6a.adm_sub_added') }}</p></div>
+{% if error %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p>{{ t(error) }}</p></div>{% endif %}
+<section class="card settings-section">
+  <div class="person s5-8"><span class="avatar" aria-hidden="true">{{ ui.initials(acc.name, acc.email) }}</span><span><span class="person-name">{{ nm }}</span><span class="person-mail">{{ acc.email }}</span></span></div>
+  <p class="readonly"><span class="ro-label">{{ t('c5a.role_current') }}</span> <span class="badge accent">{{ t('teachers.admin') }}</span> <span class="muted small">{{ t('c6a.adm_owner_note') if info.owner else t('c6a.adm_added_note') }}</span></p>
+  <form method="post" action="/admin/teachers/{{ acc.id }}/admin" class="r33-parent-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check r33-check"><input type="checkbox" name="also_parent" value="1"{% if parent_on %} checked{% endif %}><span><strong>{{ t('c6a.adm_also_parent') }}</strong></span></label>
+    {%- set p = 'c6a.adm_pio_' if own else 'c6a.adm_pi_' %}
+    <div class="rule-box">{{ ic.icon('info') }}<div>{{ t(p ~ 'a') }} <strong>{{ t('c5a.role_parent') }}</strong> {{ t(p ~ 'b') }} <strong>{{ t('c6u.nav_parent') }}</strong> {{ t(p ~ 'c', name=nm) }}</div></div>
+    <div class="form-actions"><button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button><a class="btn secondary" href="/admin/teachers">{{ t('form.cancel') }}</a></div>
+  </form>
+</section>
+{% if not info.owner %}
+<section class="card settings-section">
+  <header class="section-head"><h2>{{ t('c6a.adm_remove') }}</h2><p class="section-sub">{{ t('c6a.adm_remove_sub') }}</p></header>
+  <a class="btn danger" href="/admin/teachers/{{ acc.id }}/admin/remove">{{ t('c6a.adm_remove_btn') }}</a>
+</section>
+{% endif %}
+{% endblock %}

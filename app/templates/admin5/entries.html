@@ -1,0 +1,80 @@
+{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}{% import "_ui.html" as ui with context %}
+{% block title %}{{ t('admin.title') }}{% endblock %}
+{% block content %}{% include "admin7/_owner_banner.html" %}
+<div class="page-head">
+  <h1>{{ t('admin.title') }}</h1>
+  <div class="head-actions">
+    <a class="btn secondary sm" href="/admin/export.csv?{{ export_query }}">{{ ic.icon('download') }}{{ t('admin.export_csv') }}</a>
+    <a class="btn secondary sm" href="/admin/export.xlsx?{{ export_query }}">{{ ic.icon('download') }}{{ t('admin.export_xlsx') }}</a>
+  </div>
+</div>
+<form method="get" action="/admin" class="card toolbar filters filters-stage">
+  {% if current_project_id %}<input type="hidden" name="project" value="{{ current_project_id }}">{% endif %}
+  <div class="fld fld-teacher">
+    <label for="f-teacher">{{ t('admin.filter_teacher') }}</label>
+    <select id="f-teacher" name="teacher_id">
+      <option value="">{{ t('admin.filter_all') }}</option>
+      {% for tid, temail, tname in teachers %}
+      <option value="{{ tid }}"{% if filters.teacher_id == tid|string %} selected{% endif %}>{% if tname %}{{ tname }} ({{ temail }}){% else %}{{ temail }}{% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="fld fld-stage">
+    <label for="f-stage">{{ t('c5a.f_stage') }}</label>
+    <select id="f-stage" name="stage">
+      <option value="">{{ t('c5a.f_all_stages') }}</option>
+      {% for sid, label in stages %}<option value="{{ sid }}"{% if filters.stage == sid|string %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="fld"><label for="f-from">{{ t('admin.filter_from') }}</label><input type="date" id="f-from" name="date_from" value="{{ filters.date_from }}"></div>
+  <div class="fld"><label for="f-to">{{ t('admin.filter_to') }}</label><input type="date" id="f-to" name="date_to" value="{{ filters.date_to }}"></div>
+  {% if filters.anonymous %}<input type="hidden" name="anonymous" value="1">{% endif %}
+  <div class="fld-actions">
+    <button type="submit" class="btn primary">{{ ic.icon('filter') }}{{ t('admin.filter_apply') }}</button>
+    <a class="btn ghost" href="/admin">{{ t('admin.filter_reset') }}</a>
+  </div>
+</form>
+<p class="result-count">{{ t('admin.total', n=total) }}{% if filters.anonymous %} · <span class="badge anon">{{ ic.icon('eye-off') }}{{ t('c5a.anon_only') }}</span> <a href="/admin{{ '?' ~ clear_anon_query if clear_anon_query }}">{{ t('c5a.anon_only_clear') }}</a>{% endif %}</p>
+{% if not groups %}
+<div class="empty-state card">
+  <img src="/static/img/diary-mark.svg" width="40" height="40" alt="" class="empty-mark">
+  <h2 class="empty-title">{{ t('admin.empty') }}</h2>
+  <p class="empty-text">{{ t('admin.empty_hint') }}</p>
+  <a class="btn secondary" href="/admin">{{ t('admin.filter_reset') }}</a>
+</div>
+{% endif %}
+{% for g in groups %}
+{% set a = g.author %}
+<section class="teacher-group">
+  <header class="teacher-head">
+    <span class="avatar lg" aria-hidden="true">{{ ui.initials(a.name, a.email) }}</span>
+    <div class="teacher-id">
+      <h2>{{ a.name or a.email }}{% if a.kind == 'student' %} <span class="badge accent outline">{{ t('c5a.role_student') }}</span>{% endif %}</h2>
+      {% if a.email and a.name != a.email %}<span class="muted">{{ a.email }}</span>{% endif %}
+    </div>
+    <span class="badge neutral">{{ ui.count_label(g.n) }}</span>
+  </header>
+  {% for day, entries in g.days %}
+  <section class="day">
+    <header class="day-head">
+      <h3><time datetime="{{ day.isoformat() }}">{{ ui.day_title(day) }}</time></h3>
+      <span class="day-count">{{ ui.count_label(entries|length) }}</span>
+    </header>
+    {% for e in entries %}
+    <article class="entry card">
+      <header class="entry-head">
+        <div class="entry-meta">
+          {% set ob = obs.get(e.id) or {} %}<time class="entry-time" datetime="{{ e.created_local.isoformat() }}">{{ ob.time or e.created_local.strftime('%H:%M') }}</time>
+          {% if e.badge %}<span class="badge neutral">{{ e.badge }}</span>{% endif %}
+          {% if e.author.anonymous %}<a class="badge anon anon-link" href="/admin?anonymous=1" title="{{ t('c5a.anon_title', label=e.author.shown_as) }} — {{ t('c5a.anon_only_link') }}">{{ ic.icon('eye-off') }}{{ t('c5a.anon_badge', label=e.author.shown_as) }}</a>{% endif %}
+          <span class="edited">{% if e.observed_differs or ob.dated %}{{ t('c5a.observed', date=e.day.strftime('%d.%m')) }} · {% endif %}{{ t('c5a.saved', date=e.created_local.strftime('%d.%m'), time=e.created_local.strftime('%H:%M')) }}{% if e.updated_local %} · {{ t('entries.edited', time=e.updated_local.strftime('%d.%m.%Y %H:%M')) }}{% endif %}</span>
+        </div>
+      </header>
+      {{ ui.answers(e.answers_display) }}
+    </article>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

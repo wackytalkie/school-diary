@@ -1,0 +1,52 @@
+{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}{% import "_ui.html" as ui with context %}{% import "_camp5.html" as cp with context %}{% import "admin5/_head.html" as hd with context %}
+{% block title %}{{ cv.name }}{% endblock %}
+{% block content %}
+{{ hd.camp_head(cv, 'overview') }}
+{% if problems %}
+<div class="alert danger" role="alert">{{ ic.icon('alert') }}<div><p class="alert-title">{{ t('c5a.schedule_problems') }}</p><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div></div>
+{% endif %}
+{% if tl %}{{ cp.timeline_card(tl, true) }}<div class="card r7-timeline-mobile"><h2>{{ t('r7.admin.calendar') }}</h2><ul>{% for s in tl.mobile_stages %}<li><span class="tl-mobile-dot {{ s.state }}" aria-hidden="true"></span><div><strong>{{ s.title }}</strong><span>{{ s.start.strftime('%d.%m') }}–{% if s.end %}{{ s.end.strftime('%d.%m.%Y') }}{% else %}{{ t('c5a.no_end') }}{% endif %}</span></div>{{ cp.stage_badge(s.state) }}</li>{% endfor %}{% for h in tl.mobile_offdays %}<li><span class="tl-mobile-dot off" aria-hidden="true"></span><div><strong>{{ h.label }}</strong><span>{{ t(h.label_key) }}</span></div></li>{% endfor %}{% if tl.today_label %}<li class="today"><span class="tl-mobile-dot current" aria-hidden="true"></span><strong>{{ tl.today_label }}</strong></li>{% endif %}</ul><p class="hint">{{ t('r7.admin.people_detail_fill') }}</p></div>{% endif %}
+
+<section class="card settings-section flush" aria-labelledby="st-h">
+  <header class="section-head card-head s5-8"><div><h2 id="st-h">{{ t('r7.admin.questionnaires') }}</h2></div>
+    {% if cv.status not in ('finished', 'cancelled') %}<a class="btn primary" href="/admin/campaigns/{{ cv.id }}/stages/new">{{ ic.icon('plus') }}{{ t('c5a.add_stage') }}</a>{% endif %}</header>
+  <div class="table-wrap">
+  <table class="data stages r7-card-table">
+    <thead><tr><th scope="col" class="num">{{ t('qform.option_pos') }}</th><th scope="col">{{ t('c5a.th_stage') }}</th><th scope="col">{{ t('c5a.th_period') }}</th><th scope="col">{{ t('c5a.th_per') }}</th><th scope="col" class="num">{{ t('c5a.th_resp') }}</th><th scope="col">{{ t('c5a.th_status') }}</th><th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th></tr></thead>
+    <tbody>
+    {% for s in stages %}
+    <tr{% if s.state == 'current' and cv.status != 'cancelled' %} class="current-row"{% endif %}>
+      <td class="num" data-label="{{ t('qform.option_pos') }}"><span class="pos">{{ s.pos }}</span></td>
+      <td class="stage-cell" data-label="{{ t('c5a.th_stage') }}"><a class="q-title" href="/admin/stages/{{ s.id }}">{{ s.name }}</a><span class="person-mail">{{ s.nq }}</span></td>
+      <td class="tnum nowrap" data-label="{{ t('c5a.th_period') }}">{% if s.end_s %}{{ s.start_s }} → <strong>{{ s.end_s }}</strong>{% else %}{{ t('c5a.since', date=s.start_s) }}{% endif %}<span class="person-mail">{{ s.length }}{% if s.overlap_text %} · {{ s.overlap_text }}{% endif %}</span></td>
+      <td data-label="{{ t('c5a.th_per') }}">{{ s.per_label }}{% if s.school %} <span class="muted small">· {{ t('c5a.school_days') }}</span>{% endif %}<span class="person-mail">{{ t('r7.admin.custom_each') if s.periodicity == 'custom' else s.rule }}</span></td>
+      <td class="num" data-label="{{ t('c5a.th_resp') }}">{{ s.n_respondents }}</td>
+      <td data-label="{{ t('c5a.th_status') }}">{% if s.state == 'cancelled' %}<span class="badge rouge outline">{{ t('c6a.status_cancelled') }}</span>{% else %}{{ cp.stage_badge(s.state) }}{% endif %}</td>
+      <td class="end">{% if cv.status == 'cancelled' %}<a class="btn text sm" href="/admin/stages/{{ s.id }}">{{ ic.icon('eye') }}{{ t('c6a.view') }}</a>{% else %}<div class="row-actions"><a class="btn secondary sm" href="/admin/stages/{{ s.id }}">{{ ic.icon('edit') }}{{ t('c5a.edit') }}</a>
+      </div>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">{{ t('c5a.stages_empty') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+<p class="hint s5-18">{{ t('r7.admin.sorted_overlap') }}</p>
+
+<section class="card settings-section" aria-labelledby="fin-h">
+  <header class="section-head"><h2 id="fin-h">{{ t('c5a.final_h') }}</h2><p class="section-sub">{{ t('r7.admin.final_intro') }}</p></header>
+  {% if final_errors %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('qform.has_errors') }}</p></div>{% endif %}
+  <form method="post" action="/admin/campaigns/{{ cv.id }}/final-thanks" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="lang-areas">
+    {% for l in ('fr', 'lt', 'en') %}{% set fe = final_errors.get('final_' ~ l) %}
+    <div class="fld{% if fe %} has-error{% endif %}"><label for="ft-{{ l }}">{{ t('c5a.lang_' ~ l) }}{% if l == 'fr' %} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}</label><textarea id="ft-{{ l }}" name="final_{{ l }}" rows="4"{% if not cv.editable %} readonly{% endif %}{% if fe %} aria-invalid="true" aria-describedby="err-final-{{ l }}"{% endif %}>{{ final_values.get('final_' ~ l) }}</textarea>{% if fe %}<p class="error" id="err-final-{{ l }}">{{ ic.icon('alert') }}{{ t(fe) }}</p>{% endif %}</div>
+    {% endfor %}
+  </div>
+  <p class="hint">{{ t('c5a.fallback') }}</p>
+  {% if cv.editable %}<div class="form-actions s5-13"><button class="btn primary" type="submit">{{ ic.icon('check') }}{{ t('form.save') }}</button></div>{% endif %}
+  </form>
+</section>
+
+{% endblock %}

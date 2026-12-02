@@ -1,0 +1,6 @@
+{#- baltcore-auth v0.1.1 hook (Mon compte, under the title): result of the diary Préférences form (mockup 61). -#}
+{% import "_icons.html" as ic %}
+{%- set prefs_state = request.query_params.get('prefs') if request else None %}
+{% if prefs_state == 'saved' %}<div class="alert ok" role="status">{{ ic.icon('check') }}<p><span class="alert-title">{{ t('c5u.prefs_saved') }}</span></p></div>
+{% elif prefs_state == 'invalid' %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p><span class="alert-title">{{ t('c5u.prefs_invalid') }}</span></p></div>{% endif %}
+{% if request.query_params.get('backup') == 'saved' %}<div class="alert ok" role="status">{{ ic.icon('check') }}<p><span class="alert-title">{{ t('r7b.account.backup_saved') }}</span></p></div>{% endif %}

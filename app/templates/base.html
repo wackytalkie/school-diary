@@ -1,0 +1,79 @@
+{% import "_icons.html" as ic %}
+{% import "_ui.html" as ui with context %}
+{% if user and not preview_frame %}{% set nav7 = r7_nav_context(request, user) %}{% endif %}
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}{{ t('app.title') }}{% endblock %}{% if student_label and (preview_frame or not user or ((nav7.projects or nav7.show_fill) and not nav7.multi_project)) %} · {{ student_label }}{% endif %}</title>
+<link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/style.css">
+{% block head_extra %}{% endblock %}
+{% if preview_frame %}<base target="_top">{% endif %}
+</head>
+<body class="{% block body_class %}{% if preview_frame %}is-teacher is-preview{% elif user and (user.is_admin or user.role in ('reader', 'parent')) %}is-admin{% else %}is-teacher{% endif %}{% endblock %}">
+<a class="skip" href="#main">{{ t('a11y.skip') }}</a>
+{% block layout %}
+<header class="appbar">
+  <div class="appbar-row container">
+    <a href="/" class="brand">
+      <img src="/static/img/diary-mark.svg" width="28" height="28" alt="" class="brand-mark">
+      <span class="brand-name">{{ t('app.title') }}</span>
+    </a>
+    {% if user and not preview_frame %}
+    <details class="project-switcher">
+      <summary>{% if nav7.project_id %}{% for p in nav7.projects %}{% if p.id == nav7.project_id %}<span>{{ p.name }}</span><small>{{ p.student_label }}</small>{% endif %}{% endfor %}{% else %}<span>{{ t('r7b.nav.all_projects') if nav7.owner else t('r7b.nav.my_projects') }}</span>{% endif %}</summary>
+      <div class="project-menu">
+        <a class="project-menu-all" href="{{ '/admin/campaigns' if nav7.owner else '/projects' }}">{{ t('r7b.nav.all_projects') if nav7.owner else t('r7b.nav.my_projects') }}</a>
+        {% for p in nav7.projects %}<a href="{{ p.url }}"><strong>{{ p.name }}</strong><small>{{ p.student_label }}{% if p.owner %} · {{ t('r7b.role.owner') }}{% endif %}{% if p.role and p.role != 'owner' and not p.owner %} · {{ p.role_label }}{% endif %}{% if p.is_admin and not p.owner %} · {{ t('r7b.role.admin_short') }}{% endif %}</small></a>{% endfor %}
+        {% if nav7.owner or nav7.manages_any %}<a class="project-menu-new" href="/admin/campaigns/new">{{ ic.icon('plus') }}<span>{{ t('r7b.projects.new') }}</span></a>{% endif %}
+      </div>
+    </details>
+    {% if student_label and (nav7.projects or nav7.show_fill) and not nav7.multi_project %}<span class="student-chip" title="{{ student_label }}">{{ student_label }}</span>{% endif %}
+    {% endif %}
+    {% if preview_frame %}
+    <div class="appbar-end">
+      <span class="badge accent preview-badge">{{ t('preview.badge') }}</span>
+    </div>
+    {% else %}
+    <div class="appbar-end">
+      {{ ui.lang_switch() }}
+      {% if user %}
+      <div class="account">
+        <a href="/auth/account" class="account-link" title="{{ t('nav.account') }}"{% if request and request.url.path == '/auth/account' %} aria-current="page"{% endif %}>
+          <span class="avatar" aria-hidden="true">{{ ui.initials(user.name, user.email) }}</span>
+          <span class="account-email">{{ user.email }}</span>
+          <span class="visually-hidden">{{ t('nav.account') }}</span>
+        </a>
+        <form method="post" action="/auth/logout" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ logout_csrf }}">
+          <button type="submit" class="btn ghost sm logout" title="{{ t('nav.logout') }}">{{ ic.icon('logout') }}<span class="logout-label">{{ t('nav.logout') }}</span></button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% if user and not preview_frame %}
+  {% block main_nav %}{% set nav7 = r7_nav_context(request, user) %}{% include "_nav7.html" %}{% endblock %}
+  {% endif %}
+</header>
+<main id="main" class="container main {% block main_class %}{% endblock %}">
+{% if user and r7b_owner_password_missing is defined and r7b_owner_password_missing(user) %}
+<div class="alert warn owner-password-banner" role="status"><div><p class="alert-title">{{ t('r7b.account.backup_banner') }}</p><p>{{ t('r7b.account.backup_banner_text') }}</p></div><a class="btn secondary" href="/auth/account#backup-password">{{ t('r7b.account.set_password') }}</a></div>
+{% endif %}
+{% block content %}{% endblock %}
+</main>
+<footer class="site-footer">
+  <div class="container footer-row">
+    <a href="/privacy">{{ t('nav.privacy') }}</a>
+    <span aria-hidden="true">·</span>
+    <span>© {{ site_copyright }}</span>
+  </div>
+</footer>
+{% endblock %}
+</body>
+</html>

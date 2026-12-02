@@ -1,0 +1,15 @@
+fastapi==0.165.0
+starlette==1.7.0
+uvicorn==0.54.0
+Authlib==1.9.10
+httpx==0.29.0
+httpx2==2.13.1
+itsdangerous==2.2.0
+Jinja2==3.1.6
+SQLAlchemy==2.1.9
+python-multipart==0.0.32
+openpyxl==3.1.5
+PyYAML==6.0.3
+tzdata==2026.6
+# Authentication module (public, MIT): https://github.com/wackytalkie/baltcore-auth
+baltcore-auth @ https://github.com/wackytalkie/baltcore-auth/archive/refs/tags/v0.3.0.tar.gz

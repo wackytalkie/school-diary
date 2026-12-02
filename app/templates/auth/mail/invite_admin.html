@@ -1,0 +1,10 @@
+{#- Administrator invitation (sheet 33, mockup 174): any address; password, or Google when the address is a Google
+    account (package v0.2.0 google_always). Sent in the language chosen in the invite form. -#}
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{{ t('c5u.mail.invite_admin.subject', site_name=site_name) }}{% endblock %}
+{% block preheader %}{{ t('c5u.mail.invite_admin.heading') }}{% endblock %}
+{% block heading %}{{ t('c5u.mail.invite_admin.heading') }}{% endblock %}
+{% block body %}{{ t('c5u.mail.invite_admin.body_before') }}<strong>{{ student_label }}</strong>{{ t('c5u.mail.invite_admin.body_after', ttl=ttl_text) }}{% endblock %}
+{% block before_button %}<p style="font-size:13px;line-height:20px;color:#5B6476;margin:0;">{{ t('auth.mail.login_id', email=email) }} — {{ t('c5u.mail.invite_admin.methods') }}<br>{{ t('auth.mail.site_address', url=base_url) }}</p>{% endblock %}
+{% block button %}{{ t('auth.mail.invite.button') }}{% endblock %}
+{% block footnote %}{{ t('auth.mail.invite.ignore', site_name=site_name) }}{% endblock %}

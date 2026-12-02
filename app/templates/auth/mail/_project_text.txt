@@ -1,0 +1,6 @@
+{{ t('r7.mail.invitation_kicker') }}
+{{ t('r7.mail.invitation_title', inviter=inviter, project=project_name, role=role_label) }}
+
+{{ t('r7b.mail.student') }}: {{ student_label }}
+{{ t('r7.mail.role') }}: {{ role_label }}{% if subjects %} · {{ subjects|join(', ') }}{% endif %}
+{{ t('r7.mail.dates') }}: {{ project_dates }}

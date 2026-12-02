@@ -1,0 +1,13 @@
+{#- R6.7: brand panel for all roles; the student label is never shown before login. -#}
+{% import "_icons.html" as ic %}
+<aside class="login-brand">
+  <div class="login-brand-inner">
+    <div class="login-logo"><img src="/static/img/diary-mark.svg" width="40" height="40" alt=""><span>{{ t('app.title') }}</span></div>
+    <p class="login-tagline">{{ t('login.tagline') }}</p>
+    <ul class="login-facts">
+      <li>{{ ic.icon('key') }}<span>{{ t('login.fact_account') }}</span></li>
+      <li>{{ ic.icon('lock') }}<span>{{ t('login.fact_private') }}</span></li>
+      <li>{{ ic.icon('globe') }}<span>{{ t('login.fact_eu') }}</span></li>
+    </ul>
+  </div>
+</aside>

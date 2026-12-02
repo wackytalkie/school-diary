@@ -1,0 +1,30 @@
+# Neutral first-start example. Replace it before first production startup.
+questions:
+  - id: mood
+    type: scale
+    required: true
+    min: 1
+    max: 5
+    label: {fr: "Humeur générale", lt: "Bendra nuotaika", en: "Overall mood"}
+    min_label: {fr: "Très mauvaise", lt: "Labai bloga", en: "Very bad"}
+    max_label: {fr: "Très bonne", lt: "Labai gera", en: "Very good"}
+  - id: incident
+    type: yesno
+    required: true
+    label: {fr: "Y a-t-il eu un incident ?", lt: "Ar buvo incidentas?", en: "Was there an incident?"}
+  - id: context
+    type: choice
+    required: false
+    label: {fr: "Moment", lt: "Laikas", en: "When"}
+    options:
+      - id: lesson
+        label: {fr: "Pendant le cours", lt: "Pamokos metu", en: "During the lesson"}
+      - id: break
+        label: {fr: "Pendant la récréation", lt: "Per pertrauką", en: "During the break"}
+      - id: other
+        label: {fr: "Autre", lt: "Kita", en: "Other"}
+  - id: notes
+    type: text
+    required: false
+    max_length: 2000
+    label: {fr: "Commentaire", lt: "Komentaras", en: "Comment"}

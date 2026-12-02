@@ -1,0 +1,10 @@
+{#- Student invitation (R5.1, package v0.1.1 override): friendly "tu" wording (assumption 31). -#}
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{% if project_name is defined and project_name %}{{ t('r7b.invite.subject', project=project_name) }}{% else %}{{ t('c5u.mail.invite_student.subject') }}{% endif %}{% endblock %}
+{% block preheader %}{% if project_name is defined and project_name %}{{ t('r7b.invite.student_heading', project=project_name) }}{% else %}{{ t('c5u.mail.invite_student.heading') }}{% endif %}{% endblock %}
+{% block heading %}{% if project_name is defined and project_name %}<span style="display:block;font-size:12px;line-height:18px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5B6476;margin-bottom:4px;">{{ t('r7.mail.invitation_kicker') }}</span>{{ t('r7.mail.invitation_student_title', inviter=inviter, project=project_name) }}{% else %}{{ t('c5u.mail.invite_student.heading') }}{% endif %}{% endblock %}
+{% block hello %}{% if name %}{{ t('c5u.mail.invite_student.hello', name=name) }}{% else %}{{ t('c5u.mail.invite_student.hello_noname') }}{% endif %}{% endblock %}
+{% block body %}{% if project_name is defined and project_name %}{{ t('r7b.invite.student_body', student=student_label, ttl=ttl_text) }}{% else %}{{ t('c5u.mail.invite_student.body', ttl=ttl_text) }}{% endif %}{% endblock %}
+{% block before_button %}{% if project_name is defined and project_name %}{% include "auth/mail/_project_details.html" %}{% endif %}<p style="font-size:13px;line-height:20px;color:#5B6476;margin:0;">{{ t('c5u.mail.invite_student.login_id', email=email) }}<br>{{ t('c5u.mail.invite_student.site_address', url=base_url) }}</p>{% endblock %}
+{% block button %}{{ t('c5u.mail.invite_student.button') }}{% endblock %}
+{% block footnote %}{% if project_name is defined and project_name %}{{ t('r7.mail.invite_ignore_student') }}{% else %}{{ t('c5u.mail.invite_student.ignore') }}{% endif %}{% endblock %}

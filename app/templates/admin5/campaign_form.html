@@ -1,0 +1,83 @@
+{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}
+{% set errs = errors or {} %}
+{% macro err(field) -%}{%- set e = errs.get(field) -%}{%- if e -%}<p class="error" id="err-{{ field }}">{{ ic.icon('alert') }}{{ t(e) }}</p>{%- endif -%}{%- endmacro %}
+{% macro aria(field) -%}{%- if errs.get(field) %} aria-invalid="true" aria-describedby="err-{{ field }}"{% endif -%}{%- endmacro %}
+{% set title = t('r7c.admin.project_new') if mode == 'new' and r7b_project_form else (t('c5a.new_campaign') if mode == 'new' else t('c5a.edit_campaign')) %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}{% include "admin7/_owner_banner.html" %}
+<nav class="crumbs"><a href="/admin/campaigns">{{ t(r7key('admin.projects.title_all')) if owner_view else t('r7e.admin.my_projects') if r7b_project_form else t('c5a.campaigns') }}</a><span aria-hidden="true">/</span>{% if mode == 'edit' %}<a href="/admin/campaigns/{{ c.id }}">{{ cname }}</a><span aria-hidden="true">/</span>{% endif %}<span>{{ title }}</span></nav>
+<div class="page-head stacked"><h1>{{ title }}</h1>{% if mode == 'new' %}<p class="page-sub">{{ t('r7e.admin.project_new_intro') if r7b_project_form else t('c5a.new_campaign_sub') }}</p>{% endif %}</div>
+{% if errs %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('qform.has_errors') }}</p></div>{% endif %}
+<form method="post" action="{{ '/admin/campaigns' if mode == 'new' else '/admin/campaigns/' ~ c.id }}" class="question-form" novalidate>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<section class="card settings-section">
+  <header class="section-head"><h2>{{ t('r7c.admin.project_name') if r7b_project_form else t('c5a.campaign_name') }}</h2></header>
+  <div class="lang-inputs">
+    <div class="fld{% if errs.get('name_fr') %} has-error{% endif %}"><label for="n-fr">{{ t('c5a.lang_fr') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></label><input type="text" id="n-fr" name="name_fr" maxlength="120" value="{{ values.name_fr }}"{{ aria('name_fr') }}>{{ err('name_fr') }}</div>
+    <div class="fld{% if errs.get('name_lt') %} has-error{% endif %}"><label for="n-lt">{{ t('c5a.lang_lt') }}</label><input type="text" id="n-lt" name="name_lt" maxlength="120" value="{{ values.name_lt }}"{{ aria('name_lt') }}>{{ err('name_lt') }}</div>
+    <div class="fld{% if errs.get('name_en') %} has-error{% endif %}"><label for="n-en">{{ t('c5a.lang_en') }}</label><input type="text" id="n-en" name="name_en" maxlength="120" value="{{ values.name_en }}"{{ aria('name_en') }}>{{ err('name_en') }}</div>
+  </div>
+  <p class="hint">{{ t('c5a.fallback') }}</p>
+</section>
+{% if r7b_project_form %}
+<section class="card settings-section project-student-section">
+  <header class="section-head"><h2>{{ t('r7e.admin.observed_student') }}</h2><p class="section-sub">{{ t('r7e.admin.observed_student_intro') }}</p></header>
+  <div class="student-choice-row"><div class="fld grow{% if errs.get('student_id') %} has-error{% endif %}"><label for="project-student">{{ t(r7key('admin.project_form.observed_student')) }} *</label><select id="project-student" name="student_id"{% if errs.get('student_id') %} aria-invalid="true"{% endif %}>{% for s in students %}<option value="{{ s.id }}"{% if values.student_id == s.id|string %} selected{% endif %}>{{ s.label }}</option>{% endfor %}</select>{{ err('student_id') }}</div><a class="btn secondary" href="/admin/students/new">{{ ic.icon('plus') }}{{ t(r7key('admin.students.new')) }}</a></div>
+</section>
+<input type="hidden" name="start_date" value="{{ values.start_date }}">
+<section class="card settings-section" id="calendar"><header class="section-head"><h2>{{ t('r7e.admin.calendar_title') }}</h2><p class="section-sub">{{ t('r7e.admin.calendar_intro') }}</p></header><div class="r6-cal-fields"><div class="fld r6-series-fld"><label for="c-series">{{ t('c6a.series_label') }}</label><select id="c-series" name="holiday_series"><option value="">{{ t('c6a.series_none') }}</option>{% for x in series %}<option value="{{ x.id }}"{% if values.holiday_series == x.id|string %} selected{% endif %}>{{ x.name }}</option>{% endfor %}</select></div><fieldset class="r6-feries-choice"><legend>{{ t('c6a.ph_h') }}</legend><div class="choice-list">{% for code in ('lt','fr') %}<input type="radio" name="public_holidays" value="{{ code }}" id="fer-{{ code }}" class="choice-input"{% if values.public_holidays == code %} checked{% endif %}><label class="choice-card" for="fer-{{ code }}"><span class="radio-dot" aria-hidden="true"></span><span>{{ t('c6a.ph_' ~ code) }}</span></label>{% endfor %}</div></fieldset></div><p class="hint">{{ t('r7e.admin.calendar_hint') }}</p></section>
+{% endif %}
+{% if not r7b_project_form %}
+<section class="card settings-section">
+  <header class="section-head"><h2>{{ t('c5a.start_h') }}</h2></header>
+  <div class="two-col s5-5">
+    {% if started %}
+    <div class="fld"><span class="ro-label">{{ t('c5a.start_date') }}</span><span class="computed">{{ fmt(c.start_date) }}</span><input type="hidden" name="start_date" value="{{ values.start_date }}"></div>
+    <p class="hint s5-16">{{ t('c5a.start_locked') }}</p>
+    {% else %}
+    <div class="fld{% if errs.get('start_date') %} has-error{% endif %}"><label for="start">{{ t('c5a.start_date') }} <abbr class="req" title="{{ t('form.required_mark') }}">*</abbr></label><input type="date" id="start" name="start_date" value="{{ values.start_date }}"{{ aria('start_date') }}>{{ err('start_date') }}</div>
+    <p class="hint s5-16">{{ t('c5a.start_hint') }}</p>
+    {% endif %}
+  </div>
+</section>
+{#- R6: school-holiday series + public holidays chosen per campaign (defaults: first series, Lituanie), mockups 117–120, 150 -#}
+<section class="card settings-section" id="feries">
+  <header class="section-head"><h2>{{ t('c6a.cal_h') }}</h2><p class="section-sub">{{ t('c6a.cal_sub') }}</p></header>
+  {% if errs.get('holiday_series') or errs.get('public_holidays') %}<p class="error">{{ ic.icon('alert') }}{{ t(errs.get('holiday_series') or errs.get('public_holidays')) }}</p>{% endif %}
+  <div class="r6-cal-fields">
+    <div class="fld r6-series-fld"><label for="c-series">{{ t('c6a.series_label') }}</label>
+      {% if not series %}
+      <select id="c-series" name="holiday_series" disabled aria-describedby="c-series-hint"><option value="">{{ t('c6a.no_series_opt') }}</option></select>
+      <p class="hint" id="c-series-hint">{{ t('c6a.no_series_hint_a') }} <a href="/admin/settings#vacances">{{ t('nav.settings') }} › {{ t('c6a.vac_h') }}</a>.</p>
+      {% else %}
+      <select id="c-series" name="holiday_series" aria-describedby="c-series-hint">{% for x in series %}<option value="{{ x.id }}"{% if values.holiday_series == x.id|string %} selected{% endif %}>{{ x.name }}</option>{% endfor %}<option value=""{% if not values.holiday_series %} selected{% endif %}>{{ t('c6a.series_none') }}</option></select>
+      <p class="hint" id="c-series-hint">{{ t('c6a.series_hint') }} <a href="/admin/settings#vacances">{{ t('nav.settings') }} › {{ t('c6a.vac_h') }}</a>.</p>
+      {% endif %}
+    </div>
+    <fieldset class="r6-feries-choice">
+      <legend>{{ t('c6a.ph_h') }}</legend>
+      <div class="choice-list">
+        {% for code in ('lt', 'fr') %}
+        <input type="radio" name="public_holidays" value="{{ code }}" id="fer-{{ code }}" class="choice-input"{% if (values.public_holidays or 'lt') == code %} checked{% endif %}>
+        <label class="choice-card" for="fer-{{ code }}"><span class="radio-dot" aria-hidden="true"></span><span>{{ t('c6a.ph_' ~ code) }}</span></label>
+        {% endfor %}
+      </div>
+      <p class="hint">{{ t('c6a.ph_hint') }} <a href="/admin/settings#feries">{{ t('nav.settings') }} › {{ t('c6a.ph_h') }}</a>.</p>
+    </fieldset>
+  </div>
+  <p class="hint">{{ t('c6a.cal_recalc') }}</p>
+</section>
+{% endif %}
+{% if mode == 'new' and not r7b_project_form %}
+<section class="card settings-section">
+  <header class="section-head s5-7"><h2>{{ t('c5a.next_h') }}</h2></header>
+  <ol class="steps-list">
+    <li><strong>{{ t('c5a.next_1') }}</strong> — {{ t('c5a.next_1b') }}</li>
+    <li><strong>{{ t('c5a.next_2') }}</strong> {{ t('c5a.next_2b') }}</li>
+    <li><strong>{{ t('c5a.schedule') }}</strong> — {{ t('c5a.next_3b') }}</li>
+  </ol>
+</section>
+{% endif %}
+<div class="form-actions"><button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('r7c.admin.project_create') if mode == 'new' and r7b_project_form else (t('c5a.create_campaign') if mode == 'new' else t('form.save')) }}</button><a class="btn secondary" href="{{ '/admin/campaigns' if mode == 'new' else '/admin/campaigns/' ~ c.id }}">{{ t('form.cancel') }}</a></div>
+</form>
+{% endblock %}

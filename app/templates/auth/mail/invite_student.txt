@@ -1,0 +1,14 @@
+{% if name %}{{ t('c5u.mail.invite_student.hello', name=name) }}{% else %}{{ t('c5u.mail.invite_student.hello_noname') }}{% endif %}
+
+{% if project_name is defined and project_name %}{% include "auth/mail/_project_text.txt" %}
+
+{{ t('r7b.invite.student_body', student=student_label, ttl=ttl_text) }}{% else %}{{ t('c5u.mail.invite_student.body', ttl=ttl_text) }}{% endif %}
+
+{{ t('auth.mail.text_link', label=t('c5u.mail.invite_student.button'), link=link) }}
+
+{{ t('c5u.mail.invite_student.login_id', email=email) }}
+{{ t('c5u.mail.invite_student.site_address', url=base_url) }}
+
+{% if project_name is defined and project_name %}{{ t('r7.mail.invite_ignore_project') }}{% else %}{{ t('c5u.mail.invite_student.ignore') }}{% endif %}
+
+{% include "auth/mail/_text_footer.txt" %}

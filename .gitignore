@@ -1,0 +1,9 @@
+.env
+data/
+__pycache__/
+.pytest_cache/
+*.db
+backup.log
+.venv/
+Claude outputs/
+.DS_Store

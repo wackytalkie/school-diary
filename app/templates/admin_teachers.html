@@ -1,0 +1,173 @@
+{% extends "admin5/_layout.html" %}
+{% import "_icons.html" as ic %}
+{% import "_ui.html" as ui with context %}
+{% block title %}{{ t('teachers.title') }}{% endblock %}
+{% block content %}
+{% set errs = errors or {} %}
+{% set frm = form or {} %}
+<div class="page-head">
+  <h1>{{ t('teachers.title') }}</h1>
+</div>
+{% if result %}
+{%- set n = result.sent|length %}
+{%- set clean = n and not result.mail_failed %}
+<div class="alert {{ 'ok' if clean else 'warn' }} import-result" role="status">{{ ic.icon('check' if clean else 'alert') }}<div>
+  <p><span class="alert-title">{{ t(result.title_key, n=n) }}</span></p>
+  {%- if result.mail_failed or result.existing or result.rejected %}
+  <ul>
+    {%- for email in result.mail_failed %}<li>{{ t('teachers.result_mail_failed', email=email) }}</li>{% endfor %}
+    {%- for email in result.existing %}<li>{{ t('teachers.result_existing', email=email) }}</li>{% endfor %}
+    {%- for r in result.rejected %}<li>{{ t('teachers.result_' ~ r.reason, line=r.line, value=r.value, domain=allowed_domain) }}</li>{% endfor %}
+  </ul>
+  {%- endif %}
+</div></div>
+{% endif %}
+{% if notice %}
+<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p>{{ t('teachers.resend_failed', email=notice.email) }}</p></div>
+{% endif %}
+{% if link %}
+<div class="alert warn" role="status">{{ ic.icon('key') }}<div class="alert-main">
+  <p><span class="alert-title">{{ t('teachers.link_title', name=link.name) }}</span> {{ t('teachers.link_text', ttl=invite_ttl) }}</p>
+  <div class="link-box"><input type="text" readonly value="{{ link.url }}" aria-label="{{ t('teachers.link_label') }}" spellcheck="false"></div>
+</div></div>
+{% endif %}
+
+<section class="card settings-section">
+  <header class="section-head">
+    <h2>{{ t('r7.admin.invite') }}</h2>
+    <p class="section-sub">{{ t('r7.admin.invite_intro') }} <details class="hint-details"><summary>?</summary><p>{{ t('r7.admin.invite_details', domain=allowed_domain) }}</p></details></p>
+  </header>
+  <form method="post" action="/admin/teachers/invite" class="inline-form invite-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="fld grow{% if errs.get('list') %} has-error{% endif %}">
+      <label for="invite-list">{{ t('teachers.invite_list') }}</label>
+      <textarea id="invite-list" name="list" rows="4" spellcheck="false" placeholder="{{ t('r7c.admin.invite_placeholder', domain=allowed_domain or '…') }}" aria-describedby="invite-list-hint{% if errs.get('list') %} err-list{% endif %}"{% if errs.get('list') %} aria-invalid="true"{% endif %}>{{ frm.get('list') or '' }}</textarea>
+      {% if errs.get('list') %}<p class="error" id="err-list">{{ ic.icon('alert') }}{{ t(errs.get('list')) }}</p>{% endif %}
+    </div>
+    <div class="fld{% if errs.get('role') %} has-error{% endif %}">
+      <label for="invite-role">{{ t('c5a.th_role') }}</label>
+      <select id="invite-role" name="role" aria-describedby="invite-role-hint"{% if errs.get('role') %} aria-invalid="true"{% endif %}>
+        {%- for r in roles %}
+        <option value="{{ r }}"{% if r == (frm.get('role') or 'teacher') %} selected{% endif %}>{{ t('c5a.role_' ~ r) }}</option>
+        {%- endfor %}
+        {%- if owner_view %}
+        <option value="admin"{% if frm.get('role') == 'admin' %} selected{% endif %}>{{ t('teachers.admin') }}</option>
+        {%- endif %}
+      </select>
+    </div>
+    <div class="fld{% if errs.get('lang') %} has-error{% endif %}">
+      <label for="invite-lang">{{ t('teachers.invite_lang') }}</label>
+      <select id="invite-lang" name="lang"{% if errs.get('lang') %} aria-invalid="true"{% endif %}>
+        {%- for code, label in languages %}
+        <option value="{{ code }}"{% if code == (frm.get('lang') or lang) %} selected{% endif %}>{{ label }}</option>
+        {%- endfor %}
+      </select>
+    </div>
+    <div class="fld-actions"><button type="submit" class="btn primary">{{ ic.icon('mail') }}{{ t('teachers.invite_submit') }}</button></div>
+  </form>
+</section>
+
+<div class="table-card card">
+<div class="table-wrap">
+<table class="data teachers teachers5">
+  <thead>
+    <tr>
+      <th scope="col">{{ t('c5a.th_person') }}</th>
+      <th scope="col">{{ t('c5a.th_role') }}</th>
+      <th scope="col">{{ t('teachers.method') }}</th>
+      <th class="s5-28" scope="col">{{ t('c5a.last_seen_a') }}<br>{{ t('c5a.last_seen_b') }}</th>
+      <th scope="col" class="num">{{ t('teachers.entries') }}</th>
+      <th scope="col">{{ t('teachers.status') }}</th>
+      <th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for tch in teachers %}
+    {%- set st = tch.status %}
+    <tr{% if st == 'blocked' %} class="blocked"{% endif %}>
+      <td data-label="{{ t('c5a.th_person') }}">
+        <div class="person">
+          <span class="avatar" aria-hidden="true">{{ ui.initials(tch.name, tch.email) }}</span>
+          <span><span class="person-name">{{ tch.name or tch.email }}</span>{% if tch.name %}<span class="person-mail">{{ tch.email }}</span>{% endif %}</span>
+        </div>
+      </td>
+      <td data-label="{{ t('c5a.th_role') }}">
+        {%- if tch.role == 'admin' %}
+        {%- set badge %}<span class="badge accent">{{ t('teachers.admin') }}</span>{% endset %}
+        {%- if owner_view %}<a class="role-link" href="/admin/teachers/{{ tch.id }}/admin" title="{{ t('c6a.adm_link_title') }}">{{ badge }}</a>{% else %}{{ badge }}{% endif %}
+        {%- if tch.owner or tch.also_parent %}<span class="person-mail nowrap">{% if tch.owner %}{{ t('c6a.adm_owner') }}{% if tch.also_parent %} · {{ t('c6a.adm_also_parent') }}{% endif %}{% else %}{{ t('c6a.adm_also_parent') }}{% endif %}</span>{% endif %}
+        {%- else %}<a class="role-link" href="/admin/teachers/{{ tch.id }}/role" title="{{ t('c5a.role_change') }}">
+        {%- if tch.role == 'student' %}<span class="badge accent outline">{{ t('c5a.role_student') }}</span>
+        {%- elif tch.role == 'parent' %}<span class="badge ok outline" title="{{ tch.acc_long }}">{{ t('c5a.role_parent') }}</span>
+        {%- elif tch.role == 'reader' %}<span class="badge neutral outline" title="{{ tch.acc_long }}">{{ t('c5a.role_reader') }}</span>
+        {%- else %}<span class="muted">{{ t('c5a.role_teacher') }}</span>{% endif %}</a>
+        {%- if tch.acc_short %}<span class="person-mail nowrap">{{ tch.acc_short }}</span>{% endif %}
+        {%- if tch.role == 'teacher' %}<span class="subject-line">{% if tch.subjects %}{% for subject in tch.subjects %}<span class="badge neutral">{{ subject.label }}</span>{% endfor %}{% else %}<span class="warn-text">{{ t('r7.admin.no_subject') }}</span>{% endif %} <a href="/admin/teachers?subjects={{ tch.id }}#subjects-{{ tch.id }}">{{ t('r7.admin.subjects') }}</a></span>{% endif %}
+        {%- endif %}
+      </td>
+      <td data-label="{{ t('teachers.method') }}">
+        {%- if tch.added_admin %}<span class="method-list"><span class="method">{{ ic.icon('lock') }}{{ t('teachers.method_password') }}</span><span class="method" title="{{ t('c6a.google_admin_title') }}">{{ ic.icon('key') }}{{ t('teachers.method_google') }}</span></span>
+        {%- elif tch.password_only %}<span class="method-list"><span class="method" title="{{ t('c6a.password_only_title') }}">{{ ic.icon('lock') }}{{ t('c6a.password_only') }}</span></span>
+        {%- elif tch.methods %}<span class="method-list">
+        {%- if 'google' in tch.methods %}<span class="method">{{ ic.icon('key') }}{{ t('teachers.method_google') }}</span>{% endif %}
+        {%- if 'password' in tch.methods %}<span class="method">{{ ic.icon('lock') }}{{ t('teachers.method_password') }}</span>{% endif %}
+        </span>{% else %}<span class="muted">—</span>{% endif -%}
+      </td>
+      <td class="tnum nowrap" data-label="{{ t('teachers.last_seen') }}">{% if tch.last_seen %}{{ tch.last_seen.strftime('%d.%m.%Y') }}<span class="person-mail">{{ tch.last_seen.strftime('%H:%M') }}</span>{% else %}—{% endif %}</td>
+      <td class="num" data-label="{{ t('teachers.entries') }}">{% if tch.role == 'reader' %}<span class="muted">—</span>{% else %}{{ tch.entry_count }}{% endif %}</td>
+      <td data-label="{{ t('teachers.status') }}">
+        {%- if st == 'admin' %}<span class="badge ok">{{ t('teachers.active') }}</span>
+        {%- elif st == 'active' %}<span class="badge ok">{{ t('teachers.active') }}</span>
+        {%- elif st == 'invited' %}{% set until = tch.invite_expires.strftime('%d.%m') %}<span class="badge neutral" title="{{ t('teachers.invited_title', date=until) }}">{{ t('teachers.invited', date=until) }}</span>
+        {%- elif st == 'invite_expired' %}<span class="badge warn">{{ t('teachers.expired') }}</span>
+        {%- elif st == 'pending' %}<span class="badge neutral">{{ t('teachers.pending') }}</span>
+        {%- else %}<span class="badge rouge">{{ t('teachers.blocked') }}</span>{% endif -%}
+      </td>
+      <td class="end"><div class="row-actions">
+        {%- if tch.is_admin %}{#- sheet 33: no row actions on administrators; the owner may remove an added one #}
+        {%- if owner_view and tch.added_admin %}<a class="btn danger sm" href="/admin/teachers/{{ tch.id }}/admin/remove">{{ t('c6a.adm_remove') }}</a>{% endif %}
+        {%- else %}
+        {%- if st in ('invited', 'invite_expired') %}
+        <form method="post" action="/admin/teachers/{{ tch.id }}/resend" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn secondary sm" title="{{ t('teachers.resend_title') }}">{{ t('teachers.resend') }}</button>
+        </form>
+        {%- endif %}
+        {%- if st in ('invited', 'invite_expired', 'active') %}
+        <form method="post" action="/admin/teachers/{{ tch.id }}/link" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn secondary sm" title="{{ t('teachers.new_link_title') }}">{{ t('teachers.new_link') }}</button>
+        </form>
+        {%- endif %}
+        {%- if st in ('invited', 'invite_expired', 'active', 'pending') %}
+        <form method="post" action="/admin/teachers/{{ tch.id }}/block" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn danger sm">{{ t('teachers.block') }}</button>
+        </form>
+        {%- elif st == 'blocked' %}
+        <form method="post" action="/admin/teachers/{{ tch.id }}/unblock" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn secondary sm">{{ t('teachers.unblock') }}</button>
+        </form>
+        {%- endif %}
+        {%- endif %}
+      </div></td>
+    </tr>
+    {% if edit_subjects == tch.id and tch.role == 'teacher' %}
+    <tr class="subject-edit-row" id="subjects-{{ tch.id }}"><td colspan="7">
+      <form method="post" action="/admin/teachers/{{ tch.email }}/subjects" class="subject-edit-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <strong>{{ t('r7.admin.subjects_of', name=tch.name or tch.email) }}</strong>
+        <div class="subject-options">{% for subject in subject_options %}<label><input type="checkbox" name="subject_ids" value="{{ subject.id }}"{% if subject.id in tch.subjects|map(attribute='id')|list %} checked{% endif %}>{{ subject.label }}</label>{% endfor %}</div>
+        <p class="hint">{{ t('r7.admin.school_list') }} : <a href="/admin/settings?open=subject#subject-h">{{ t('nav.settings') }} › {{ t('r7.admin.subjects') }}</a>.</p>
+        <div class="row-actions"><button class="btn primary sm" type="submit">{{ ic.icon('check') }}{{ t('form.save') }}</button><a class="btn secondary sm" href="/admin/teachers">{{ t('form.cancel') }}</a></div>
+      </form>
+    </td></tr>
+    {% endif %}
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+</div>
+<p class="hint s5-10">{{ t('r7.admin.users_hint') }}</p>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% if name %}{{ t('auth.mail.hello', name=name) }}{% else %}{{ t('auth.mail.hello_noname') }}{% endif %}
+
+{{ t('c5u.mail.invite_admin.body_before') }}{{ student_label }}{{ t('c5u.mail.invite_admin.body_after', ttl=ttl_text) }}
+
+{{ t('auth.mail.text_link', label=t('auth.mail.invite.button'), link=link) }}
+
+{{ t('auth.mail.login_id', email=email) }}
+{{ t('c5u.mail.invite_admin.methods') }}
+{{ t('auth.mail.site_address', url=base_url) }}
+
+{{ t('auth.mail.invite.ignore', site_name=site_name) }}
+
+{% include "auth/mail/_text_footer.txt" %}

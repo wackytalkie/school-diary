@@ -1,0 +1,54 @@
+{#- Stage form /fill/{stage_id} and entry edit (mockups 36–37, 58–60, 74–75).
+    mode: new | edit | view (view_state filled | wait | upcoming | closed). Free stages (Journal de suivi) use the
+    journal layout (mockup 58: "Nouvelle entrée"); the student gets the "tu" texts (74). -#}
+{% extends "user5/_layout.html" %}
+{% import "_icons.html" as ic %}
+{% import "_ui.html" as ui with context %}
+{% import "user5/_fields.html" as fm with context %}
+{% set journal = is_free and mode != 'view' %}
+{% block title %}{% if journal %}{{ t('form.title_edit') if mode == 'edit' else t('form.title_new') }}{% else %}{{ title }}{% endif %}{% endblock %}
+{% block content %}
+{% if journal %}
+<div class="page-head stacked"><h1>{{ t('form.title_edit') if mode == 'edit' else t('form.title_new') }}</h1><p class="page-sub">{{ title }} · {{ t('form.required_note') }}</p></div>
+{% else %}
+<nav class="crumbs"><a href="{{ cancel }}">{{ t('nav.fill') if mode != 'edit' else (t('c5u.nav_student') if student else (t('c6u.nav_parent') if parent_view else t('nav.my_entries'))) }}</a><span aria-hidden="true">/</span><span>{{ campaign_name }}</span></nav>
+<div class="page-head stacked">
+  <h1>{{ title }}</h1>
+  {% if custom %}<p class="page-sub">{{ custom_sub }}</p>
+  {% else %}<p class="page-sub">{{ period_text if student and period_text else sub }}</p>{% endif %}
+</div>
+{% if not student %}
+<div class="period-bar"><span class="st-pill {{ pill_cls }}">{% if pill_cls in ('due', 'warn') %}{{ ic.icon('alert') }}{% endif %}{{ pill }}</span>{% if period_text %}<span class="tnum">{{ period_text }}</span>{% endif %}</div>
+{% elif mode == 'view' and view_state != 'filled' %}
+<div class="period-bar"><span class="st-pill {{ pill_cls }}">{{ pill }}</span></div>
+{% endif %}
+{% if instruction and (mode != 'view' or view_state == 'filled') %}
+<section class="card instruction" aria-label="{{ t('c5u.st_how') if student else t('c5u.instruction') }}">
+  <p class="ins-title">{{ ic.icon('info') }}{{ t('c5u.st_how') if student else t('c5u.instruction') }}</p>
+  {% for para in instruction %}<p>{{ para }}</p>{% endfor %}
+</section>
+{% endif %}
+{% endif %}
+
+{% if mode == 'view' %}
+  {% if view_state == 'filled' %}
+  <div class="alert ok" role="status">{{ ic.icon('check') }}<div><p><span class="alert-title">{{ alert_title }}</span> {{ alert_rest }}</p></div></div>
+  {% elif note %}
+  <div class="alert info" role="status">{{ ic.icon('info') }}<div><p>{{ note }}</p></div></div>
+  {% endif %}
+  {% for a in answers or [] %}
+  <article class="entry card answers-card">
+    <header class="entry-head"><div class="entry-meta"><time class="entry-time">{{ a.when }}</time></div>
+      {% if a.editable %}<div class="entry-actions"><a class="btn secondary sm" href="/entries/{{ a.entry.id }}/edit">{{ ic.icon('edit') }}<span class="btn-label">{{ t('c5u.edit_answers') }}</span></a></div>{% endif %}</header>
+    {{ ui.answers(a.answers) }}
+  </article>
+  {% endfor %}
+  <div class="form-actions"><a class="btn secondary" href="{{ cancel }}">{{ t('c5u.st_back') if student else t('c5u.back_home') }}</a></div>
+{% else %}
+  {% if custom %}<h2 class="custom-form-day">{{ custom_day_text }}{% if custom_subject %} · {{ custom_subject }}{% endif %}</h2>{% endif %}
+  {% if not journal %}<p class="page-sub required-note">{{ t('form.required_note') }}</p>{% endif %}
+  {% if errors %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('form.has_errors') }}</p></div>{% endif %}
+  {% if custom %}<input form="fill7-form" type="hidden" name="observed_on" value="{{ custom_day.isoformat() }}"><input form="fill7-form" type="hidden" name="subject_id" value="{{ custom_subject_id or '' }}">{% endif %}
+  {{ fm.form(questions, values, errors) }}
+{% endif %}
+{% endblock %}
