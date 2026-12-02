@@ -16,7 +16,7 @@ from app.db import (Absence, Campaign, Entry, GlobalDomainRule, ListItem, Projec
 
 OWNER = "owner@example.test"
 ADMIN_A = "admin.a@example.test"
-TEACHER = "teacher@example.test"
+TEACHER = "teacher@demo.edu"
 MIXED = "mixed@example.test"
 
 
@@ -89,12 +89,12 @@ def test_last_admin_and_student_account_protection(db):
     db.add(s); db.flush()
     p = project(db, s, "A")
     admin = ProjectMember(project_id=p.id, email=ADMIN_A, role="teacher", is_admin=True)
-    pupil = ProjectMember(project_id=p.id, email="student@school.example", role="student")
+    pupil = ProjectMember(project_id=p.id, email="student@school.demo.edu", role="student")
     db.add_all([admin, pupil]); db.flush()
     with pytest.raises(ValueError, match="last_admin"):
         access.set_member_access(db, admin, ADMIN_A, is_admin=False, read_access=False)
     with pytest.raises(ValueError, match="student_exists"):
-        access.add_member(db, p.id, "other@school.example", "student", ADMIN_A)
+        access.add_member(db, p.id, "other@school.demo.edu", "student", ADMIN_A)
 
 
 def test_project_subjects_do_not_leak_and_removed_subject_stops_rows(db):

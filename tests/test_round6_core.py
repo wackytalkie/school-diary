@@ -46,15 +46,15 @@ def series(db, name="Vacances Lituanie 2026–2027", periods=(("Vacances de Noë
 @pytest.fixture
 def w(db, settings):
     """Weekly stage answered by teachers + a parent (mixed roles), daily student stage, Christmas holidays."""
-    account(db, "sam@school.example", "Sam Lee")
-    account(db, "jordan@school.example", "Jordan Kim")
+    account(db, "sam@school.demo.edu", "Sam Lee")
+    account(db, "jordan@school.demo.edu", "Jordan Kim")
     account(db, PAR, "Taylor Morgan", role="parent")
-    account(db, "kid@school.example", "Alex Martin", role="student")
-    account(db, "morgan@school.example", "Morgan", role="reader")
+    account(db, "kid@school.demo.edu", "Alex Martin", role="student")
+    account(db, "morgan@school.demo.edu", "Morgan", role="reader")
     ser = series(db)
     c, (s1,) = campaign(db, "Suivi", date(2026, 12, 7), [
         {"name": "Hebdo", "end": date(2027, 1, 31), "per": "weekly",
-         "resp": ["sam@school.example", "jordan@school.example", PAR],
+         "resp": ["sam@school.demo.edu", "jordan@school.demo.edu", PAR],
          "questions": [{"key": "hum"}, {"key": "conc"}, {"key": "dev", "type": "yesno"},
                        {"key": "som", "type": "choice", "options": opts("bien", "mal")},
                        {"key": "amb", "type": "choice", "options": opts("calme", "agite")}]}])
@@ -66,14 +66,14 @@ def w(db, settings):
     q["amb"].roles = ["teacher", "parent"]
     c.holiday_series_id = ser.id
     k, (sk,) = campaign(db, "Auto", date(2026, 12, 7), [
-        {"name": "Moi", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.example"],
+        {"name": "Moi", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.demo.edu"],
          "questions": [{"key": "feel"}]}])
     q2 = db.scalar(select(Question).where(Question.key == "feel"))
     q2.roles = ["student"]
     k.holiday_series_id = ser.id
     db.commit()
     C.link_indicator(db, q2, q["hum"])
-    C.grant_reader(db, c, "morgan@school.example", settings)
+    C.grant_reader(db, c, "morgan@school.demo.edu", settings)
     db.commit()
     return {"c": c, "s1": s1, "k": k, "sk": sk, "q": q, "ser": ser}
 
@@ -99,7 +99,7 @@ def test_parent_and_reader_invites_any_domain(app, db, settings):
     assert "allow_any_domain" not in invites5.import_kwargs("student")
     assert role_domain_error(PAR, "teacher", settings) == "error.domain_role"
     assert role_domain_error(PAR, "parent", settings) is None
-    assert role_domain_error("a@school.example", "student", settings) is None
+    assert role_domain_error("a@school.demo.edu", "student", settings) is None
 
 
 def test_parent_invitation_mail(app):
@@ -120,13 +120,13 @@ def test_roles_access_parent(db, w, settings):
     C.grant_reader(db, c, PAR, settings)                              # Lecteurs card accepts parents
     db.commit()
     assert can_read_campaign(db, c.id, PAR, PARENT) and not can_read_campaign(db, w["k"].id, PAR, PARENT)
-    e_m = entry(db, "sam@school.example", s1, "2026-W50", {"hum": 3}, created=datetime(2026, 12, 9, 10))
+    e_m = entry(db, "sam@school.demo.edu", s1, "2026-W50", {"hum": 3}, created=datetime(2026, 12, 9, 10))
     e_p = entry(db, PAR, s1, "2026-W50", {"hum": 4}, created=datetime(2026, 12, 9, 19))
     e_p.author_role = PARENT
     db.commit()
     assert can_view_entry(db, e_m, PAR, PARENT, uid(db, PAR))          # granted campaign
-    assert not can_view_entry(db, e_p, "sam@school.example", "teacher", uid(db, "sam@school.example"))   # teachers never
-    assert not can_view_entry(db, e_p, "kid@school.example", "student", uid(db, "kid@school.example"))
+    assert not can_view_entry(db, e_p, "sam@school.demo.edu", "teacher", uid(db, "sam@school.demo.edu"))   # teachers never
+    assert not can_view_entry(db, e_p, "kid@school.demo.edu", "student", uid(db, "kid@school.demo.edu"))
     t = lambda k, **kw: {"role.parent_row": "{name} · Parent"}.get(k, k).format(**kw)
     av = author_view(db, e_p, PARENT, READER_VIEW, t, "fr")
     assert (av.name, av.kind, av.email) == ("Taylor Morgan · Parent", "parent", None)
@@ -161,7 +161,7 @@ def test_form_questions_per_role_and_validation(db, w):
     assert errors == {"som": "invalid"}                                # teachers never answer parents-only
     sd = C.stage_dates(w["s1"])
     with pytest.raises(F.FillError) as exc:
-        F.create_entry(db, sd, uid(db, "sam@school.example"), "sam@school.example", "teacher", {"som": "bien"},
+        F.create_entry(db, sd, uid(db, "sam@school.demo.edu"), "sam@school.demo.edu", "teacher", {"som": "bien"},
                        datetime(2027, 1, 13, 10), TZ, qs)
     assert exc.value.code == "invalid"
     pq = F.form_questions(db, sid, role="parent")
@@ -310,8 +310,8 @@ def test_off_day_engine_precedence():
 
 def test_fill_grid_and_totals_exclude_holidays(db, w, settings, tr):
     sd = C.stage_dates(w["s1"])
-    entry(db, "sam@school.example", w["s1"], "2026-W52", {"hum": 4}, created=datetime(2026, 12, 23, 10))
-    entry(db, "sam@school.example", w["s1"], "2026-W50", {"hum": 4}, created=datetime(2026, 12, 9, 10))
+    entry(db, "sam@school.demo.edu", w["s1"], "2026-W52", {"hum": 4}, created=datetime(2026, 12, 23, 10))
+    entry(db, "sam@school.demo.edu", w["s1"], "2026-W50", {"hum": 4}, created=datetime(2026, 12, 9, 10))
     g = F.fill_grid(db, sd, date(2027, 1, 14), TZ, "admin", tr, "fr", settings)
     per = {p["key"]: p for p in g["periods"]}
     assert per["2026-W52"]["off"] == "vac" and per["2026-W53"]["off"] == "vac" and per["2026-W51"]["off"] is None
@@ -322,9 +322,9 @@ def test_fill_grid_and_totals_exclude_holidays(db, w, settings, tr):
     assert (sam["done"], sam["due"], sam["opt"]) == (1, 3, 1)       # W49 W50 W51 W01 due; W52 optional
     taylor = next(r for r in g["rows"] if r["role"] == PARENT)
     assert taylor["name"] == "Taylor Morgan · Parent"
-    assert F.respondent_totals(db, sd, uid(db, "sam@school.example"), date(2027, 1, 14), TZ, with_optional=True) == (1, 3, 1)
+    assert F.respondent_totals(db, sd, uid(db, "sam@school.demo.edu"), date(2027, 1, 14), TZ, with_optional=True) == (1, 3, 1)
     # home card: optional current period
-    ps = F.period_state(db, sd, uid(db, "jordan@school.example"), date(2026, 12, 22), TZ)
+    ps = F.period_state(db, sd, uid(db, "jordan@school.demo.edu"), date(2026, 12, 22), TZ)
     assert ps.state == F.DUE and ps.optional == "vac"
     assert F.off_title(db, ps, tr, "fr", False) == "Vacances de Noël"
 
@@ -332,8 +332,8 @@ def test_fill_grid_and_totals_exclude_holidays(db, w, settings, tr):
 def test_student_week_strip_absence(db, w):
     H.add_absence(db, {"start": date(2027, 1, 12), "end": date(2027, 1, 13), "category": "maladie"}, PAR, "parent")
     db.commit()
-    entry(db, "kid@school.example", w["sk"], "2027-01-11", {"feel": 4}, created=datetime(2027, 1, 11, 17))
-    h = F.home(db, "kid@school.example", uid(db, "kid@school.example"), "student", date(2027, 1, 13), TZ)
+    entry(db, "kid@school.demo.edu", w["sk"], "2027-01-11", {"feel": 4}, created=datetime(2027, 1, 11, 17))
+    h = F.home(db, "kid@school.demo.edu", uid(db, "kid@school.demo.edu"), "student", date(2027, 1, 13), TZ)
     assert [d["state"] for d in h["week"]] == ["done", "abs", "abs-today", "up", "up"]
 
 
@@ -342,8 +342,8 @@ def test_scheduler_skips_optional_periods_and_cancel_mail(app, db, w, settings):
     env = S.SchedEnv(settings.with_(smtp_user="u", smtp_password="p", mail_from="d@example.org",
                                     base_url="https://diary.example.org"),
                      app.state.translations, lambda _s, m: sent.append(m), lambda: "A")
-    for e_ in ("sam@school.example", "jordan@school.example", PAR, "kid@school.example"):
-        account(db, e_, lang={"jordan@school.example": "lt", PAR: "en"}.get(e_, "fr"))
+    for e_ in ("sam@school.demo.edu", "jordan@school.demo.edu", PAR, "kid@school.demo.edu"):
+        account(db, e_, lang={"jordan@school.demo.edu": "lt", PAR: "en"}.get(e_, "fr"))
     # Friday 25.12 16:00 (holiday week): no reminder; Monday 28.12 08:00: no missed mail for W52
     res = S.run_due(db, datetime(2026, 12, 25, 14, 0), env)
     assert not [r for r in res if r["kind"] == "reminder" and r["markers"][0][2] == w["s1"].id]
@@ -352,12 +352,12 @@ def test_scheduler_skips_optional_periods_and_cancel_mail(app, db, w, settings):
     # an ordinary week does send them
     res = S.run_due(db, datetime(2027, 1, 8, 14, 0), env)
     assert {r["email"] for r in res if r["kind"] == "reminder" and r["markers"][0][2] == w["s1"].id} == {
-        "sam@school.example", "jordan@school.example", PAR}
+        "sam@school.demo.edu", "jordan@school.demo.edu", PAR}
     # absence days: the student's daily stage gets no reminder
     H.add_absence(db, {"start": date(2027, 1, 11), "end": date(2027, 1, 11), "category": "maladie"}, ADMIN, "admin")
     db.commit()
     res = S.run_due(db, datetime(2027, 1, 11, 14, 0), env)
-    assert not [r for r in res if r["email"] == "kid@school.example" and r["kind"] == "reminder"]
+    assert not [r for r in res if r["email"] == "kid@school.demo.edu" and r["kind"] == "reminder"]
     # cancel: one mail per respondent (tone + message), nothing else afterwards, filling stops
     errs = C.cancel_campaign(db, w["c"], {"message_fr": ["Nouveau questionnaire après les vacances."]}, True,
                              datetime(2027, 1, 12, 9))
@@ -366,20 +366,20 @@ def test_scheduler_skips_optional_periods_and_cancel_mail(app, db, w, settings):
     sent.clear()
     res = S.run_due(db, datetime(2027, 1, 12, 9, 1), env)
     cancels = sorted(r["email"] for r in res if r["kind"] == "cancel")
-    assert cancels == sorted(["sam@school.example", "jordan@school.example", PAR])
+    assert cancels == sorted(["sam@school.demo.edu", "jordan@school.demo.edu", PAR])
     by = {m["To"]: m for m in sent}
-    assert by["sam@school.example"]["Subject"] == "Suivi — projet annulé"
-    text = by["sam@school.example"].get_body(("plain",)).get_content()
+    assert by["sam@school.demo.edu"]["Subject"] == "Suivi — projet annulé"
+    text = by["sam@school.demo.edu"].get_body(("plain",)).get_content()
     assert "Nouveau questionnaire après les vacances." in text and "Annulé le" in text
     assert by[PAR]["Subject"] == "Suivi — project cancelled"
-    assert by["jordan@school.example"]["Subject"] == "Suivi LT — projektas atšauktas"
+    assert by["jordan@school.demo.edu"]["Subject"] == "Suivi LT — projektas atšauktas"
     assert not [r for r in S.run_due(db, datetime(2027, 1, 12, 9, 2), env) if r["kind"] == "cancel"]   # once only
     res = S.run_due(db, datetime(2027, 1, 15, 14, 0), env)
     assert not [r for r in res if r["markers"][0][1] == w["c"].id]
     with pytest.raises(F.FillError):
-        F.check_can_create(db, C.stage_dates(w["s1"]), uid(db, "sam@school.example"), "sam@school.example", "teacher",
+        F.check_can_create(db, C.stage_dates(w["s1"]), uid(db, "sam@school.demo.edu"), "sam@school.demo.edu", "teacher",
                            date(2027, 1, 14))
-    h = F.home(db, "sam@school.example", uid(db, "sam@school.example"), "teacher", date(2027, 1, 14), TZ)
+    h = F.home(db, "sam@school.demo.edu", uid(db, "sam@school.demo.edu"), "teacher", date(2027, 1, 14), TZ)
     assert all(ps.stage.campaign_id != w["c"].id for ps in h["active"]) and not h["past"]
 
 
@@ -389,7 +389,7 @@ def test_cancel_rules_and_views(db, w, settings, tr):
     d, _ = campaign(db, "Brouillon", date(2027, 3, 1), [{"end": date(2027, 3, 31), "per": "once", "resp": []}],
                     status="draft")
     assert C.cancel_campaign(db, d, {}, True, datetime(2027, 1, 12, 9)) == {"form": "error.not_cancellable"}
-    entry(db, "sam@school.example", w["s1"], "2027-W01", {"hum": 3}, created=datetime(2027, 1, 6, 9))
+    entry(db, "sam@school.demo.edu", w["s1"], "2027-W01", {"hum": 3}, created=datetime(2027, 1, 6, 9))
     assert C.cancel_campaign(db, c, {}, True, datetime(2027, 1, 11, 10)) == {}
     db.commit()
     assert c.cancel_message is None and C.cancelled_on(c, TZ) == date(2027, 1, 11)
@@ -412,13 +412,13 @@ def test_cancel_rules_and_views(db, w, settings, tr):
 
 def test_charts_series_per_role(db, w, settings, tr):
     s1, sk = w["s1"], w["sk"]
-    for who, v, dv in (("sam@school.example", 3, True), ("jordan@school.example", 4, False)):
+    for who, v, dv in (("sam@school.demo.edu", 3, True), ("jordan@school.demo.edu", 4, False)):
         entry(db, who, s1, "2027-W01", {"hum": v, "dev": dv, "amb": "calme"}, created=datetime(2027, 1, 6, 10))
     e = entry(db, PAR, s1, "2027-W01", {"hum": 5, "dev": True, "som": "bien", "amb": "agite"},
               created=datetime(2027, 1, 6, 19))
     e.author_role = PARENT
     for d_, v in ((4, 2), (5, 3)):
-        entry(db, "kid@school.example", sk, f"2027-01-0{d_}", {"feel": v}, created=datetime(2027, 1, d_, 17))
+        entry(db, "kid@school.demo.edu", sk, f"2027-01-0{d_}", {"feel": v}, created=datetime(2027, 1, d_, 17))
     db.commit()
     ch = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="admin")}
     hum = ch["hum"]
@@ -447,12 +447,12 @@ def test_charts_series_per_role(db, w, settings, tr):
     assert [sl["off"] for sl in hum["c"]["slots"] if sl["key"] in ("2026-W52", "2026-W53")] == ["vac", "vac"]
     # reader: student self-assessment only when the student campaign is granted
     rd = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="reader",
-                                                     viewer_email="morgan@school.example")}
+                                                     viewer_email="morgan@school.demo.edu")}
     assert rd["hum"]["c"]["s2"] is None and rd["hum"]["c"]["s3"]["pts"]
-    C.grant_reader(db, w["k"], "morgan@school.example", settings)
+    C.grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
     db.commit()
     rd = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="reader",
-                                                     viewer_email="morgan@school.example")}
+                                                     viewer_email="morgan@school.demo.edu")}
     assert rd["hum"]["c"]["s2"]["pts"]
 
 
@@ -490,15 +490,15 @@ def test_migration_from_round5_schema(tmp_path, settings):
     con.executescript(SCHEMA5.read_text())
     acc = "INSERT INTO auth_accounts (email, name, lang, status, blocked, session_version, created_at) VALUES " \
           "(?, ?, 'fr', 'active', 0, 0, '2026-09-01 08:00:00')"
-    for e_ in ("t@school.example", "kid@school.example"):
+    for e_ in ("t@school.demo.edu", "kid@school.demo.edu"):
         con.execute(acc, (e_, e_))
-    con.execute("INSERT INTO roles (email, role, updated_at) VALUES ('kid@school.example', 'student', '2026-11-30')")
+    con.execute("INSERT INTO roles (email, role, updated_at) VALUES ('kid@school.demo.edu', 'student', '2026-11-30')")
     con.execute("INSERT INTO campaigns (id, name, start_date, status, final_thanks, is_legacy, created_at) VALUES "
                 "(7, '{\"fr\": \"Auto\"}', '2026-12-01', 'running', '{}', 0, '2026-11-30')")
     con.execute("INSERT INTO stages (id, campaign_id, position, name, end_date, periodicity, school_days_only, "
                 "reminders_on, instruction, thanks, created_at) VALUES (9, 7, 1, '{\"fr\": \"Moi\"}', '2027-01-31', "
                 "'daily', 1, 1, '{}', '{}', '2026-11-30')")
-    con.execute("INSERT INTO stage_respondents (stage_id, email, added_at) VALUES (9, 'kid@school.example', '2026-11-30')")
+    con.execute("INSERT INTO stage_respondents (stage_id, email, added_at) VALUES (9, 'kid@school.demo.edu', '2026-11-30')")
     con.execute("INSERT INTO questions (key, type, required, position, hidden, labels, created_at, stage_id) VALUES "
                 "('feel', 'scale', 1, 1, 0, '{\"fr\": \"Feel\"}', '2026-11-30', 9)")
     con.execute("INSERT INTO questions (key, type, required, position, hidden, labels, created_at) VALUES "
@@ -515,7 +515,7 @@ def test_migration_from_round5_schema(tmp_path, settings):
             assert q.roles == ["student"]
             legacy_qs = [x for x in db.scalars(select(Question)).all() if x.key != "feel"]
             assert legacy_qs and all(x.roles == ["teacher"] for x in legacy_qs)
-            assert db.scalar(select(Account).where(Account.email == "t@school.example")).domain_exempt is False
+            assert db.scalar(select(Account).where(Account.email == "t@school.demo.edu")).domain_exempt is False
             assert db.scalars(select(HolidaySeries)).all() == []
             assert db.scalars(select(Absence)).all() == []
         finally:

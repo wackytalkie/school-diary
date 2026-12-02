@@ -14,9 +14,9 @@ from tests.helpers5 import account, campaign, entry
 from tests.helpers_user5 import client_for
 from tests.helpers_user6 import login_as
 
-TEACHER = "sam@school.example"
-STUDENT = "alex@school.example"
-READER = "morgan@school.example"
+TEACHER = "sam@school.demo.edu"
+STUDENT = "alex@school.demo.edu"
+READER = "morgan@school.demo.edu"
 PARENT = "taylor@gmail.com"
 ADMIN2 = "laura@gmail.com"
 

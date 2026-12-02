@@ -90,17 +90,17 @@ def test_members_page_partial_invite_role_subject_and_last_admin(admin, db, mode
     assert 'class="invite-grid"' in page.text
 
     invited = post(admin, f"/admin/campaigns/{cid}/members/invite", {
-        "list": "new.teacher@school.example\nbad-address", "role": "teacher", "lang": "fr",
+        "list": "new.teacher@school.demo.edu\nbad-address", "role": "teacher", "lang": "fr",
     })
     assert invited.status_code == 200
     assert "1 personnes invitées" in invited.text
     assert "Lignes" in invited.text or "bad-address" in invited.text
-    assert access.membership(db, cid, "new.teacher@school.example").role == "teacher"
+    assert access.membership(db, cid, "new.teacher@school.demo.edu").role == "teacher"
 
     # Sam is the only explicit project admin: the service error must be shown,
     # not silently remove the final admin flag.
     rejected = post(admin, f"/admin/campaigns/{cid}/members/access", {
-        "member_email": [SAM, MORGAN, "new.teacher@school.example"],
+        "member_email": [SAM, MORGAN, "new.teacher@school.demo.edu"],
     })
     assert rejected.status_code == 422
     assert "au moins un administrateur" in rejected.text

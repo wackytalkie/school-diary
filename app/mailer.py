@@ -5,7 +5,7 @@ import logging
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formataddr, formatdate, make_msgid
+from email.utils import formataddr, formatdate, getaddresses, make_msgid
 from typing import Any, Callable
 
 from markupsafe import escape
@@ -20,9 +20,61 @@ from .views import to_local
 log = logging.getLogger(__name__)
 
 NOT_CONFIGURED = "smtp not configured"
+RESERVED_DOMAIN = "reserved non-deliverable recipient domain"
 ERROR_MAX = 500
 
+_RESERVED_TLDS = ("test", "example", "invalid", "localhost")
+_RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
+
 Sender = Callable[[Settings, EmailMessage], None]
+
+
+class ReservedRecipientError(RuntimeError):
+    pass
+
+
+def reserved_recipient_domain(address: str | None) -> str | None:
+    """Return the RFC 2606/6761 reserved domain used by an address, if any.
+
+    The explicit example domains and their subdomains are covered in addition
+    to every domain below the four reserved TLDs.  Display-name address forms
+    are accepted because auth messages pass their rendered ``To`` header.
+    """
+    parsed = getaddresses([str(address or "")])
+    email = (parsed[0][1] if parsed else "").strip().lower()
+    if "@" not in email:
+        return None
+    domain = email.rsplit("@", 1)[1].rstrip(".")
+    for reserved in _RESERVED_DOMAINS:
+        if domain == reserved or domain.endswith("." + reserved):
+            return domain
+    for tld in _RESERVED_TLDS:
+        if domain == tld or domain.endswith("." + tld):
+            return domain
+    return None
+
+
+def reserved_recipient_error(address: str | None) -> str | None:
+    domain = reserved_recipient_domain(address)
+    return f"{RESERVED_DOMAIN}: {domain}" if domain else None
+
+
+def reserved_message_error(msg: EmailMessage) -> str | None:
+    headers = [str(msg.get(name)) for name in ("To", "Cc", "Bcc") if msg.get(name)]
+    for _name, address in getaddresses(headers):
+        reason = reserved_recipient_error(address)
+        if reason:
+            return reason
+    return None
+
+
+def send_guarded(settings: Settings, sender: Sender, msg: EmailMessage) -> None:
+    """Protect direct mail paths that do not go through :func:`deliver`."""
+    reason = reserved_message_error(msg)
+    if reason:
+        log.warning("mail skipped: %s", reason)
+        raise ReservedRecipientError(reason)
+    sender(settings, msg)
 
 
 def _one_line(text: str) -> str:
@@ -103,6 +155,10 @@ def build_test_message(lang: str, translator, settings: Settings, to: str | None
 
 def smtp_send(settings: Settings, msg: EmailMessage) -> None:
     """Default sender: STARTTLS + login (Brevo)."""
+    reason = reserved_message_error(msg)
+    if reason:
+        log.warning("mail skipped: %s", reason)
+        raise ReservedRecipientError(reason)
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
         smtp.starttls(context=ssl.create_default_context())
         smtp.login(settings.smtp_user, settings.smtp_password)
@@ -144,6 +200,11 @@ def deliver(db: Session, settings: Settings, sender: Sender, recipient: str, ent
             build: Callable[[], EmailMessage], kind: str | None = None) -> tuple[bool, str]:
     """Build + send one message, record the attempt in notify_log (``kind``: round-5 scheduler mail kind).
     Never raises."""
+    reserved = reserved_recipient_error(recipient)
+    if reserved:
+        log.info("notification to %s skipped: %s", recipient, reserved)
+        _safe_log(db, recipient, entry_id, False, reserved, kind)
+        return False, reserved
     if not settings.smtp_configured:
         _safe_log(db, recipient, entry_id, False, NOT_CONFIGURED, kind)
         return False, NOT_CONFIGURED

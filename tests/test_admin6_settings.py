@@ -246,7 +246,7 @@ def test_invite_parent_any_domain(admin, w6, db, monkeypatch):
     r = post(admin, "/admin/teachers/invite", {"list": "prof@gmail.com", "lang": "fr", "role": "teacher"})
     assert r.status_code == 200 and r.context["result"]["mail_failed"] == ["prof@gmail.com"]
     assert not r.context["result"]["rejected"]
-    assert post(admin, "/admin/teachers/invite", {"list": "x@school.example", "lang": "fr",
+    assert post(admin, "/admin/teachers/invite", {"list": "x@school.demo.edu", "lang": "fr",
                                                    "role": "boss"}).status_code == 422
 
 

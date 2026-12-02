@@ -24,9 +24,9 @@ TESTS_DIR = Path(__file__).resolve().parent
 REAL_TEMPLATES = APP_DIR / "templates"
 
 SECRET = "test-secret-key"
-TEACHER_A = "alice@school.example"
-TEACHER_B = "bob@school.example"
-ADMIN = "owner@example.org"
+TEACHER_A = "alice@school.demo.edu"
+TEACHER_B = "bob@school.demo.edu"
+ADMIN = "owner@demo.edu"
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def settings(tmp_path, templates_dir) -> Settings:
         secret_key=SECRET,
         site_name="Journal de suivi",
         base_url="http://testserver",
-        allowed_domain="school.example",
+        allowed_domain="school.demo.edu",
         admin_emails=frozenset({ADMIN}),
         student_label="Alex Martin, 4ème",
         database_path=str(tmp_path / "diary.db"),
@@ -127,7 +127,7 @@ def login(monkeypatch):
         with client.app.state.sessionmaker() as auth_db:
             from app.migrate7b import owner_email
             existing = auth_db.query(Account).filter(Account.email == normalized).first()
-            if existing is None and (normalized.endswith("@school.example") or normalized == owner_email(auth_db)):
+            if existing is None and (normalized.endswith("@school.demo.edu") or normalized == owner_email(auth_db)):
                 auth_db.add(Account(email=normalized, name=str(overrides.get("name") or ""), lang="fr",
                                     status="active", created_at=datetime(2026, 1, 1)))
                 auth_db.commit()

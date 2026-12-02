@@ -13,7 +13,7 @@ from app.roles import set_prefs
 from tests.helpers5 import account, campaign, entry
 
 TZ = ZoneInfo("Europe/Vilnius")
-T = ["sam@school.example", "jordan@school.example", "casey@school.example", "alex@school.example", "robin@school.example"]
+T = ["sam@school.demo.edu", "jordan@school.demo.edu", "casey@school.demo.edu", "alex@school.demo.edu", "robin@school.demo.edu"]
 NAMES = ["Sam Lee", "Jordan Kim", "Casey Brown", "Alex Rivera", "Robin Taylor"]
 
 
@@ -48,7 +48,7 @@ def test_fill_grid_matches_mockup(db, camp, settings):
              ("jordan", "W01", utc(2027, 1, 8, 12, 55)), ("alex", "W01", utc(2027, 1, 10, 19, 3)),
              ("sam", "W02", utc(2027, 1, 12, 15, 20)), ("casey", "W02", utc(2027, 1, 13, 16, 40))]
     for who, k, at in fills:
-        entry(db, f"{who}@school.example", s2, w[k], {"hum2": 4}, created=at)
+        entry(db, f"{who}@school.demo.edu", s2, w[k], {"hum2": 4}, created=at)
     t = lambda k, **kw: k
     g = F.fill_grid(db, C.stage_dates(s2), date(2027, 1, 14), TZ, "admin", t, "fr", settings)
     assert [p["key"] for p in g["periods"]] == ["2026-W51", "2026-W52", "2026-W53", "2027-W01", "2027-W02",
@@ -70,20 +70,20 @@ def test_fill_grid_matches_mockup(db, camp, settings):
 def test_create_rules_once_per_period_and_edit_window(db, camp):
     c, (s1, s2, s3) = camp
     sd = C.stage_dates(s2)
-    sam = uid(db, "sam@school.example")
+    sam = uid(db, "sam@school.demo.edu")
     qs = F.form_questions(db, s2.id)
     now = utc(2027, 1, 13, 10)                                     # Wednesday
-    e = F.create_entry(db, sd, sam, "sam@school.example", "teacher", {"hum2": 4, "obs": "2027-01-12"}, now, TZ, qs)
+    e = F.create_entry(db, sd, sam, "sam@school.demo.edu", "teacher", {"hum2": 4, "obs": "2027-01-12"}, now, TZ, qs)
     assert e.period_key == "2027-W02" and e.observed_on == date(2027, 1, 12) and e.anonymous is False
     with pytest.raises(F.FillError) as exc:
-        F.create_entry(db, sd, sam, "sam@school.example", "teacher", {"hum2": 2}, now, TZ, qs)
+        F.create_entry(db, sd, sam, "sam@school.demo.edu", "teacher", {"hum2": 2}, now, TZ, qs)
     assert exc.value.code == "already_filled" and exc.value.entry_id == e.id
     # editable until Sunday 17.01 23:59, not after
-    assert F.can_edit(db, e, sam, "sam@school.example", "teacher", date(2027, 1, 17)) is True
-    assert F.can_edit(db, e, sam, "sam@school.example", "teacher", date(2027, 1, 18)) is False
+    assert F.can_edit(db, e, sam, "sam@school.demo.edu", "teacher", date(2027, 1, 17)) is True
+    assert F.can_edit(db, e, sam, "sam@school.demo.edu", "teacher", date(2027, 1, 18)) is False
     assert F.edit_until(e) == date(2027, 1, 17)
     # others cannot edit; reader / admin never
-    assert F.can_edit(db, e, uid(db, "jordan@school.example"), "jordan@school.example", "teacher", date(2027, 1, 14)) is False
+    assert F.can_edit(db, e, uid(db, "jordan@school.demo.edu"), "jordan@school.demo.edu", "teacher", date(2027, 1, 14)) is False
     F.update_entry(db, e, {"hum2": 5, "obs": "2027-01-13"}, utc(2027, 1, 14), TZ, qs)
     assert e.answers["hum2"] == 5 and e.observed_on == date(2027, 1, 13)
     # the unique index backs the rule at the DB level
@@ -95,30 +95,30 @@ def test_create_rules_once_per_period_and_edit_window(db, camp):
 
 def test_not_respondent_not_running_closed(db, camp):
     c, (s1, s2, s3) = camp
-    robin = uid(db, "robin@school.example")
+    robin = uid(db, "robin@school.demo.edu")
     with pytest.raises(F.FillError) as exc:                         # Robin does not answer stage 2
-        F.check_can_create(db, C.stage_dates(s2), robin, "robin@school.example", "teacher", date(2027, 1, 14))
+        F.check_can_create(db, C.stage_dates(s2), robin, "robin@school.demo.edu", "teacher", date(2027, 1, 14))
     assert exc.value.code == "not_respondent"
     with pytest.raises(F.FillError) as exc:                         # stage 3 not started
-        F.check_can_create(db, C.stage_dates(s3), robin, "robin@school.example", "teacher", date(2027, 1, 14))
+        F.check_can_create(db, C.stage_dates(s3), robin, "robin@school.demo.edu", "teacher", date(2027, 1, 14))
     assert exc.value.code == "not_running"
     # weekly + school days: Saturday and Sunday still accept answers (assumption 5, owner change)
-    assert F.check_can_create(db, C.stage_dates(s2), uid(db, "sam@school.example"), "sam@school.example", "teacher",
+    assert F.check_can_create(db, C.stage_dates(s2), uid(db, "sam@school.demo.edu"), "sam@school.demo.edu", "teacher",
                               date(2027, 1, 17)).key == "2027-W02"
     with pytest.raises(F.FillError):                                 # readers never fill
-        F.check_can_create(db, C.stage_dates(s2), None, "sam@school.example", "reader", date(2027, 1, 14))
+        F.check_can_create(db, C.stage_dates(s2), None, "sam@school.demo.edu", "reader", date(2027, 1, 14))
     c.status = "draft"
     db.flush()
     with pytest.raises(F.FillError) as exc:
-        F.check_can_create(db, C.stage_dates(s2), None, "sam@school.example", "teacher", date(2027, 1, 14))
+        F.check_can_create(db, C.stage_dates(s2), None, "sam@school.demo.edu", "teacher", date(2027, 1, 14))
     assert exc.value.code == "not_running"
 
 
 def test_period_states_for_home(db, camp):
     c, (s1, s2, s3) = camp
-    jordan, sam = uid(db, "jordan@school.example"), uid(db, "sam@school.example")
-    entry(db, "sam@school.example", s2, "2027-W02", {"hum2": 4}, created=utc(2027, 1, 12, 15, 20))
-    entry(db, "jordan@school.example", s1, "once", {"hum1": 3}, created=utc(2026, 12, 5, 7, 40))
+    jordan, sam = uid(db, "jordan@school.demo.edu"), uid(db, "sam@school.demo.edu")
+    entry(db, "sam@school.demo.edu", s2, "2027-W02", {"hum2": 4}, created=utc(2027, 1, 12, 15, 20))
+    entry(db, "jordan@school.demo.edu", s1, "once", {"hum1": 3}, created=utc(2026, 12, 5, 7, 40))
     today = date(2027, 1, 14)
     ps = F.period_state(db, C.stage_dates(s2), jordan, today, TZ)
     assert ps.state == "due" and ps.period.key == "2027-W02" and ps.deadline == date(2027, 1, 17)
@@ -129,7 +129,7 @@ def test_period_states_for_home(db, camp):
     assert ps.state == "due" and ps.deadline == date(2027, 1, 17)
     assert F.period_state(db, C.stage_dates(s3), jordan, today, TZ).state == "upcoming"
     assert F.period_state(db, C.stage_dates(s1), jordan, today, TZ).state == "closed"
-    home = F.home(db, "jordan@school.example", jordan, "teacher", today, TZ)
+    home = F.home(db, "jordan@school.demo.edu", jordan, "teacher", today, TZ)
     assert [ps.stage.id for ps in home["active"]][0] == s2.id
     assert home["active"][0].state == "due"
     past = home["past"][0]
@@ -141,18 +141,18 @@ def test_period_states_for_home(db, camp):
 
 def test_legacy_free_stage_and_home(db, camp, app):
     legacy = C.legacy_stage(db)
-    C.set_respondents(db, legacy, ["jordan@school.example"])
+    C.set_respondents(db, legacy, ["jordan@school.demo.edu"])
     db.commit()
-    jordan = uid(db, "jordan@school.example")
+    jordan = uid(db, "jordan@school.demo.edu")
     sd = C.stage_dates(legacy)
     qs = F.form_questions(db, legacy.id)
-    e1 = F.create_entry(db, sd, jordan, "jordan@school.example", "teacher", {"mood": 2, "incident": True},
+    e1 = F.create_entry(db, sd, jordan, "jordan@school.demo.edu", "teacher", {"mood": 2, "incident": True},
                         utc(2027, 1, 8, 8), TZ, qs)
-    e2 = F.create_entry(db, sd, jordan, "jordan@school.example", "teacher", {"mood": 3, "incident": False},
+    e2 = F.create_entry(db, sd, jordan, "jordan@school.demo.edu", "teacher", {"mood": 3, "incident": False},
                         utc(2027, 1, 8, 9), TZ, qs)
     assert e1.period_key == e2.period_key == "free"
-    assert F.can_edit(db, e1, jordan, "jordan@school.example", "teacher", date(2030, 1, 1)) is True
-    home = F.home(db, "jordan@school.example", jordan, "teacher", date(2027, 1, 14), TZ)
+    assert F.can_edit(db, e1, jordan, "jordan@school.demo.edu", "teacher", date(2030, 1, 1)) is True
+    home = F.home(db, "jordan@school.demo.edu", jordan, "teacher", date(2027, 1, 14), TZ)
     free = [ps for ps in home["active"] if ps.state == "free"][0]
     assert free.entries_count == 2 and free.last_entry_day == date(2027, 1, 8)
     g = F.fill_grid(db, sd, date(2027, 1, 14), TZ, "admin", lambda k, **kw: k, "fr", app.state.settings)
@@ -162,31 +162,31 @@ def test_legacy_free_stage_and_home(db, camp, app):
 
 
 def test_daily_student_week_strip_and_defaults(db, settings):
-    account(db, "kid@school.example", "Alex Martin", role="student")
+    account(db, "kid@school.demo.edu", "Alex Martin", role="student")
     c, (st,) = campaign(db, "Auto-évaluation", date(2027, 1, 4), [
-        {"name": "Mon auto-évaluation", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.example"],
+        {"name": "Mon auto-évaluation", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.demo.edu"],
          "questions": [{"key": "feel"}]}])
-    kid = uid(db, "kid@school.example")
+    kid = uid(db, "kid@school.demo.edu")
     for d in (11, 12, 13):
-        entry(db, "kid@school.example", st, f"2027-01-{d}", {"feel": 4}, created=utc(2027, 1, d, 17))
-    home = F.home(db, "kid@school.example", kid, "student", date(2027, 1, 14), TZ)
+        entry(db, "kid@school.demo.edu", st, f"2027-01-{d}", {"feel": 4}, created=utc(2027, 1, d, 17))
+    home = F.home(db, "kid@school.demo.edu", kid, "student", date(2027, 1, 14), TZ)
     assert [x["state"] for x in home["week"]] == ["done", "done", "done", "today", "up"]
     assert home["active"][0].state == "due" and home["active"][0].deadline == date(2027, 1, 14)
-    e = F.create_entry(db, C.stage_dates(st), kid, "kid@school.example", "student", {"feel": 5},
+    e = F.create_entry(db, C.stage_dates(st), kid, "kid@school.demo.edu", "student", {"feel": 5},
                        utc(2027, 1, 14, 17), TZ, F.form_questions(db, st.id))
     assert e.period_key == "2027-01-14"
-    assert "anonymous" not in F.new_form_values(db, st.id, "kid@school.example", "student", date(2027, 1, 14))
+    assert "anonymous" not in F.new_form_values(db, st.id, "kid@school.demo.edu", "student", date(2027, 1, 14))
 
 
 def test_new_form_values_prefill_and_no_entry_anonymity(db, camp):
     from app import lists
     c, (s1, s2, s3) = camp
     maths, french = lists.items(db, "subject")[:2]
-    set_prefs(db, "sam@school.example", maths.id, True)
+    set_prefs(db, "sam@school.demo.edu", maths.id, True)
     db.commit()
-    v = F.new_form_values(db, s2.id, "sam@school.example", "teacher", date(2027, 1, 14))
+    v = F.new_form_values(db, s2.id, "sam@school.demo.edu", "teacher", date(2027, 1, 14))
     assert v == {"obs": "2027-01-14"}   # the old default subject is no longer used
     qs = F.form_questions(db, s2.id)
-    e = F.create_entry(db, C.stage_dates(s2), uid(db, "sam@school.example"), "sam@school.example", "teacher",
+    e = F.create_entry(db, C.stage_dates(s2), uid(db, "sam@school.demo.edu"), "sam@school.demo.edu", "teacher",
                        {"hum2": 3, "mat": french.id}, utc(2027, 1, 14), TZ, qs)
     assert e.anonymous is False and e.subject_id is None               # legacy columns no longer written

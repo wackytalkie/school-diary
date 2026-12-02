@@ -17,8 +17,8 @@ from app.roles import set_prefs
 from tests.helpers5 import account, campaign, entry, opts
 
 NOW = datetime(2027, 1, 14, 9, 30)          # UTC → 11:30 Vilnius, Thursday
-SAM, JORDAN, ROBIN = "sam@school.example", "jordan@school.example", "robin@school.example"
-KID, MORGAN, OTHER_READER = "alex@school.example", "morgan@school.example", "jamie@school.example"
+SAM, JORDAN, ROBIN = "sam@school.demo.edu", "jordan@school.demo.edu", "robin@school.demo.edu"
+KID, MORGAN, OTHER_READER = "alex@school.demo.edu", "morgan@school.demo.edu", "jamie@school.demo.edu"
 
 
 def build(app, db, settings) -> dict:

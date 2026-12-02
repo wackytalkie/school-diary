@@ -119,7 +119,7 @@ def test_notification_mail_after_fill_keeps_anonymity(w, new_client, login, app,
     author (R5.7)."""
     from app import mailer, qstore
     from app.db import NotifyRecipient
-    db.add(NotifyRecipient(email="parent@example.com", lang="fr"))
+    db.add(NotifyRecipient(email="parent@mail.demo.edu", lang="fr"))
     db.commit()
     calls = []
     monkeypatch.setattr(mailer, "notify_new_entry", lambda *a: calls.append(a))

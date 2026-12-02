@@ -13,8 +13,8 @@ from tests.admin6_fixtures import KID, SAM, PAR, PAR2, MORGAN, post, w6, world  
 from tests.conftest import ADMIN, account_by_email
 from tests.helpers5 import account
 
-ADD = "laura@school.example"          # added administrator, "Aussi parent"
-ADD2 = "viktor@school.example"        # added administrator, not parent
+ADD = "laura@school.demo.edu"          # added administrator, "Aussi parent"
+ADD2 = "viktor@school.demo.edu"        # added administrator, not parent
 
 
 @pytest.fixture

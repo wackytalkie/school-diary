@@ -19,7 +19,7 @@ from tests.conftest import ADMIN, csrf
 from tests.helpers5 import account, campaign, entry
 from tests.test_scheduler5 import env, run, world  # noqa: F401  (fixtures)
 
-MAMA = "mama@school.example"
+MAMA = "mama@school.demo.edu"
 
 
 def parent_project(db):
@@ -137,36 +137,36 @@ def test_cancel_mail_only_to_invited(db, env, world):
     run(db, env, 2026, 12, 7, 8, 0)
     assert {m.email for m in db.scalars(select(SentMail).where(SentMail.kind == S.INVITE,
                                                                  SentMail.campaign_id == c.id))} == {
-        "sam@school.example", "robin@school.example"}
+        "sam@school.demo.edu", "robin@school.demo.edu"}
     assert C.cancel_campaign(db, c, {}, True, datetime(2026, 12, 9, 9)) == {}
     db.commit()
     res, msgs = run(db, env, 2026, 12, 9, 9, 5)
-    assert sorted(r["email"] for r in res if r["kind"] == "cancel") == ["robin@school.example", "sam@school.example"]
+    assert sorted(r["email"] for r in res if r["kind"] == "cancel") == ["robin@school.demo.edu", "sam@school.demo.edu"]
 
 
 # ---- 4. new-entry notifications ------------------------------------------------------------------------------
 
 def test_entry_notifications_parent_student_only_admins_and_granted(app, db, settings):
-    account(db, "sam@school.example", "Sam")
+    account(db, "sam@school.demo.edu", "Sam")
     account(db, MAMA, "Maman", role="parent")
-    account(db, "kid@school.example", "Alex", role="student")
-    account(db, "morgan@school.example", "Morgan", role="reader")
-    account(db, "other@school.example", "Other", role="reader")
+    account(db, "kid@school.demo.edu", "Alex", role="student")
+    account(db, "morgan@school.demo.edu", "Morgan", role="reader")
+    account(db, "other@school.demo.edu", "Other", role="reader")
     account(db, "taylor.l@gmail.com", "Taylor")
     AD.add_admin(db, "taylor.l@gmail.com", ADMIN, settings)
     c, (st,) = campaign(db, "Suivi", date(2026, 12, 7), [
-        {"name": "H", "end": date(2027, 1, 31), "per": "weekly", "resp": ["sam@school.example", MAMA, "kid@school.example"],
+        {"name": "H", "end": date(2027, 1, 31), "per": "weekly", "resp": ["sam@school.demo.edu", MAMA, "kid@school.demo.edu"],
          "questions": [{"key": "hum"}]}])
-    C.grant_reader(db, c, "morgan@school.example", settings)
-    for e, lang in ((ADMIN, "fr"), ("TAYLOR.L@gmail.com", "lt"), ("Morgan@school.example", "fr"), ("other@school.example", "fr"),
+    C.grant_reader(db, c, "morgan@school.demo.edu", settings)
+    for e, lang in ((ADMIN, "fr"), ("TAYLOR.L@gmail.com", "lt"), ("Morgan@school.demo.edu", "fr"), ("other@school.demo.edu", "fr"),
                     ("outside@x.eu", "en")):
         db.add(NotifyRecipient(email=e, lang=lang))
     db.commit()
     ep = entry(db, MAMA, st, "2027-W01", {"hum": 3}, created=datetime(2027, 1, 6, 19))
     ep.author_role = "parent"
-    ek = entry(db, "kid@school.example", st, "2027-W02", {"hum": 4}, created=datetime(2027, 1, 13, 17))
+    ek = entry(db, "kid@school.demo.edu", st, "2027-W02", {"hum": 4}, created=datetime(2027, 1, 13, 17))
     ek.author_role = "student"
-    et = entry(db, "sam@school.example", st, "2027-W01", {"hum": 2}, created=datetime(2027, 1, 6, 9))
+    et = entry(db, "sam@school.demo.edu", st, "2027-W01", {"hum": 2}, created=datetime(2027, 1, 6, 9))
     et.author_role = "teacher"
     db.commit()
     s = smtp(app)
@@ -176,9 +176,9 @@ def test_entry_notifications_parent_student_only_admins_and_granted(app, db, set
                                 qstore.load_all, e_.id)
         got = sorted(m["To"].lower() for m in sent)
         if e_ is et:
-            assert got == sorted([ADMIN, "taylor.l@gmail.com", "morgan@school.example", "other@school.example", "outside@x.eu"])
+            assert got == sorted([ADMIN, "taylor.l@gmail.com", "morgan@school.demo.edu", "other@school.demo.edu", "outside@x.eu"])
         else:
-            assert got == sorted([ADMIN, "taylor.l@gmail.com", "morgan@school.example"])
+            assert got == sorted([ADMIN, "taylor.l@gmail.com", "morgan@school.demo.edu"])
 
 
 # ---- 5. /reader of a parent without grant ------------------------------------------------------------------

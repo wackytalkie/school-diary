@@ -132,7 +132,7 @@ def test_replacement_questionnaire_needs_no_code_change(settings, tmp_path, logi
                  "    label: {fr: Devoirs, lt: Namų darbai, en: Homework}\n", encoding="utf-8")
     app2 = create_app(settings.with_(questions_path=str(p), database_path=str(tmp_path / "q2.db")))
     with TestClient(app2, follow_redirects=False) as c:
-        login(c, "alice@school.example")
+        login(c, "alice@school.demo.edu")
         r = c.get("/entries/new")
         assert [q["id"] for q in r.context["questions"]] == ["homework"]
         assert c.post("/entries", data={"homework": "yes", "csrf_token": csrf(c)}).status_code == 303

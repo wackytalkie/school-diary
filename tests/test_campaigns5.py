@@ -13,16 +13,16 @@ _N = [0]
 
 
 def _mk(db, status="draft", start=date(2026, 11, 23)):
-    for e in ("t1@school.example", "t2@school.example"):
+    for e in ("t1@school.demo.edu", "t2@school.demo.edu"):
         account(db, e)
     _N[0] += 1
     n = "" if _N[0] == 1 else f"_{_N[0]}"
     return campaign(db, "Suivi 2e trimestre", start, [
-        {"name": "Observation initiale", "end": date(2026, 12, 13), "per": "once", "resp": ["t1@school.example", "t2@school.example"],
+        {"name": "Observation initiale", "end": date(2026, 12, 13), "per": "once", "resp": ["t1@school.demo.edu", "t2@school.demo.edu"],
          "questions": [{"key": "mood1" + n}]},
-        {"name": "Suivi hebdomadaire", "end": date(2027, 1, 31), "per": "weekly", "resp": ["t1@school.example"],
+        {"name": "Suivi hebdomadaire", "end": date(2027, 1, 31), "per": "weekly", "resp": ["t1@school.demo.edu"],
          "questions": [{"key": "mood2" + n}]},
-        {"name": "Bilan", "end": date(2027, 2, 7), "per": "once", "resp": ["t1@school.example", "t2@school.example"],
+        {"name": "Bilan", "end": date(2027, 2, 7), "per": "once", "resp": ["t1@school.demo.edu", "t2@school.demo.edu"],
          "questions": [{"key": "mood3" + n}]},
     ], status=status)
 
@@ -66,7 +66,7 @@ def test_planifier(db):
     assert codes == {("no_final_thanks", None), ("no_respondents", s3.id)}
     assert C.schedule_campaign(db, c, date(2026, 11, 30)) != [] and c.status == "draft"
     c.final_thanks = {"fr": "Merci"}
-    C.set_respondents(db, s3, ["t1@school.example"])
+    C.set_respondents(db, s3, ["t1@school.demo.edu"])
     assert C.schedule_campaign(db, c, date(2026, 11, 30)) == []
     assert c.status == "scheduled"
     assert C.schedule_problems(db, c, date(2026, 11, 30)) == [{"code": "not_draft", "stage_id": None}]
@@ -103,7 +103,7 @@ def test_campaign_form(db):
 def test_stage_form_rules(db, settings):
     c, (s1, s2, s3) = _mk(db, "running")
     today = date(2027, 1, 14)
-    base = {"name_fr": ["Suivi"], "end_date": ["2027-01-31"], "periodicity": ["daily"], "respondents": ["t1@school.example"]}
+    base = {"name_fr": ["Suivi"], "end_date": ["2027-01-31"], "periodicity": ["daily"], "respondents": ["t1@school.demo.edu"]}
     # current stage: periodicity/start frozen, end must be ≥ today; questionnaires may overlap
     v, errors, data = C.validate_stage_form(db, base, c, C.stage_dates(s2), today, settings)
     assert errors == {} and data["periodicity"] == "weekly"
@@ -126,11 +126,11 @@ def test_stage_form_rules(db, settings):
                                             settings)
     assert errors == {} and data["end_date"] == date(2026, 12, 13)
     # readers are not eligible respondents
-    set_role(db, "t2@school.example", "reader", settings)
+    set_role(db, "t2@school.demo.edu", "reader", settings)
     db.commit()
     db.expire_all()
-    assert "t2@school.example" not in {r.email for r in s3.respondents}       # role change removed the place
-    v, errors, _ = C.validate_stage_form(db, {**base, "end_date": ["2027-02-10"], "respondents": ["t2@school.example"]}, c,
+    assert "t2@school.demo.edu" not in {r.email for r in s3.respondents}       # role change removed the place
+    v, errors, _ = C.validate_stage_form(db, {**base, "end_date": ["2027-02-10"], "respondents": ["t2@school.demo.edu"]}, c,
                                          C.stage_dates(s3), today, settings)
     assert errors == {"respondents": "error.invalid"}
 
@@ -140,12 +140,12 @@ def test_new_stage_and_apply(db, settings):
     v = C.new_stage_values(c)
     assert v["start"] == date(2027, 2, 8) and v["end_date"] == "2027-02-14"
     form = {"name_fr": ["Suite"], "end_date": ["2027-02-21"], "periodicity": ["daily"], "school_days_only": ["1"],
-            "reminders_on": ["1"], "respondents": ["t1@school.example", "T2@school.example"], "instruction_fr": ["Ligne 1\nLigne 2"]}
+            "reminders_on": ["1"], "respondents": ["t1@school.demo.edu", "T2@school.demo.edu"], "instruction_fr": ["Ligne 1\nLigne 2"]}
     values, errors, data = C.validate_stage_form(db, form, c, None, date(2026, 11, 30), settings)
     assert errors == {}
     st = C.create_stage(db, c, data)
     db.commit()
-    assert st.position == 4 and {r.email for r in st.respondents} == {"t1@school.example", "t2@school.example"}
+    assert st.position == 4 and {r.email for r in st.respondents} == {"t1@school.demo.edu", "t2@school.demo.edu"}
     assert C.stage_dates(st).start == date(2027, 2, 8)
     assert C.stage_values(C.stage_dates(st))["instruction_fr"] == "Ligne 1\nLigne 2"
 
@@ -161,8 +161,8 @@ def test_move_and_delete_stage(db):
     rows = C.stage_rows(db, d, date(2026, 11, 30))
     assert all(not row["can_up"] and not row["can_down"] for row in rows)
     # delete: entries block it
-    account(db, "t1@school.example")
-    entry(db, "t1@school.example", d2, "2027-W01", {"mood2": 3})
+    account(db, "t1@school.demo.edu")
+    entry(db, "t1@school.demo.edu", d2, "2027-W01", {"mood2": 3})
     assert C.delete_stage(db, d2, date(2026, 11, 30)) == "error.stage_has_entries"
     assert C.delete_stage(db, d3, date(2026, 11, 30)) is None
     db.commit()
@@ -172,29 +172,29 @@ def test_move_and_delete_stage(db):
 
 def test_readers_grant_revoke(db, settings):
     c, _ = _mk(db, "running")
-    account(db, "r@school.example", role="reader")
-    assert C.grant_reader(db, c, "t1@school.example", settings) == "error.invalid"      # not a reader
-    assert C.grant_reader(db, c, "R@school.example", settings) is None
-    assert C.grant_reader(db, c, "r@school.example", settings) == "error.duplicate"
-    assert [r.email for r in C.readers(db, c)] == ["r@school.example"]
+    account(db, "r@school.demo.edu", role="reader")
+    assert C.grant_reader(db, c, "t1@school.demo.edu", settings) == "error.invalid"      # not a reader
+    assert C.grant_reader(db, c, "R@school.demo.edu", settings) is None
+    assert C.grant_reader(db, c, "r@school.demo.edu", settings) == "error.duplicate"
+    assert [r.email for r in C.readers(db, c)] == ["r@school.demo.edu"]
     # becoming a teacher removes the grants
-    set_role(db, "r@school.example", "teacher", settings)
+    set_role(db, "r@school.demo.edu", "teacher", settings)
     assert C.readers(db, c) == []
-    account(db, "r2@school.example", role="reader")
-    C.grant_reader(db, c, "r2@school.example", settings)
-    assert C.revoke_reader(db, c, "r2@school.example") is True and C.revoke_reader(db, c, "r2@school.example") is False
+    account(db, "r2@school.demo.edu", role="reader")
+    C.grant_reader(db, c, "r2@school.demo.edu", settings)
+    assert C.revoke_reader(db, c, "r2@school.demo.edu") is True and C.revoke_reader(db, c, "r2@school.demo.edu") is False
 
 
 def test_indicator_links(db):
-    account(db, "t1@school.example")
-    account(db, "kid@school.example", role="student")
+    account(db, "t1@school.demo.edu")
+    account(db, "kid@school.demo.edu", role="student")
     c, (s1, s2) = campaign(db, "A", date(2026, 12, 1), [
-        {"end": date(2026, 12, 13), "per": "once", "resp": ["t1@school.example"],
+        {"end": date(2026, 12, 13), "per": "once", "resp": ["t1@school.demo.edu"],
          "questions": [{"key": "a1"}, {"key": "a2"}, {"key": "yn", "type": "yesno"},
                        {"key": "wide", "min": 1, "max": 10}]},
-        {"end": date(2026, 12, 31), "per": "weekly", "resp": ["t1@school.example"], "questions": [{"key": "b1"}]}])
+        {"end": date(2026, 12, 31), "per": "weekly", "resp": ["t1@school.demo.edu"], "questions": [{"key": "b1"}]}])
     k, (ks,) = campaign(db, "Auto", date(2026, 12, 1), [
-        {"end": date(2026, 12, 31), "per": "daily", "resp": ["kid@school.example"], "questions": [{"key": "k1"}]}])
+        {"end": date(2026, 12, 31), "per": "daily", "resp": ["kid@school.demo.edu"], "questions": [{"key": "k1"}]}])
     q = {x.key: x for x in db.scalars(select(Question)).all()}
     assert C.incompatibility(q["a1"], q["a2"], db) == "same_stage"
     assert C.incompatibility(q["a1"], q["yn"], db) == "type"
@@ -225,7 +225,7 @@ def test_indicator_links(db):
 
 def test_campaign_summaries(db):
     c, (s1, s2, s3) = _mk(db, "running")
-    entry(db, "t1@school.example", s2, "2027-W01", {"mood2": 4})
+    entry(db, "t1@school.demo.edu", s2, "2027-W01", {"mood2": 4})
     rows = {r["name"]: r for r in C.campaign_summaries(db, date(2027, 1, 14), "fr")}
     r = rows["Suivi 2e trimestre"]
     assert r["status"] == "running" and r["n_stages"] == 3 and r["n_respondents"] == 2

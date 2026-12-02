@@ -39,8 +39,8 @@ def test_kwargs():
     ("en", "Your read-only access to the follow-up diary", "read-only access"),
 ])
 def test_reader_invite_mail(app, db, outbox, lang, subject, needle):
-    res = app.state.auth.import_invites(db, "morgan@school.example; Morgan V.", lang, **invites5.invite_mail_kwargs("reader"))
-    assert [a.email for a in res.sent] == ["morgan@school.example"]
+    res = app.state.auth.import_invites(db, "morgan@school.demo.edu; Morgan V.", lang, **invites5.invite_mail_kwargs("reader"))
+    assert [a.email for a in res.sent] == ["morgan@school.demo.edu"]
     (msg,) = outbox
     text, html = body(msg)
     assert msg["Subject"] == subject and needle in text and needle in html
@@ -54,18 +54,18 @@ def test_reader_invite_mail(app, db, outbox, lang, subject, needle):
     ("en", "Your access to the follow-up diary", "self-assessment"),
 ])
 def test_student_invite_mail_tu(app, db, outbox, lang, subject, needle):
-    app.state.auth.import_invites(db, "alex@school.example; Alex Martin", lang, **invites5.invite_mail_kwargs("student"))
+    app.state.auth.import_invites(db, "alex@school.demo.edu; Alex Martin", lang, **invites5.invite_mail_kwargs("student"))
     (msg,) = outbox
     text, html = body(msg)
     assert msg["Subject"] == subject and needle in text
     hello = {"fr": "Bonjour Alex Martin,", "lt": "Labas, Alex Martin,", "en": "Hi Alex Martin,"}[lang]
     assert text.startswith(hello) and hello in html
     if lang == "fr":
-        assert "vous" not in text.lower().split("--")[0] and "Ton identifiant : alex@school.example" in text
+        assert "vous" not in text.lower().split("--")[0] and "Ton identifiant : alex@school.demo.edu" in text
 
 
 def test_teacher_invite_unchanged(app, db, outbox):
-    app.state.auth.import_invites(db, "sam@school.example; Sam", "fr", **invites5.invite_mail_kwargs("teacher"))
+    app.state.auth.import_invites(db, "sam@school.demo.edu; Sam", "fr", **invites5.invite_mail_kwargs("teacher"))
     (msg,) = outbox
     assert msg["Subject"] == "Votre accès au journal de suivi"
     assert "remplir le journal de suivi" in body(msg)[0]
@@ -73,19 +73,19 @@ def test_teacher_invite_unchanged(app, db, outbox):
 
 def test_hook_resend_and_other_invites_use_role_wording(app, db, outbox):
     auth = app.state.auth
-    auth.import_invites(db, "morgan@school.example; Morgan", "fr", **invites5.invite_mail_kwargs("reader"))
-    db.add(Role(email="morgan@school.example", role="reader"))
+    auth.import_invites(db, "morgan@school.demo.edu; Morgan", "fr", **invites5.invite_mail_kwargs("reader"))
+    db.add(Role(email="morgan@school.demo.edu", role="reader"))
     db.commit()
-    acc = db.scalar(select(Account).where(Account.email == "morgan@school.example"))
+    acc = db.scalar(select(Account).where(Account.email == "morgan@school.demo.edu"))
     assert auth.resend_invite(db, acc.id)                     # no kwargs: the hook looks the role up
     assert outbox[-1]["Subject"] == "Votre accès en lecture au journal de suivi"
     # every other invitation mail of the package (e.g. forgot-password of an invited account) goes through the hook
     hook = invites5.mail_override_hook(app.state.sessionmaker, app.state.settings)
     assert hook("invite", acc)["template"] == "auth/mail/invite_reader"
     assert hook("reset", acc) is None
-    db.add(Role(email="kid@school.example", role="student"))
+    db.add(Role(email="kid@school.demo.edu", role="student"))
     db.commit()
-    kid = Account(email="kid@school.example", name="K", lang="fr", status="invited")
+    kid = Account(email="kid@school.demo.edu", name="K", lang="fr", status="invited")
     assert hook("invite", kid)["subject_key"] == "c5u.mail.invite_student.subject"
-    teacher = Account(email="sam@school.example", name="M", lang="fr", status="invited")
+    teacher = Account(email="sam@school.demo.edu", name="M", lang="fr", status="invited")
     assert hook("invite", teacher) is None

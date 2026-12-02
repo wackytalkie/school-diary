@@ -277,15 +277,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return auth.google_login_enabled(db)
 
     def send_auth_mail(msg) -> None:
-        """Invitation / reset mails through the diary's SMTP sender. Raises when SMTP is not configured:
-        the package logs it and reports the mail as failed (never crashes the request)."""
+        """Invitation/reset mail through the diary sender.
+
+        Reserved recipients are silently skipped; missing SMTP still raises so
+        the auth package can report an ordinary delivery failure.
+        """
+        recipient = str(msg.get("To") or "").strip().lower()
+        reserved = mailer.reserved_recipient_error(recipient)
+        if reserved:
+            log.info("auth mail to %s skipped: %s", recipient, reserved)
+            return
         if not settings.smtp_configured:
             log.warning("auth mail to %s not sent: %s", msg.get("To"), mailer.NOT_CONFIGURED)
             raise RuntimeError(mailer.NOT_CONFIGURED)
         # The auth package builds a correct MIME message but only knows the
         # configured default sender name.  Match every other diary mail by
         # localising that display name to the recipient account language.
-        recipient = str(msg.get("To") or "").strip().lower()
         with app.state.sessionmaker() as mail_db:
             account = mail_db.scalar(select(Account).where(Account.email == recipient))
             lang = account.lang if account is not None and account.lang in LANG_CODES else settings.default_language
@@ -442,7 +449,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         csrf_form=csrf_form, read_form=read_form,
         Denied=Denied, NotFound=NotFound, LoginRequired=LoginRequired, redirect=_redirect,
         now=now, today=today, auth=auth_service,
-        send_mail=lambda s_, msg: app.state.mail_sender(s_, msg), max_db_id=MAX_DB_ID,
+        send_mail=lambda s_, msg: mailer.send_guarded(s_, app.state.mail_sender, msg), max_db_id=MAX_DB_ID,
         require_owner=require_owner,
     )
     app.state.ctx = ctx

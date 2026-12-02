@@ -113,12 +113,12 @@ def test_qstore_parse_new_types(db):
 
 
 def test_stage_question_rules(db):
-    account(db, "t1@school.example")
+    account(db, "t1@school.demo.edu")
     c, (s1, s2) = campaign(db, "C", date(2027, 1, 4), [
-        {"end": date(2027, 1, 10), "per": "once", "resp": ["t1@school.example"],
+        {"end": date(2027, 1, 10), "per": "once", "resp": ["t1@school.demo.edu"],
          "questions": [{"key": "obs", "type": "date"}, {"key": "hum", "type": "scale"},
                        {"key": "beh", "type": "checks", "options": opts("bav", "aide")}]},
-        {"end": date(2027, 1, 31), "per": "weekly", "resp": ["t1@school.example"]}], status="draft")
+        {"end": date(2027, 1, 31), "per": "weekly", "resp": ["t1@school.demo.edu"]}], status="draft")
     assert C.can_add_type(db, s1.id, "date") == "error.one_date"
     assert C.can_add_type(db, s2.id, "date") is None
     assert C.copy_questions(db, s1, s2) == 3
@@ -132,9 +132,9 @@ def test_stage_question_rules(db):
 
 
 def test_list_question_options_follow_lists(db):
-    account(db, "t1@school.example")
+    account(db, "t1@school.demo.edu")
     c, (s1,) = campaign(db, "C", date(2027, 1, 4), [
-        {"end": date(2027, 1, 10), "per": "once", "resp": ["t1@school.example"],
+        {"end": date(2027, 1, 10), "per": "once", "resp": ["t1@school.demo.edu"],
          "questions": [{"key": "mat", "type": "subject"}, {"key": "mom", "type": "moment"}]}])
     qs = qstore.load_all(db, s1.id)
     maths = db.scalars(select(ListItem).where(ListItem.kind == "subject").order_by(ListItem.position)).first()

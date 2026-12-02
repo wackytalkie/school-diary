@@ -20,14 +20,14 @@ def build_old_db(path):
     con.executescript(SCHEMA.read_text())
     acc = "INSERT INTO auth_accounts (email, name, lang, status, blocked, session_version, created_at, last_login_at) " \
           "VALUES (?, ?, ?, 'active', ?, 0, '2026-09-01 08:00:00', '2026-11-29 10:00:00')"
-    con.execute(acc, ("alice@school.example", "Alice Teacher", "fr", 0))
-    con.execute(acc, ("bob@school.example", "Bob Teacher", "lt", 0))
-    con.execute(acc, ("blocked@school.example", "Blocked Teacher", "fr", 1))
-    con.execute(acc, ("owner@example.org", "Alex Morgan", "fr", 0))
+    con.execute(acc, ("alice@school.demo.edu", "Alice Teacher", "fr", 0))
+    con.execute(acc, ("bob@school.demo.edu", "Bob Teacher", "lt", 0))
+    con.execute(acc, ("blocked@school.demo.edu", "Blocked Teacher", "fr", 1))
+    con.execute(acc, ("owner@demo.edu", "Alex Morgan", "fr", 0))
     usr = "INSERT INTO users (email, name, first_seen, last_seen, blocked, session_version) VALUES (?, ?, " \
           "'2026-09-01 08:00:00', '2026-11-29 10:00:00', 0, 0)"
-    con.execute(usr, ("alice@school.example", "Alice Teacher"))
-    con.execute(usr, ("bob@school.example", "Bob Teacher"))
+    con.execute(usr, ("alice@school.demo.edu", "Alice Teacher"))
+    con.execute(usr, ("bob@school.demo.edu", "Bob Teacher"))
     q = "INSERT INTO questions (key, type, required, position, hidden, labels, min, max, options, max_length, " \
         "created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, '2026-09-01 08:00:00')"
     con.execute(q, ("mood", "scale", 1, 0, json.dumps({"fr": "Humeur générale", "lt": "", "en": ""}), 1, 5, None, None))
@@ -73,7 +73,7 @@ def test_migration_on_round4_database(tmp_path, settings):
         assert camp.start_date == date(2026, 9, 3)                 # local day of the first entry
         stage = db.scalars(select(Stage)).one()
         assert stage.periodicity == "free" and stage.end_date is None and stage.reminders_on is False
-        assert {r.email for r in stage.respondents} == {"alice@school.example", "bob@school.example", "blocked@school.example"}
+        assert {r.email for r in stage.respondents} == {"alice@school.demo.edu", "bob@school.demo.edu", "blocked@school.demo.edu"}
         # questions: same rows, now in the stage (yaml seed NOT re-applied: the table was not empty)
         qs = db.scalars(select(Question).order_by(Question.position)).all()
         assert [q.key for q in qs] == ["mood", "incident", "context", "notes"]
@@ -113,7 +113,7 @@ def test_migrated_diary_still_works(tmp_path, settings, login):
     app = create_app(settings.with_(database_path=str(path)))
     try:
         c = TestClient(app, follow_redirects=False)
-        assert login(c, "alice@school.example", name="Alice Teacher").status_code == 303
+        assert login(c, "alice@school.demo.edu", name="Alice Teacher").status_code == 303
         days = c.get("/entries").context["days"]
         assert sum(len(v) for _, v in days) == 2
         assert post_entry(c, {"mood": "5", "incident": "no"}).status_code == 303
@@ -132,17 +132,17 @@ def test_new_teacher_joins_legacy_journal(app, db, login, new_client):
     st = C.legacy_stage(db)
     assert st is not None and st.campaign.is_legacy
     c = new_client()
-    login(c, "newbie@school.example", name="New Teacher")
+    login(c, "newbie@school.demo.edu", name="New Teacher")
     db.expire_all()
-    assert "newbie@school.example" in {r.email for r in C.legacy_stage(db).respondents}
+    assert "newbie@school.demo.edu" in {r.email for r in C.legacy_stage(db).respondents}
     assert post_entry(c).status_code == 303
     # removed by the admin: no longer added back on the next sign-in, cannot write in the journal
     st = C.legacy_stage(db)
-    C.set_respondents(db, st, [r.email for r in st.respondents if r.email != "newbie@school.example"])
+    C.set_respondents(db, st, [r.email for r in st.respondents if r.email != "newbie@school.demo.edu"])
     db.commit()
     c2 = new_client()
-    login(c2, "newbie@school.example", name="New Teacher")
+    login(c2, "newbie@school.demo.edu", name="New Teacher")
     db.expire_all()
-    assert "newbie@school.example" not in {r.email for r in C.legacy_stage(db).respondents}
+    assert "newbie@school.demo.edu" not in {r.email for r in C.legacy_stage(db).respondents}
     r = c2.post("/entries", data={"mood": "3", "incident": "no", "csrf_token": csrf(c2)})
     assert r.status_code == 403

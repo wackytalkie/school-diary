@@ -47,7 +47,7 @@ def test_overlapping_stages_are_all_current_and_sorted_by_start(db):
 
 
 def test_teacher_subjects_are_admin_managed_and_ordered(db):
-    email = "teacher@school.example"
+    email = "teacher@school.demo.edu"
     first, second = lists.items(db, lists.SUBJECT)[:2]
     with pytest.raises(PermissionError, match="admin_required"):
         S.set_teacher_subjects(db, email, [first.id], admin=False)
@@ -58,9 +58,9 @@ def test_teacher_subjects_are_admin_managed_and_ordered(db):
 
 
 def test_custom_expected_days_skip_lt_holiday_and_project_holiday_series(db):
-    account(db, "teacher@school.example", "Teacher")
+    account(db, "teacher@school.demo.edu", "Teacher")
     subject = lists.items(db, lists.SUBJECT)[0]
-    S.set_teacher_subjects(db, "teacher@school.example", [subject.id], admin=True)
+    S.set_teacher_subjects(db, "teacher@school.demo.edu", [subject.id], admin=True)
     series = HolidaySeries(name="Vacances")
     db.add(series)
     db.flush()
@@ -68,38 +68,38 @@ def test_custom_expected_days_skip_lt_holiday_and_project_holiday_series(db):
                                         end=date(2026, 2, 19)))
     c, (stage,) = campaign(db, "Planning", date(2026, 2, 16), [{
         "start": date(2026, 2, 16), "end": date(2026, 3, 2), "per": "custom",
-        "resp": ["teacher@school.example"], "questions": [{"key": "custom_holiday_mood"}],
+        "resp": ["teacher@school.demo.edu"], "questions": [{"key": "custom_holiday_mood"}],
     }])
     c.public_holidays = "lt"
     c.holiday_series_id = series.id
     stage.late_days = 3
-    _project_teacher(db, stage, "teacher@school.example", subject.id)
+    _project_teacher(db, stage, "teacher@school.demo.edu", subject.id)
     db.commit()
-    _schedule(db, stage, "teacher@school.example", subject.id, [0, 3], date(2026, 2, 1))
+    _schedule(db, stage, "teacher@school.demo.edu", subject.id, [0, 3], date(2026, 2, 1))
 
-    got = S.expected_days(db, stage, "teacher@school.example", date(2026, 2, 16), date(2026, 2, 26), subject.id)
+    got = S.expected_days(db, stage, "teacher@school.demo.edu", date(2026, 2, 16), date(2026, 2, 26), subject.id)
     assert [x.day for x in got] == [date(2026, 2, 23), date(2026, 2, 26)]
     assert got[0].possible_until == date(2026, 2, 26)
 
 
 def test_schedule_version_effective_today_keeps_past_expected_days(db):
-    account(db, "teacher@school.example")
+    account(db, "teacher@school.demo.edu")
     subject = lists.items(db, lists.SUBJECT)[0]
-    S.set_teacher_subjects(db, "teacher@school.example", [subject.id], admin=True)
+    S.set_teacher_subjects(db, "teacher@school.demo.edu", [subject.id], admin=True)
     _c, (stage,) = campaign(db, "Versions", date(2026, 11, 30), [{
         "start": date(2026, 11, 30), "end": date(2026, 12, 20), "per": "custom",
-        "resp": ["teacher@school.example"], "questions": [{"key": "v"}],
+        "resp": ["teacher@school.demo.edu"], "questions": [{"key": "v"}],
     }])
-    _project_teacher(db, stage, "teacher@school.example", subject.id)
-    _schedule(db, stage, "teacher@school.example", subject.id, [0], date(2026, 11, 1))
-    before = [x.day for x in S.expected_days(db, stage, "teacher@school.example",
+    _project_teacher(db, stage, "teacher@school.demo.edu", subject.id)
+    _schedule(db, stage, "teacher@school.demo.edu", subject.id, [0], date(2026, 11, 1))
+    before = [x.day for x in S.expected_days(db, stage, "teacher@school.demo.edu",
                                               date(2026, 11, 30), date(2026, 12, 6), subject.id)]
-    row, errors = S.save_schedule(db, stage, "teacher@school.example", subject.id,
+    row, errors = S.save_schedule(db, stage, "teacher@school.demo.edu", subject.id,
                                   {"weekdays": [1], "time_mode": "afternoon", "reminder_delay": 2,
                                    "effective_from": "2026-12-07"}, date(2026, 12, 7), role="teacher")
     assert errors == {} and row.effective_from == date(2026, 12, 7)
     db.commit()
-    after = [x.day for x in S.expected_days(db, stage, "teacher@school.example",
+    after = [x.day for x in S.expected_days(db, stage, "teacher@school.demo.edu",
                                              date(2026, 11, 30), date(2026, 12, 13), subject.id)]
     assert before == [date(2026, 11, 30)]
     assert after == [date(2026, 11, 30), date(2026, 12, 8)]
@@ -107,46 +107,46 @@ def test_schedule_version_effective_today_keeps_past_expected_days(db):
 
 
 def test_no_lesson_and_fill_overview_contract(db, settings):
-    user = account(db, "teacher@school.example")
+    user = account(db, "teacher@school.demo.edu")
     subject = lists.items(db, lists.SUBJECT)[0]
-    S.set_teacher_subjects(db, "teacher@school.example", [subject.id], admin=True)
+    S.set_teacher_subjects(db, "teacher@school.demo.edu", [subject.id], admin=True)
     _c, (stage,) = campaign(db, "Cours", date(2026, 12, 7), [{
         "start": date(2026, 12, 7), "end": date(2026, 12, 11), "per": "custom", "late_days": 3,
-        "resp": ["teacher@school.example"], "questions": [{"key": "x"}],
+        "resp": ["teacher@school.demo.edu"], "questions": [{"key": "x"}],
     }])
-    _project_teacher(db, stage, "teacher@school.example", subject.id)
-    _schedule(db, stage, "teacher@school.example", subject.id, [0], date(2026, 12, 1))
-    vm = fill.fill_overview(db, "teacher@school.example", "teacher", date(2026, 12, 8), settings.tz)
+    _project_teacher(db, stage, "teacher@school.demo.edu", subject.id)
+    _schedule(db, stage, "teacher@school.demo.edu", subject.id, [0], date(2026, 12, 1))
+    vm = fill.fill_overview(db, "teacher@school.demo.edu", "teacher", date(2026, 12, 8), settings.tz)
     assert vm["open_count"] == 1
     row = vm["cards"][0]["rows"][0]
     assert row["date"] == date(2026, 12, 7) and row["state"] == "late" and row["mark_no_lesson"]
-    marked, error = S.mark_no_lesson(db, stage, "teacher@school.example", row["date"], subject.id,
+    marked, error = S.mark_no_lesson(db, stage, "teacher@school.demo.edu", row["date"], subject.id,
                                      date(2026, 12, 8), role="teacher")
     assert error is None and marked is not None
     db.commit()
-    vm = fill.fill_overview(db, "teacher@school.example", "teacher", date(2026, 12, 8), settings.tz)
+    vm = fill.fill_overview(db, "teacher@school.demo.edu", "teacher", date(2026, 12, 8), settings.tz)
     assert vm["open_count"] == 0 and vm["cards"][0]["rows"][0]["undo_no_lesson"]
-    assert S.completion(db, stage, "teacher@school.example", date(2026, 12, 8), subject.id) == (0, 0)
-    assert S.unmark_no_lesson(db, stage, "teacher@school.example", date(2026, 12, 7), subject.id,
+    assert S.completion(db, stage, "teacher@school.demo.edu", date(2026, 12, 8), subject.id) == (0, 0)
+    assert S.unmark_no_lesson(db, stage, "teacher@school.demo.edu", date(2026, 12, 7), subject.id,
                               date(2026, 12, 8), role="teacher") is None
     db.commit()
     assert db.scalar(select(NoLesson)) is None
-    nc = nav.nav_context(db, email="teacher@school.example", role="teacher", today=date(2026, 12, 8), tz=settings.tz)
+    nc = nav.nav_context(db, email="teacher@school.demo.edu", role="teacher", today=date(2026, 12, 8), tz=settings.tz)
     assert nc["show_fill"] and nc["fill_count"] == 1 and not nc["zone_split"]
 
 
 def test_custom_reminders_aggregate_and_stop_at_max(db, app):
-    account(db, "teacher@school.example", "Sam", lang="fr")
+    account(db, "teacher@school.demo.edu", "Sam", lang="fr")
     subject = lists.items(db, lists.SUBJECT)[0]
-    S.set_teacher_subjects(db, "teacher@school.example", [subject.id], admin=True)
+    S.set_teacher_subjects(db, "teacher@school.demo.edu", [subject.id], admin=True)
     c, (stage,) = campaign(db, "Planning", date(2026, 12, 7), [{
         "start": date(2026, 12, 7), "end": date(2026, 12, 18), "per": "custom",
-        "late_days": 5, "max_reminders": 2, "resp": ["teacher@school.example"],
+        "late_days": 5, "max_reminders": 2, "resp": ["teacher@school.demo.edu"],
         "questions": [{"key": "r"}],
     }])
     c.status = "running"
-    _project_teacher(db, stage, "teacher@school.example", subject.id)
-    _schedule(db, stage, "teacher@school.example", subject.id, [0, 1], date(2026, 12, 1))
+    _project_teacher(db, stage, "teacher@school.demo.edu", subject.id)
+    _schedule(db, stage, "teacher@school.demo.edu", subject.id, [0, 1], date(2026, 12, 1))
     sent = []
     settings = app.state.settings.with_(smtp_user="u", smtp_password="p", mail_from="d@example.org")
     env = scheduler.SchedEnv(settings, app.state.translations, lambda _s, m: sent.append(m), lambda: "Élève")
@@ -161,7 +161,7 @@ def test_custom_reminders_aggregate_and_stop_at_max(db, app):
     assert len([x for x in second if x["kind"] == scheduler.REMINDER]) == 1
     third = scheduler.run_due(db, datetime(2026, 12, 11, 10, 0), env)
     assert [x for x in third if x["kind"] == scheduler.REMINDER] == []
-    assert db.scalar(select(SentMail).where(SentMail.email == "teacher@school.example", SentMail.kind == "reminder"))
+    assert db.scalar(select(SentMail).where(SentMail.email == "teacher@school.demo.edu", SentMail.kind == "reminder"))
 
 
 def test_indicator_candidates_include_incompatible_reasons_and_save_validation(db):
@@ -185,9 +185,9 @@ def test_indicator_candidates_include_incompatible_reasons_and_save_validation(d
 
 
 def test_question_scale_changes_only_before_it_has_answers(db):
-    account(db, "teacher@school.example")
+    account(db, "teacher@school.demo.edu")
     _c, (stage,) = campaign(db, "Questions", date(2026, 12, 1), [{
-        "start": date(2026, 12, 1), "end": date(2026, 12, 14), "resp": ["teacher@school.example"],
+        "start": date(2026, 12, 1), "end": date(2026, 12, 14), "resp": ["teacher@school.demo.edu"],
         "questions": [{"key": "editable_scale", "min": 1, "max": 5}],
     }])
     question = db.scalar(select(Question).where(Question.key == "editable_scale"))
@@ -196,7 +196,7 @@ def test_question_scale_changes_only_before_it_has_answers(db):
     assert errors == {} and (data["min"], data["max"]) == (0, 6)
     qstore.apply(question, data)
     db.commit()
-    entry(db, "teacher@school.example", stage, "2026-W49", {"editable_scale": 3})
+    entry(db, "teacher@school.demo.edu", stage, "2026-W49", {"editable_scale": 3})
     _values, _options, errors, data = qstore.parse_question_form(
         {"label_fr": ["Échelle"], "min": ["1"], "max": ["5"]}, "scale", question, set())
     assert errors == {} and "min" not in data and (question.min, question.max) == (0, 6)
@@ -217,7 +217,7 @@ def test_round7_migration_materialises_old_starts_and_default_subject_once(db):
         {"end": date(2026, 12, 14), "questions": [{"key": "old2"}]},
     ])
     s1.start_date = s2.start_date = None
-    db.add(AccountPref(email="teacher@school.example", default_subject_id=subject.id, anonymous_default=False))
+    db.add(AccountPref(email="teacher@school.demo.edu", default_subject_id=subject.id, anonymous_default=False))
     db.commit()
     first = migrate7.migrate(db)
     db.commit()

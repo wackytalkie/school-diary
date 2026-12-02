@@ -39,7 +39,7 @@ def test_migration_marker_prevents_replay_and_preserves_owner_identity_and_domai
     for row in db.scalars(select(GlobalDomainRule)).all():
         db.delete(row)
     owner = migrate7b.owner_email(db)
-    _legacy_account(db, "teacher@school.example")
+    _legacy_account(db, "teacher@school.demo.edu")
     student = Student(name="Alex", class_label="5e")
     db.add(student)
     db.flush()
@@ -51,19 +51,19 @@ def test_migration_marker_prevents_replay_and_preserves_owner_identity_and_domai
     first = migrate7b.migrate(db, settings)
     db.commit()
     assert first["members"] >= 1
-    assert access.membership(db, old.id, "teacher@school.example") is not None
+    assert access.membership(db, old.id, "teacher@school.demo.edu") is not None
     assert access.membership(db, old.id, owner) is None
-    assert db.get(GlobalDomainRule, "teacher").domains == ["school.example"]
-    assert db.get(GlobalDomainRule, "student").domains == ["school.example"]
+    assert db.get(GlobalDomainRule, "teacher").domains == ["school.demo.edu"]
+    assert db.get(GlobalDomainRule, "student").domains == ["school.demo.edu"]
     assert db.get(Setting, migrate7b.MIGRATION_KEY).value == "1"
 
     fresh = Campaign(name={"fr": "Nouveau"}, start_date=date(2027, 2, 1), status="draft",
                      final_thanks={}, student_id=student.id)
     db.add(fresh)
     db.flush()
-    creator = ProjectMember(project_id=fresh.id, email="creator@school.example", role="reader",
-                            is_admin=True, added_by="creator@school.example")
-    removed = access.membership(db, old.id, "teacher@school.example")
+    creator = ProjectMember(project_id=fresh.id, email="creator@school.demo.edu", role="reader",
+                            is_admin=True, added_by="creator@school.demo.edu")
+    removed = access.membership(db, old.id, "teacher@school.demo.edu")
     db.add(creator)
     db.delete(removed)
     db.commit()
@@ -74,8 +74,8 @@ def test_migration_marker_prevents_replay_and_preserves_owner_identity_and_domai
     db.commit()
     fresh_members = db.scalars(select(ProjectMember).where(
         ProjectMember.project_id == fresh.id).order_by(ProjectMember.email)).all()
-    assert [m.email for m in fresh_members] == ["creator@school.example"]
-    assert access.membership(db, old.id, "teacher@school.example") is None
+    assert [m.email for m in fresh_members] == ["creator@school.demo.edu"]
+    assert access.membership(db, old.id, "teacher@school.demo.edu") is None
 
 
 def test_owner_can_also_have_a_real_admin_created_membership(db):
@@ -89,7 +89,7 @@ def test_owner_can_also_have_a_real_admin_created_membership(db):
     db.add(project)
     db.flush()
     db.add(ProjectMember(project_id=project.id, email=owner, role="parent", is_admin=True,
-                         added_by="other.admin@school.example"))
+                         added_by="other.admin@school.demo.edu"))
     db.commit()
     assert access.membership(db, project.id, owner).role == "parent"
 
@@ -105,15 +105,15 @@ def test_owner_can_also_have_a_real_admin_created_membership(db):
 
 
 def test_nav_derives_project_from_stage_and_question_and_hides_fill_for_reader(db, settings):
-    teacher = account(db, "teacher@school.example", "Teacher")
-    account(db, "reader@school.example", "Reader", role="reader")
+    teacher = account(db, "teacher@school.demo.edu", "Teacher")
+    account(db, "reader@school.demo.edu", "Reader", role="reader")
     project, (stage,) = campaign(db, "Projet", date(2027, 1, 4), [{
         "start": date(2027, 1, 4), "end": date(2027, 1, 8),
-        "resp": ["teacher@school.example"], "questions": [{"key": "r7c_nav"}],
+        "resp": ["teacher@school.demo.edu"], "questions": [{"key": "r7c_nav"}],
     }])
     db.add_all([
-        ProjectMember(project_id=project.id, email="teacher@school.example", role="teacher", added_by=ADMIN),
-        ProjectMember(project_id=project.id, email="reader@school.example", role="reader",
+        ProjectMember(project_id=project.id, email="teacher@school.demo.edu", role="teacher", added_by=ADMIN),
+        ProjectMember(project_id=project.id, email="reader@school.demo.edu", role="reader",
                       read_access=True, added_by=ADMIN),
     ])
     db.commit()
@@ -126,14 +126,14 @@ def test_nav_derives_project_from_stage_and_question_and_hides_fill_for_reader(d
     assert by_stage["project_id"] == by_question["project_id"] == project.id
     assert {tab["id"] for tab in by_stage["management_tabs"]} == {
         "overview", "summary", "members", "absences", "settings"}
-    reader = nav.nav_context(db, email="reader@school.example", role="reader",
+    reader = nav.nav_context(db, email="reader@school.demo.edu", role="reader",
                              today=date(2027, 1, 5), tz=settings.tz, project_id=project.id)
     assert reader["show_fill"] is False
     assert [tab["id"] for tab in reader["management_tabs"]] == ["entries", "calendar", "charts"]
 
 
 def test_custom_fill_grid_is_two_school_weeks_person_by_subject_and_timeline_is_one_bar(db, app, settings):
-    email = "teacher@school.example"
+    email = "teacher@school.demo.edu"
     account(db, email, "Sam")
     subject = lists.items(db, lists.SUBJECT)[0]
     S.set_teacher_subjects(db, email, [subject.id], admin=True)
@@ -174,7 +174,7 @@ def test_custom_fill_grid_is_two_school_weeks_person_by_subject_and_timeline_is_
 
 
 def test_project_cards_put_open_work_first_and_admin_can_create(db):
-    email = "teacher@school.example"
+    email = "teacher@school.demo.edu"
     account(db, email, "Teacher")
     closed, _ = campaign(db, "Sans action", date(2027, 1, 1), [], status="draft")
     opened, _ = campaign(db, "À remplir", date(2027, 2, 1), [{
@@ -203,14 +203,14 @@ def test_root_redirects_owner_and_project_member_to_their_catalog_landings(new_c
                        final_thanks={}, student_id=student.id)
     db.add(project)
     db.flush()
-    _legacy_account(db, "project.admin@school.example", "reader")
-    db.add(ProjectMember(project_id=project.id, email="project.admin@school.example", role="reader",
+    _legacy_account(db, "project.admin@school.demo.edu", "reader")
+    db.add(ProjectMember(project_id=project.id, email="project.admin@school.demo.edu", role="reader",
                          is_admin=True, read_access=True, added_by=ADMIN))
     db.commit()
 
     owner_client = client_for(new_client, login, ADMIN)
     assert owner_client.get("/").headers["location"] == "/admin/campaigns"
-    member_client = client_for(new_client, login, "project.admin@school.example")
+    member_client = client_for(new_client, login, "project.admin@school.demo.edu")
     assert member_client.get("/").headers["location"] == "/projects"
 
 

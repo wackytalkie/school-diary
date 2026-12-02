@@ -350,13 +350,19 @@ def _student_count(db: Session, project_id: int, except_email: str | None = None
 
 
 def add_member(db: Session, project_id: int, email: str, role: str, by_email: str,
-               *, is_admin: bool = False, read_access: bool = False) -> ProjectMember:
+               *, is_admin: bool = False, read_access: bool = False,
+               allow_reserved_demo: bool = False) -> ProjectMember:
     require_manage(db, project_id, by_email)
     email = norm(email)
     if role not in ROLES:
         raise ValueError("invalid_role")
     if domain_error(db, project_id, email, role):
-        raise ValueError("domain_not_allowed")
+        # A local demo dataset may deliberately use RFC-reserved addresses so
+        # it can never contact real people.  Only the owner may opt into this
+        # narrow exception; normal routes never pass the flag.
+        from .mailer import reserved_recipient_domain
+        if not (allow_reserved_demo and is_owner(db, by_email) and reserved_recipient_domain(email)):
+            raise ValueError("domain_not_allowed")
     if role == "student" and _student_count(db, project_id, email):
         raise ValueError("student_exists")
     row = db.get(ProjectMember, (project_id, email))

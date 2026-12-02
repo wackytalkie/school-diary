@@ -81,7 +81,7 @@ def test_project_admin_student_page_and_project_landing_use_only_managed_scope(
     other_visible = Campaign(name={"fr": "Other Student Secret"}, start_date=date(2027, 3, 1),
                              status="draft", final_thanks={}, student_id=other.id)
     db.add_all([managed, visible_only, other_visible]); db.flush()
-    email = "route.scoped.admin@school.example"
+    email = "route.scoped.admin@school.demo.edu"
     account(db, email, "Route Scoped Admin")
     db.add_all([
         ProjectMember(project_id=managed.id, email=email, role="teacher", is_admin=True),
@@ -127,9 +127,9 @@ def test_every_b_scoped_identifier_route_rejects_all_nonowners(app, new_client, 
     db.add(question_b)
 
     emails = {
-        "admin": "admin.a@school.example", "teacher": "teacher.a@school.example",
-        "reader": "reader.a@school.example", "parent": "parent.a@gmail.com",
-        "none": "none@school.example", "b_member": "member.b@school.example",
+        "admin": "admin.a@school.demo.edu", "teacher": "teacher.a@school.demo.edu",
+        "reader": "reader.a@school.demo.edu", "parent": "parent.a@gmail.com",
+        "none": "none@school.demo.edu", "b_member": "member.b@school.demo.edu",
     }
     for key, email in emails.items():
         role = "parent" if key == "parent" else "reader" if key in ("reader", "admin") else "teacher"
@@ -148,7 +148,7 @@ def test_every_b_scoped_identifier_route_rejects_all_nonowners(app, new_client, 
     absence_b = Absence(start=date(2027, 1, 4), end=date(2027, 1, 5), category="maladie",
                         created_by=emails["b_member"], created_by_role="parent",
                         student_id=student_b.id)
-    recipient_b = ProjectNotifyRecipient(project_id=project_b.id, email="notify.b@school.example", lang="fr")
+    recipient_b = ProjectNotifyRecipient(project_id=project_b.id, email="notify.b@school.demo.edu", lang="fr")
     db.add_all([entry_b, absence_b, recipient_b])
     db.commit()
     b_account = db.query(Account).filter(Account.email == emails["b_member"]).one()
@@ -237,7 +237,7 @@ def test_parent_absence_routes_never_fall_back_to_all_students(app, new_client, 
 
 
 def test_absence_creator_uses_the_same_anonymity_policy_as_answers(new_client, login, db):
-    parent, teacher = "parent.creator@gmail.com", "anonymous.creator@school.example"
+    parent, teacher = "parent.creator@gmail.com", "anonymous.creator@school.demo.edu"
     account(db, parent, "Parent Creator", role="parent")
     account(db, teacher, "Secret Teacher")
     from app.roles import set_prefs
@@ -260,7 +260,7 @@ def test_absence_creator_uses_the_same_anonymity_policy_as_answers(new_client, l
 
 
 def test_copy_student_selector_and_crafted_post_are_management_scoped(new_client, login, db):
-    email = "copy.admin@school.example"
+    email = "copy.admin@school.demo.edu"
     account(db, email, "Copy Admin")
     managed_student = Student(name="Managed Choice", class_label="5e")
     visible_student = Student(name="Forbidden Choice", class_label="6e")
@@ -286,7 +286,7 @@ def test_copy_student_selector_and_crafted_post_are_management_scoped(new_client
 
 
 def test_removed_member_cannot_see_retained_own_answers(new_client, login, db):
-    email = "removed.member@school.example"
+    email = "removed.member@school.demo.edu"
     marker = "RETAINED-ANSWER-SECRET"
     account(db, email, "Removed Member")
     student = Student(name="Retained Student", class_label="5e")

@@ -339,9 +339,15 @@ def schedule_problems(db: Session, c: Campaign, today: date) -> list[dict]:
         if not visible:
             probs.append({"code": "no_questions", "stage_id": st.id})
         else:   # R6.2: every role answering the stage needs at least one visible question of its own
+            from . import access
             from .roles import TEACHER, roles_map
             rmap = roles_map(db)
-            for role in sorted({rmap.get(r.email, TEACHER) for r in st.respondents}):
+            modern = access.project_has_members(db, st.campaign_id)
+            respondent_roles = {
+                (access.role_for(db, st.campaign_id, r.email) if modern else rmap.get(r.email, TEACHER))
+                for r in st.respondents
+            }
+            for role in sorted(x for x in respondent_roles if x):
                 if not any(role in question_roles(q) for q in visible):
                     probs.append({"code": "no_questions_role", "stage_id": st.id, "role": role})
     if not (c.final_thanks or {}).get("fr"):

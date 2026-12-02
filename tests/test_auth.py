@@ -48,8 +48,8 @@ def test_hd_missing_does_not_override_an_invited_account(client, login):
 
 
 def test_lookalike_domain_rejected(client, login):
-    assert denied_reason(login(client, "x@evil-school.example", hd="school.example")) == "no_account"
-    assert denied_reason(login(client, "x@school.example.evil.com", hd="school.example")) == "no_account"
+    assert denied_reason(login(client, "x@evil-school.demo.edu", hd="school.demo.edu")) == "no_account"
+    assert denied_reason(login(client, "x@school.demo.edu.evil.com", hd="school.demo.edu")) == "no_account"
 
 
 def test_unverified_email_rejected(client, login):
@@ -63,8 +63,8 @@ def test_email_verified_string_true_accepted(client, login):
 
 
 def test_email_case_normalized(client, login, db):
-    assert login(client, "Alice@SCHOOL.EXAMPLE").status_code == 303
-    assert user_by_email(db, "alice@school.example") is not None
+    assert login(client, "Alice@SCHOOL.DEMO.EDU").status_code == 303
+    assert user_by_email(db, "alice@school.demo.edu") is not None
 
 
 def test_missing_email_is_oauth_error(client, login):
@@ -111,9 +111,9 @@ def test_admin_signs_in_from_gmail(client, login, db):
 def test_admin_in_teacher_domain_is_admin_only(settings, login):
     from fastapi.testclient import TestClient
     from app.main import create_app
-    app2 = create_app(settings.with_(admin_emails=frozenset({"boss@school.example"})))
+    app2 = create_app(settings.with_(admin_emails=frozenset({"boss@school.demo.edu"})))
     with TestClient(app2, follow_redirects=False) as c:
-        assert login(c, "boss@school.example").status_code == 303
+        assert login(c, "boss@school.demo.edu").status_code == 303
         assert c.get("/").headers["location"] == "/admin/campaigns"
         r = c.get("/entries")
         assert r.status_code == 403 and r.context["reason"] == "forbidden"
@@ -133,11 +133,11 @@ def test_teacher_cannot_use_teacher_admin_actions(teacher, db):
     for action in ("block", "unblock", "resend", "link"):
         r = teacher.post(f"/admin/teachers/{acc.id}/{action}", data={"csrf_token": token})
         assert r.status_code == 403, action
-    assert teacher.post("/admin/teachers/invite", data={"csrf_token": token, "list": "z@school.example",
+    assert teacher.post("/admin/teachers/invite", data={"csrf_token": token, "list": "z@school.demo.edu",
                                                         "lang": "fr"}).status_code == 403
     assert teacher.post("/admin/settings/login", data={"csrf_token": token}).status_code == 403
     assert not account_by_email(db, TEACHER_A).blocked
-    assert account_by_email(db, "z@school.example") is None
+    assert account_by_email(db, "z@school.demo.edu") is None
 
 
 def test_admin_cannot_open_teacher_pages(admin):

@@ -9,7 +9,8 @@ __pycache__/
 .pytest_cache/
 *.db
 tests/
-scripts/
+scripts/*
+!scripts/seed_demo.py
 Dockerfile
 docker-compose.yml
 Caddyfile

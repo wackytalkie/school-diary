@@ -84,7 +84,7 @@ def link_in(text: str) -> str:
 
 def test_auth_config_per_spec(app, settings):
     cfg = app.state.auth.config
-    assert cfg.allowed_domains == ("school.example",)
+    assert cfg.allowed_domains == ("school.demo.edu",)
     assert cfg.enforce_domains is False
     assert not cfg.privileged_emails(ADMIN) and not cfg.privileged_emails(TEACHER_A)
     assert cfg.google_always_allowed(ADMIN) and not cfg.google_always_allowed(TEACHER_A)
@@ -104,13 +104,13 @@ def test_signup_disabled(client):
 def test_send_mail_without_smtp_logs_and_reports_failure(settings, admin_factory):
     """SMTP not configured: invitations are created, the mail failure is reported, nothing crashes."""
     admin, app = admin_factory(settings.with_(smtp_user="", smtp_password="", mail_from=""))
-    r = invite(admin, "new@school.example; New Teacher")
+    r = invite(admin, "new@school.demo.edu; New Teacher")
     assert r.status_code == 200
     res = r.context["result"]
-    assert res["sent"] == [] and res["mail_failed"] == ["new@school.example"]
-    assert "new@school.example" in r.text and html(catalog("fr")["teachers.result_mail_failed"].split("{")[0]) in r.text
+    assert res["sent"] == [] and res["mail_failed"] == ["new@school.demo.edu"]
+    assert "new@school.demo.edu" in r.text and html(catalog("fr")["teachers.result_mail_failed"].split("{")[0]) in r.text
     with app.state.sessionmaker() as db:
-        assert db.scalar(select(Account).where(Account.email == "new@school.example")).status == "invited"
+        assert db.scalar(select(Account).where(Account.email == "new@school.demo.edu")).status == "invited"
 
 
 @pytest.fixture
@@ -255,7 +255,7 @@ def test_settings_card_mockup_12(admin, db):
                 "settings.login_google", "settings.login_on"):
         assert html(fr[key]) in text, key
     assert "Chaque compte invité depuis la page Membres" in text
-    assert "Les comptes de l’école peuvent utiliser Google sur le domaine @school.example" in text
+    assert "Les comptes de l’école peuvent utiliser Google sur le domaine @school.demo.edu" in text
     assert "Protection anti-robot" in text
     assert 'class="switch on locked" aria-hidden="true"' in text
     assert re.search(r'<input type="checkbox" class="switch" role="switch" name="google_login_enabled" '
@@ -319,14 +319,14 @@ def test_startup_migration_lowercases_and_merges_case_duplicates(settings, login
     from app.db import Entry, make_sessionmaker
     sm = make_sessionmaker(settings.database_path)
     with sm() as db:
-        a_mixed = User(email="Alice@SCHOOL.EXAMPLE", name="Alice M", first_seen=datetime(2026, 1, 3),
+        a_mixed = User(email="Alice@SCHOOL.DEMO.EDU", name="Alice M", first_seen=datetime(2026, 1, 3),
                        last_seen=datetime(2026, 2, 1))
         a_lower = User(email=TEACHER_A, name="", first_seen=datetime(2026, 1, 5), last_seen=datetime(2026, 1, 6))
-        c_upper = User(email="CAROL@school.example", name="Carol", first_seen=datetime(2026, 1, 2),
+        c_upper = User(email="CAROL@school.demo.edu", name="Carol", first_seen=datetime(2026, 1, 2),
                        last_seen=datetime(2026, 1, 2), blocked=True)
-        c_mixed = User(email="Carol@school.example", name="Carol 2", first_seen=datetime(2026, 1, 4),
+        c_mixed = User(email="Carol@school.demo.edu", name="Carol 2", first_seen=datetime(2026, 1, 4),
                        last_seen=datetime(2026, 3, 1))
-        b_upper = User(email="BOB@SCHOOL.EXAMPLE", name="Bob", first_seen=datetime(2026, 1, 1),
+        b_upper = User(email="BOB@SCHOOL.DEMO.EDU", name="Bob", first_seen=datetime(2026, 1, 1),
                        last_seen=datetime(2026, 1, 1))
         db.add_all([a_mixed, a_lower, c_upper, c_mixed, b_upper])
         db.flush()
@@ -342,8 +342,8 @@ def test_startup_migration_lowercases_and_merges_case_duplicates(settings, login
         app = create_app(settings)
         with app.state.sessionmaker() as db:
             users = {u.email: u for u in db.scalars(select(User)).all()}
-            assert set(users) == {TEACHER_A, "carol@school.example", "bob@school.example"}
-            alice, carol, bob = users[TEACHER_A], users["carol@school.example"], users["bob@school.example"]
+            assert set(users) == {TEACHER_A, "carol@school.demo.edu", "bob@school.demo.edu"}
+            alice, carol, bob = users[TEACHER_A], users["carol@school.demo.edu"], users["bob@school.demo.edu"]
             assert alice.id == a_lower_id                     # the row already in lower case survives
             assert alice.name == "Alice M"                    # empty name filled from the duplicate
             assert (alice.first_seen, alice.last_seen) == (datetime(2026, 1, 3), datetime(2026, 2, 1))
@@ -354,11 +354,11 @@ def test_startup_migration_lowercases_and_merges_case_duplicates(settings, login
             assert counts == {alice.id: 3, carol.id: 2, bob.id: 1}
             accs = {a.email: a for a in db.scalars(select(Account)).all()}
             assert set(accs) == set(users) | {ADMIN}
-            assert accs["carol@school.example"].blocked is True and accs["bob@school.example"].name == "Bob"
+            assert accs["carol@school.demo.edu"].blocked is True and accs["bob@school.demo.edu"].name == "Bob"
         app.state.sessionmaker.kw["bind"].dispose()
 
     with TestClient(app, follow_redirects=False) as c:       # mixed-case Google e-mail finds the merged user
-        assert login(c, "ALICE@school.example").status_code == 303
+        assert login(c, "ALICE@school.demo.edu").status_code == 303
         r = c.get("/entries")
         assert r.status_code == 200 and sum(len(es) for _, es in r.context["days"]) == 3
 
@@ -428,53 +428,53 @@ def test_old_sessions_are_invalidated(client, teacher):
 # ---------------------------------------------------------------- R4.5 Enseignants
 
 def test_invite_import_result(admin, outbox, db):
-    add_entry(db, "alex.rivera@school.example", datetime(2026, 1, 1, 10), {}, name="Alex Rivera")
-    text = ("sam.lee@school.example; Sam Lee\n"
-            "alex.rivera@school.example, Alex Rivera\n"
+    add_entry(db, "alex.rivera@school.demo.edu", datetime(2026, 1, 1, 10), {}, name="Alex Rivera")
+    text = ("sam.lee@school.demo.edu; Sam Lee\n"
+            "alex.rivera@school.demo.edu, Alex Rivera\n"
             "\n"
-            "casey.brown@school.example\tCasey Brown\n"
+            "casey.brown@school.demo.edu\tCasey Brown\n"
             "anna.k@gmail.com; Anna K\n"
             "not-an-email\n"
             f"{ADMIN}\n"
-            "SAM.LEE@school.example; dup\n"
-            "jordan@school.example")
+            "SAM.LEE@school.demo.edu; dup\n"
+            "jordan@school.demo.edu")
     r = invite(admin, text, "lt")
     assert r.status_code == 200 and r.template.name == "admin_teachers.html"
     res = r.context["result"]
-    assert res["sent"] == ["sam.lee@school.example", "casey.brown@school.example",
-                           "anna.k@gmail.com", "jordan@school.example"]
-    assert res["existing"] == ["alex.rivera@school.example", ADMIN]
+    assert res["sent"] == ["sam.lee@school.demo.edu", "casey.brown@school.demo.edu",
+                           "anna.k@gmail.com", "jordan@school.demo.edu"]
+    assert res["existing"] == ["alex.rivera@school.demo.edu", ADMIN]
     assert res["rejected"] == [{"line": 6, "value": "not-an-email", "reason": "invalid_email"}]
     assert res["mail_failed"] == []
     # rendered like mockup 11 (FR UI)
     assert '<div class="alert ok import-result" role="status">' in r.text
     assert "4 invitations envoyées." in r.text
-    assert "alex.rivera@school.example" in r.text and ADMIN in r.text
+    assert "alex.rivera@school.demo.edu" in r.text and ADMIN in r.text
     assert "Ligne 6 ignorée : « not-an-email »" in r.text
-    assert '<textarea id="invite-list" name="list"' in r.text and "sam.lee@school.example; Sam Lee</textarea>" \
+    assert '<textarea id="invite-list" name="list"' in r.text and "sam.lee@school.demo.edu; Sam Lee</textarea>" \
         not in r.text                                            # list cleared after import
     assert re.search(r'<option value="lt" selected>', r.text)  # chosen mail language kept
     # mails: one per new account, in the chosen language
     assert sorted(m["To"] for m in outbox) == sorted(res["sent"])
-    casey = account_by_email(db, "casey.brown@school.example")
+    casey = account_by_email(db, "casey.brown@school.demo.edu")
     assert (casey.status, casey.name, casey.lang) == ("invited", "Casey Brown", "lt")
     rows = {t["email"]: t for t in r.context["teachers"]}
-    assert rows["casey.brown@school.example"]["status"] == "invited"
-    until = rows["casey.brown@school.example"]["invite_expires"].strftime("%d.%m")
+    assert rows["casey.brown@school.demo.edu"]["status"] == "invited"
+    until = rows["casey.brown@school.demo.edu"]["invite_expires"].strftime("%d.%m")
     assert f"Invité · jusqu&#39;au {until}" in r.text and f'title="Lien valable jusqu&#39;au {until}"' in r.text
 
 
 @pytest.mark.parametrize("n,expected", [(1, "1 invitation envoyée."), (2, "2 invitations envoyées.")])
 def test_import_result_title_plural(admin, outbox, n, expected):
-    r = invite(admin, "\n".join(f"t{i}@school.example" for i in range(n)))
+    r = invite(admin, "\n".join(f"t{i}@school.demo.edu" for i in range(n)))
     assert expected in r.text
 
 
 def test_import_result_title_plural_lt(admin, outbox):
     admin.cookies.set("lang", "lt")
-    assert "Išsiųsti 2 kvietimai." in invite(admin, "a1@school.example\na2@school.example").text
-    assert "Išsiųsta 10 kvietimų." in invite(admin, "\n".join(f"b{i}@school.example" for i in range(10))).text
-    assert "Išsiųstas 1 kvietimas." in invite(admin, "c1@school.example").text
+    assert "Išsiųsti 2 kvietimai." in invite(admin, "a1@school.demo.edu\na2@school.demo.edu").text
+    assert "Išsiųsta 10 kvietimų." in invite(admin, "\n".join(f"b{i}@school.demo.edu" for i in range(10))).text
+    assert "Išsiųstas 1 kvietimas." in invite(admin, "c1@school.demo.edu").text
 
 
 def test_import_nothing_sent_is_warning(admin, outbox):
@@ -487,16 +487,16 @@ def test_import_nothing_sent_is_warning(admin, outbox):
 def test_invite_validation(admin, outbox, db):
     r = invite(admin, "   \n ")
     assert r.status_code == 422 and r.context["errors"] == {"list": "error.required"}
-    r = invite(admin, "x@school.example", lang="de")
+    r = invite(admin, "x@school.demo.edu", lang="de")
     assert r.status_code == 422 and r.context["errors"] == {"lang": "error.invalid"}
-    assert account_by_email(db, "x@school.example") is None
-    r = admin.post("/admin/teachers/invite", data={"list": "x@school.example", "lang": "fr"})
+    assert account_by_email(db, "x@school.demo.edu") is None
+    r = admin.post("/admin/teachers/invite", data={"list": "x@school.demo.edu", "lang": "fr"})
     assert r.status_code == 403
     assert outbox == []
 
 
 def test_invite_mail_matches_mockup_5(admin, outbox, db):
-    invite(admin, "sam.lee@school.example; Sam Lee")
+    invite(admin, "sam.lee@school.demo.edu; Sam Lee")
     (msg,) = outbox
     assert msg["Subject"] == "Votre accès au journal de suivi"
     assert msg["From"] == f"Journal de suivi <{MAIL_FROM}>"
@@ -507,7 +507,7 @@ def test_invite_mail_matches_mockup_5(admin, outbox, db):
             "<strong>Alex Martin, 4ème</strong>. Cliquez sur le bouton pour créer votre mot de passe. "
             "Le lien est valable 7 jours et ne fonctionne qu&#39;une fois.") in body
     assert ">Créer mon mot de passe</a>" in body
-    assert "Votre identifiant : sam.lee@school.example<br>Adresse du journal : http://testserver" in body
+    assert "Votre identifiant : sam.lee@school.demo.edu<br>Adresse du journal : http://testserver" in body
     assert "Si vous ne connaissez pas ce journal, ignorez ce message." in body
     assert "Journal de suivi &middot; testserver &middot; © 2026 Baltcore" in body
     assert "Alex Martin, 4ème. Cliquez sur le bouton" in text and "Adresse du journal : http://testserver" in text
@@ -519,8 +519,8 @@ def test_invite_mail_uses_current_student_label_and_language(admin, outbox, db):
     from app import qstore
     qstore.set_setting(db, qstore.STUDENT_LABEL_KEY, "Alex P., 5ème")
     db.commit()
-    invite(admin, "a@school.example; A B", lang="lt")
-    invite(admin, "b@school.example; B C", lang="en")
+    invite(admin, "a@school.demo.edu; A B", lang="lt")
+    invite(admin, "b@school.demo.edu; B C", lang="en")
     lt, en = outbox
     assert lt["Subject"] == catalog("lt")["auth.mail.invite.subject"]
     assert "<strong>Alex P., 5ème</strong>" in mail_parts(lt)[1] and "7 dienas" in mail_parts(lt)[1]
@@ -529,7 +529,7 @@ def test_invite_mail_uses_current_student_label_and_language(admin, outbox, db):
 
 
 def test_invitation_flow_to_first_entry(admin, outbox, new_client, db):
-    invite(admin, "sam.lee@school.example; Sam Lee")
+    invite(admin, "sam.lee@school.demo.edu; Sam Lee")
     link = link_in(mail_parts(outbox[0])[1]).replace("http://testserver", "")
     t = new_client()
     r = open_link(t, link)
@@ -542,19 +542,19 @@ def test_invitation_flow_to_first_entry(admin, outbox, new_client, db):
     assert t.get("/").headers["location"] == "/entries"
     from tests.conftest import post_entry
     assert post_entry(t).status_code == 303
-    u = user_by_email(db, "sam.lee@school.example")
+    u = user_by_email(db, "sam.lee@school.demo.edu")
     assert u.name == "Sam Lee"
     rows = {x["email"]: x for x in admin.get("/admin/teachers").context["teachers"]}
-    assert rows["sam.lee@school.example"]["status"] == "active"
-    assert rows["sam.lee@school.example"]["methods"] == {"password"} and rows["sam.lee@school.example"]["entry_count"] == 1
+    assert rows["sam.lee@school.demo.edu"]["status"] == "active"
+    assert rows["sam.lee@school.demo.edu"]["methods"] == {"password"} and rows["sam.lee@school.demo.edu"]["entry_count"] == 1
     assert open_link(t, link).status_code == 410               # one-time
     assert t.get("/auth/invite").status_code == 410
 
 
 def test_new_link_shown_once_and_old_link_dies(admin, outbox, new_client, db):
-    invite(admin, "alex.rivera@school.example; Alex Rivera")
+    invite(admin, "alex.rivera@school.demo.edu; Alex Rivera")
     old = link_in(mail_parts(outbox[0])[1]).replace("http://testserver", "")
-    acc = account_by_email(db, "alex.rivera@school.example")
+    acc = account_by_email(db, "alex.rivera@school.demo.edu")
     r = admin.post(f"/admin/teachers/{acc.id}/link", data={"csrf_token": csrf(admin)})
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     url = r.context["link"]["url"]
@@ -583,9 +583,9 @@ def test_new_link_for_active_password_account_is_reset_link(admin, app, db, new_
 
 
 def test_resend_invite(admin, outbox, db, new_client):
-    invite(admin, "casey@school.example; Casey K")
+    invite(admin, "casey@school.demo.edu; Casey K")
     first = link_in(mail_parts(outbox[0])[1]).replace("http://testserver", "")
-    acc = account_by_email(db, "casey@school.example")
+    acc = account_by_email(db, "casey@school.demo.edu")
     r = admin.post(f"/admin/teachers/{acc.id}/resend", data={"csrf_token": csrf(admin)})
     assert r.status_code == 303 and r.headers["location"] == "/admin/teachers"
     assert len(outbox) == 2
@@ -595,16 +595,16 @@ def test_resend_invite(admin, outbox, db, new_client):
 
 
 def test_resend_failure_is_shown(admin, app, outbox, db):
-    invite(admin, "casey@school.example; Casey K")
-    acc = account_by_email(db, "casey@school.example")
+    invite(admin, "casey@school.demo.edu; Casey K")
+    acc = account_by_email(db, "casey@school.demo.edu")
 
     def down(settings, msg):
         raise OSError("smtp down")
 
     app.state.mail_sender = down
     r = admin.post(f"/admin/teachers/{acc.id}/resend", data={"csrf_token": csrf(admin)})
-    assert r.status_code == 200 and r.context["notice"] == {"kind": "mail_failed", "email": "casey@school.example"}
-    assert '<div class="alert danger" role="alert">' in r.text and "casey@school.example" in r.text
+    assert r.status_code == 200 and r.context["notice"] == {"kind": "mail_failed", "email": "casey@school.demo.edu"}
+    assert '<div class="alert danger" role="alert">' in r.text and "casey@school.demo.edu" in r.text
 
 
 def test_resend_refused_for_active_and_blocked(admin, db, teacher):
@@ -617,43 +617,43 @@ def test_resend_refused_for_active_and_blocked(admin, db, teacher):
 
 
 def test_teachers_actions_require_csrf(admin, outbox, db):
-    invite(admin, "casey@school.example")
-    acc = account_by_email(db, "casey@school.example")
+    invite(admin, "casey@school.demo.edu")
+    acc = account_by_email(db, "casey@school.demo.edu")
     for action in ("resend", "link", "block", "unblock"):
         assert admin.post(f"/admin/teachers/{acc.id}/{action}", data={}).status_code == 403
         assert admin.post(f"/admin/teachers/{acc.id}/{action}",
                           data={"csrf_token": auth_csrf(admin)}).status_code == 403
-    assert len(outbox) == 1 and not account_by_email(db, "casey@school.example").blocked
+    assert len(outbox) == 1 and not account_by_email(db, "casey@school.demo.edu").blocked
 
 
 def test_teachers_table_statuses_methods_and_actions(admin, outbox, db, login, new_client):
     """Rows per mockup 11: admin / active (Google, password) / invited / expired / blocked, with their actions."""
-    login(new_client(), "jordan.kim@school.example", name="Jordan Kim")              # Google
-    add_entry(db, "jordan.kim@school.example", datetime(2026, 11, 28, 9, 5), {})
-    invite(admin, "casey@school.example; Casey Brown\nalex@school.example; Alex Rivera\nrobin@school.example; Robin Taylor")
-    alex = account_by_email(db, "alex@school.example")
+    login(new_client(), "jordan.kim@school.demo.edu", name="Jordan Kim")              # Google
+    add_entry(db, "jordan.kim@school.demo.edu", datetime(2026, 11, 28, 9, 5), {})
+    invite(admin, "casey@school.demo.edu; Casey Brown\nalex@school.demo.edu; Alex Rivera\nrobin@school.demo.edu; Robin Taylor")
+    alex = account_by_email(db, "alex@school.demo.edu")
     for tok in alex.tokens:
         tok.expires_at = datetime(2026, 1, 1)                  # invitation expired
     db.commit()
-    robin = account_by_email(db, "robin@school.example")
+    robin = account_by_email(db, "robin@school.demo.edu")
     robin.status, robin.password_hash = "active", "x"
     db.commit()
     admin.post(f"/admin/teachers/{robin.id}/block", data={"csrf_token": csrf(admin)})
     r = admin.get("/admin/teachers")
     rows = {t["email"]: t for t in r.context["teachers"]}
-    assert [rows[e]["status"] for e in (ADMIN, "jordan.kim@school.example", "casey@school.example", "alex@school.example",
-                                        "robin@school.example")] == ["admin", "active", "invited", "invite_expired",
+    assert [rows[e]["status"] for e in (ADMIN, "jordan.kim@school.demo.edu", "casey@school.demo.edu", "alex@school.demo.edu",
+                                        "robin@school.demo.edu")] == ["admin", "active", "invited", "invite_expired",
                                                              "blocked"]
     assert [t["status"] for t in r.context["teachers"]] == ["admin", "active", "invited", "invite_expired",
                                                             "blocked"]
-    assert rows["jordan.kim@school.example"]["methods"] == {"google"} and rows["jordan.kim@school.example"]["entry_count"] == 1
-    assert rows["casey@school.example"]["methods"] == set() and rows["casey@school.example"]["last_seen"] is None
+    assert rows["jordan.kim@school.demo.edu"]["methods"] == {"google"} and rows["jordan.kim@school.demo.edu"]["entry_count"] == 1
+    assert rows["casey@school.demo.edu"]["methods"] == set() and rows["casey@school.demo.edu"]["last_seen"] is None
     text = r.text
     for label in ("Enseignant", "Connexion", "Dernière<br>connexion", "Entrées", "Statut", "Administrateur", "Actif",
                       "Lien expiré", "Bloqué", "Renvoyer", "Nouveau lien", "Bloquer", "Débloquer", "Inviter",
                   "Langue de l&#39;e-mail",
-                  # round 6 (R6.1): teachers / student @school.example, readers and parents any address
-                      "Enseignant et élève : adresse @school.example."):
+                  # round 6 (R6.1): teachers / student @school.demo.edu, readers and parents any address
+                      "Enseignant et élève : adresse @school.demo.edu."):
         assert label in text, label
     assert "Une ligne par personne : « e-mail; nom ». Lien valable 7 jours." in text
 
@@ -661,8 +661,8 @@ def test_teachers_table_statuses_methods_and_actions(admin, outbox, db, login, n
         return sorted(set(re.findall(rf'action="/admin/teachers/{acc_id}/(\w+)"', text)))
 
     assert actions(account_by_email(db, ADMIN).id) == []
-    assert actions(account_by_email(db, "jordan.kim@school.example").id) == ["block", "link"]
-    assert actions(account_by_email(db, "casey@school.example").id) == ["block", "link", "resend"]
+    assert actions(account_by_email(db, "jordan.kim@school.demo.edu").id) == ["block", "link"]
+    assert actions(account_by_email(db, "casey@school.demo.edu").id) == ["block", "link", "resend"]
     assert actions(alex.id) == ["block", "link", "resend"]
     assert actions(robin.id) == ["unblock"]
     assert '<tr class="blocked">' in text
@@ -670,7 +670,7 @@ def test_teachers_table_statuses_methods_and_actions(admin, outbox, db, login, n
 
 @pytest.mark.parametrize("code", ["lt", "en"])
 def test_teachers_page_labels_translated(admin, outbox, code):
-    invite(admin, "casey@school.example; Casey K")
+    invite(admin, "casey@school.demo.edu; Casey K")
     admin.cookies.set("lang", code)
     text = admin.get("/admin/teachers").text
     cat = admin.app.state.translations.catalogs[code]

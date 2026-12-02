@@ -11,7 +11,7 @@ from tests.admin5_fixtures import JAMIE, KID, JORDAN, SAM, NOW, MORGAN, post, wo
 from tests.helpers5 import account, entry
 
 PAR = "taylor.l@gmail.com"          # parent: any domain, password only
-PAR2 = "parent@school.example"            # parent with a school address (can sign in through the mocked OAuth)
+PAR2 = "parent@school.demo.edu"            # parent with a school address (can sign in through the mocked OAuth)
 
 
 @pytest.fixture

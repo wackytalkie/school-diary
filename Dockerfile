@@ -15,6 +15,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY app ./app
+COPY scripts/seed_demo.py ./scripts/seed_demo.py
 COPY questions.yaml .
 # Source files may arrive with restrictive modes (e.g. 600 from the build host); the app user must read them.
 RUN chmod -R a+rX /app

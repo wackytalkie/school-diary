@@ -25,7 +25,7 @@ def test_security_headers_on_denied(client, login):
 
 
 def test_session_cookie_flags_dev(client, login):
-    r = login(client, "alice@school.example")
+    r = login(client, "alice@school.demo.edu")
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=lax" in cookie and "secure" not in cookie
 
@@ -35,7 +35,7 @@ def test_session_cookie_secure_in_prod(settings, login):
     from app.main import create_app
     app2 = create_app(settings.with_(cookie_secure=True, base_url="https://testserver"))
     with TestClient(app2, base_url="https://testserver", follow_redirects=False) as c:
-        r = login(c, "alice@school.example")
+        r = login(c, "alice@school.demo.edu")
         assert r.status_code == 303
         cookie = r.headers["set-cookie"].lower()
         assert "secure" in cookie and "samesite=lax" in cookie
@@ -58,12 +58,12 @@ def test_static_mounted(client):
 def test_settings_from_env():
     s = Settings.from_env({
         "SECRET_KEY": "k", "ADMIN_EMAILS": "A@x.com, b@y.com", "COOKIE_SECURE": "false",
-        "BASE_URL": "https://diary.example.org/", "ALLOWED_DOMAIN": "SCHOOL.EXAMPLE",
+        "BASE_URL": "https://diary.example.org/", "ALLOWED_DOMAIN": "SCHOOL.DEMO.EDU",
         "SITE_NAME": "Example School Diary", "SITE_COPYRIGHT": "Example Authors",
         "DEFAULT_LANGUAGE": "en", "STUDENT_LABEL": "Sam Lee · Grade 7",
     })
     assert s.admin_emails == ("a@x.com", "b@y.com")
-    assert s.cookie_secure is False and s.allowed_domain == "school.example"
+    assert s.cookie_secure is False and s.allowed_domain == "school.demo.edu"
     assert s.base_url == "https://diary.example.org"
     assert (s.site_name, s.site_copyright, s.default_language, s.student_label) == (
         "Example School Diary", "Example Authors", "en", "Sam Lee · Grade 7"

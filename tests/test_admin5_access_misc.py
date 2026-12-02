@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app import lists
 from app.db import CampaignReader, ListItem, Role, StageRespondent
 from tests.admin5_fixtures import JAMIE, KID, JORDAN, SAM, MORGAN, post, role_clients, world  # noqa: F401
-from tests.conftest import account_by_email
+from tests.conftest import ADMIN, account_by_email
 
 GETS = ["/admin/campaigns", "/admin/campaigns/new", "/admin/campaigns/{c}", "/admin/campaigns/{c}/edit",
         "/admin/campaigns/{c}/fill", "/admin/campaigns/{c}/charts", "/admin/campaigns/{c}/stages/new",
@@ -155,19 +155,19 @@ def test_teachers_role_column(admin, world):
 
 def test_invite_with_role(admin, world, db, app):
     # SMTP is not configured in tests: the account is created and reported in "mail_failed"; the role applies
-    r = post(admin, "/admin/teachers/invite", {"list": "nouvelle@school.example; Nouvelle Lectrice", "lang": "fr",
+    r = post(admin, "/admin/teachers/invite", {"list": "nouvelle@school.demo.edu; Nouvelle Lectrice", "lang": "fr",
                                                "role": "reader"})
     assert r.status_code == 200
     assert r.context["form"]["role"] == "reader"
     db.expire_all()
-    assert db.get(Role, "nouvelle@school.example").role == "reader"
-    r = post(admin, "/admin/teachers/invite", {"list": "eleve@school.example", "lang": "fr", "role": "student"})
+    assert db.get(Role, "nouvelle@school.demo.edu").role == "reader"
+    r = post(admin, "/admin/teachers/invite", {"list": "eleve@school.demo.edu", "lang": "fr", "role": "student"})
     db.expire_all()
-    assert db.get(Role, "eleve@school.example").role == "student"
+    assert db.get(Role, "eleve@school.demo.edu").role == "student"
     # "admin" is accepted for the owner only (sheet 33, tests/test_admin6_admins.py); a junk role never
-    r = post(admin, "/admin/teachers/invite", {"list": "x@school.example", "lang": "fr", "role": "boss"})
+    r = post(admin, "/admin/teachers/invite", {"list": "x@school.demo.edu", "lang": "fr", "role": "boss"})
     assert r.status_code == 422 and r.context["errors"] == {"role": "error.invalid"}
-    assert db.get(Role, "x@school.example") is None
+    assert db.get(Role, "x@school.demo.edu") is None
 
 
 def test_change_role_warns_then_applies(admin, world, db):
@@ -224,7 +224,7 @@ def test_change_role_teacher_student_and_reader_grants(admin, world, db):
         admin.cookies.set("lang", lang)
         assert title in admin.get(f"/admin/teachers/{kid.id}/role?role=teacher").text
     admin.cookies.set("lang", "fr")
-    adm = account_by_email(db, "owner@example.org")
+    adm = account_by_email(db, ADMIN)
     assert admin.get(f"/admin/teachers/{adm.id}/role").status_code == 403
     assert post(admin, f"/admin/teachers/{adm.id}/role", {"role": "reader", "confirm": "1"}).status_code == 403
     assert admin.get("/admin/teachers/9999/role").status_code == 404
@@ -334,9 +334,9 @@ def test_invite_uses_role_specific_mail(admin, world, app, monkeypatch):
         seen.append(kw)
         return real(db, text, lang, **kw)
     monkeypatch.setattr(app.state.auth, "import_invites", spy)
-    post(admin, "/admin/teachers/invite", {"list": "r2@school.example", "lang": "fr", "role": "reader"})
-    post(admin, "/admin/teachers/invite", {"list": "s2@school.example", "lang": "fr", "role": "student"})
-    post(admin, "/admin/teachers/invite", {"list": "t2@school.example", "lang": "fr", "role": "teacher"})
+    post(admin, "/admin/teachers/invite", {"list": "r2@school.demo.edu", "lang": "fr", "role": "reader"})
+    post(admin, "/admin/teachers/invite", {"list": "s2@school.demo.edu", "lang": "fr", "role": "student"})
+    post(admin, "/admin/teachers/invite", {"list": "t2@school.demo.edu", "lang": "fr", "role": "teacher"})
     assert seen[0]["mail_template"] == "auth/mail/invite_reader"
     assert seen[1]["mail_template"] == "auth/mail/invite_student"
     assert seen[2] == {}

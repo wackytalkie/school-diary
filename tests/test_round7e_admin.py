@@ -37,7 +37,7 @@ def test_open_ended_questionnaire_overview_never_formats_none(admin, db, project
 
 
 def test_stage_picker_and_post_are_limited_to_project_members(admin, db, project_world):
-    outsider = "nadia@school.example"
+    outsider = "nadia@school.demo.edu"
     account(db, outsider, "Nadia Petit")
     db.commit()
 

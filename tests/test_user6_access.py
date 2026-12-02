@@ -79,7 +79,7 @@ def test_parent_reading_keeps_anonymity(app, db, settings, new_client):
     p = login_as(new_client(), db, PARENT)
     for path in ("/reader/entries", "/reader/calendar", "/reader/charts"):
         text = p.get(path).text
-        assert "Jordan" not in text and "jordan@school.example" not in text, path
+        assert "Jordan" not in text and "jordan@school.demo.edu" not in text, path
     r = p.get("/reader/charts")
     assert all(x["label"] != "Jordan Kim" for x in r.context["fl"]["who"])
     from tests.conftest import user_by_email

@@ -108,7 +108,7 @@ def test_weekday_choice_draws_per_option_shares():
 
 
 def test_completion_uses_real_custom_and_ordinary_schedules(db, app):
-    first, second = "schedule.one@school.example", "schedule.two@school.example"
+    first, second = "schedule.one@school.demo.edu", "schedule.two@school.demo.edu"
     account(db, first, "Schedule One")
     account(db, second, "Schedule Two")
     student = Student(name="Scheduled Student", class_label="5e")

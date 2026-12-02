@@ -65,13 +65,13 @@ def test_language_catalog_brand_is_kept_when_deployment_overrides_are_empty(sett
         assert application.state.translations.translator("en")("app.title") == "Follow-up diary"
         for language in ("fr", "lt", "en"):
             footer = application.state.translations.translator(language)("m5.brand_footer")
-            assert "testserver" in footer and "example.org" not in footer and "school.example" not in footer
+            assert "testserver" in footer and "example.org" not in footer and "school.demo.edu" not in footer
     finally:
         application.state.sessionmaker.kw["bind"].dispose()
 
 
 def test_email_change_cascades_every_account_keyed_table(db):
-    old, new = "old.key@school.example", "new.key@school.example"
+    old, new = "old.key@school.demo.edu", "new.key@school.demo.edu"
     account(db, old, "Old Key")
     owner = db.scalar(select(Account).where(Account.email == old))
     student = Student(name="Cascade Student", class_label="5e")
@@ -99,7 +99,7 @@ def test_email_change_cascades_every_account_keyed_table(db):
 
 
 def test_owner_transfer_without_rights_deletes_only_personal_saved_views(db):
-    old, new = "old.owner@school.example", "new.owner@school.example"
+    old, new = "old.owner@school.demo.edu", "new.owner@school.demo.edu"
     account(db, old, "Old Owner")
     account(db, new, "New Owner")
     candidate = db.scalar(select(Account).where(Account.email == new))

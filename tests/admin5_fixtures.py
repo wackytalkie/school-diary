@@ -8,8 +8,8 @@ from tests.conftest import csrf
 from tests.helpers5 import account, campaign, entry, opts
 
 NOW = datetime(2027, 1, 14, 10, 0)      # naive UTC = 12:00 Vilnius, Thursday 14.01.2027
-SAM, JORDAN, KID, MORGAN, JAMIE = ("sam@school.example", "jordan@school.example", "kid@school.example", "morgan@school.example",
-                                    "jamie@school.example")
+SAM, JORDAN, KID, MORGAN, JAMIE = ("sam@school.demo.edu", "jordan@school.demo.edu", "kid@school.demo.edu", "morgan@school.demo.edu",
+                                    "jamie@school.demo.edu")
 
 
 def post(client, path, data=None, token="auto"):

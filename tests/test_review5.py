@@ -32,26 +32,26 @@ def tr(app):
 
 @pytest.fixture
 def w(db, settings):
-    for e, n in (("anna@school.example", "Anna Zed"), ("zoe@school.example", "Zoé Alpha"), ("sam@school.example", "Sam Lee")):
+    for e, n in (("anna@school.demo.edu", "Anna Zed"), ("zoe@school.demo.edu", "Zoé Alpha"), ("sam@school.demo.edu", "Sam Lee")):
         account(db, e, n)
-    account(db, "kid@school.example", "Alex Martin", role="student")
-    account(db, "morgan@school.example", "Morgan", role="reader")
+    account(db, "kid@school.demo.edu", "Alex Martin", role="student")
+    account(db, "morgan@school.demo.edu", "Morgan", role="reader")
     maths = lists.items(db, "subject")[0]
     c, (s1,) = campaign(db, "Suivi", date(2026, 12, 14), [
         {"name": "Hebdo", "end": date(2027, 1, 31), "per": "weekly",
-         "resp": ["anna@school.example", "zoe@school.example", "sam@school.example"], "questions": [{"key": "hum"}]}])
+         "resp": ["anna@school.demo.edu", "zoe@school.demo.edu", "sam@school.demo.edu"], "questions": [{"key": "hum"}]}])
     k, (sk,) = campaign(db, "Auto", date(2026, 12, 14), [
-        {"name": "Moi", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.example"],
+        {"name": "Moi", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.demo.edu"],
          "questions": [{"key": "feel"}]}])
     q = {x.key: x for x in db.scalars(select(Question)).all()}
     C.link_indicator(db, q["feel"], q["hum"])
-    C.grant_reader(db, c, "morgan@school.example", settings)
-    for who in ("anna@school.example", "zoe@school.example"):
+    C.grant_reader(db, c, "morgan@school.demo.edu", settings)
+    for who in ("anna@school.demo.edu", "zoe@school.demo.edu"):
         set_prefs(db, who, maths.id, True)
     db.commit()
-    for who, v in (("anna@school.example", 2), ("zoe@school.example", 4), ("sam@school.example", 3)):
+    for who, v in (("anna@school.demo.edu", 2), ("zoe@school.demo.edu", 4), ("sam@school.demo.edu", 3)):
         entry(db, who, s1, "2027-W01", {"hum": v}, created=datetime(2027, 1, 7, 13, 47))
-    entry(db, "kid@school.example", sk, "2027-01-07", {"feel": 5}, created=datetime(2027, 1, 7, 17))
+    entry(db, "kid@school.demo.edu", sk, "2027-01-07", {"feel": 5}, created=datetime(2027, 1, 7, 17))
     return {"c": c, "s1": s1, "k": k, "sk": sk, "maths": maths}
 
 
@@ -63,13 +63,13 @@ def viewer(db, email, role):
 # ---- 1. anonymity is a profile setting, evaluated at render time ------------------------------------------
 
 def test_profile_anonymity_applies_to_past_entries(db, w, settings, tr):
-    rows = EV.list_entries(db, viewer(db, "morgan@school.example", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
+    rows = EV.list_entries(db, viewer(db, "morgan@school.demo.edu", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
     names = sorted(v.author.name for v in rows)
     assert names == ["Enseignant(e)", "Enseignant(e)", "Sam Lee"]
     assert all(v.author.email is None for v in rows)
-    set_prefs(db, "anna@school.example", None, False)                # profile switched off → name shown again
+    set_prefs(db, "anna@school.demo.edu", None, False)                # profile switched off → name shown again
     db.commit()
-    rows = EV.list_entries(db, viewer(db, "morgan@school.example", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
+    rows = EV.list_entries(db, viewer(db, "morgan@school.demo.edu", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
     assert "Anna Zed" in {v.author.name for v in rows}
     admin = EV.list_entries(db, viewer(db, ADMIN, "admin"), EV.EntryFilters(anonymous_only=True), "fr", tr, TZ,
                             settings)
@@ -80,7 +80,7 @@ def test_export_and_mail_use_profile(app, db, w, settings):
     rows = db.scalars(select(Entry).where(Entry.stage_id == w["s1"].id).order_by(Entry.id)).all()
     csv_text = build_csv(rows, qstore.load_all(db), TZ).decode("utf-8-sig")
     lines = {l.split(",")[1]: l.split(",")[6] for l in csv_text.splitlines()[1:]}
-    assert lines == {"anna@school.example": "yes", "zoe@school.example": "yes", "sam@school.example": "no"}
+    assert lines == {"anna@school.demo.edu": "yes", "zoe@school.demo.edu": "yes", "sam@school.demo.edu": "no"}
     db.add(NotifyRecipient(email="parent@x.eu", lang="fr"))
     db.commit()
     sent = []
@@ -103,10 +103,10 @@ def test_reader_fill_table_and_timeline_reveal_nothing(db, w, settings, tr):
             assert cell["when_text"] in ("", "07.01.2027")              # date only, no time
     assert [r["cells"][3]["state"] for r in anon] == ["filled", "filled"]
     # tie-break behind identical labels is an opaque hash, not the name / e-mail order
-    assert opaque_key("anna@school.example") != opaque_key("zoe@school.example") and len(opaque_key("a@b.c")) == 64
+    assert opaque_key("anna@school.demo.edu") != opaque_key("zoe@school.demo.edu") and len(opaque_key("a@b.c")) == 64
     admin = F.fill_grid(db, sd, TODAY, TZ, "admin", tr, "fr", settings)
     a = next(r for r in admin["rows"] if r["name"] == "Anna Zed")
-    assert a["email"] == "anna@school.example" and a["cells"][3]["when_text"] == "07.01.2027 15:47"
+    assert a["email"] == "anna@school.demo.edu" and a["cells"][3]["when_text"] == "07.01.2027 15:47"
     tl = V.campaign_timeline(db, w["c"], TODAY, TZ, "reader", tr, "fr")
     text = repr(tl)
     assert "Anna" not in text and "Zoé" not in text and "anna@" not in text and "15:47" not in text
@@ -118,9 +118,9 @@ def test_reader_fill_table_and_timeline_reveal_nothing(db, w, settings, tr):
 def test_reader_chart_filter_and_who_validation(db, w, tr):
     fl = V.chart_filters(db, w["c"], "reader", tr, "fr")
     assert [x["label"] for x in fl["who"]] == ["Sam Lee"]
-    anna = db.scalar(select(User).where(User.email == "anna@school.example"))
+    anna = db.scalar(select(User).where(User.email == "anna@school.demo.edu"))
     with pytest.raises(ValueError):
-        V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role="reader", viewer_email="morgan@school.example",
+        V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role="reader", viewer_email="morgan@school.demo.edu",
                            who=anna.id)
     assert V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role="admin", who=anna.id)
     with pytest.raises(TypeError):                               # viewer_role is mandatory
@@ -134,23 +134,23 @@ def test_self_series_needs_grant_for_readers(db, w, settings, tr):
         ch = V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role=role, viewer_email=email)[0]
         return ch["c"]["s2"]
     assert s2("admin") is not None
-    assert s2("reader", "morgan@school.example") is None
-    C.grant_reader(db, w["k"], "morgan@school.example", settings)
+    assert s2("reader", "morgan@school.demo.edu") is None
+    C.grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
     db.commit()
-    assert s2("reader", "morgan@school.example") is not None
+    assert s2("reader", "morgan@school.demo.edu") is not None
 
 
 # ---- 2. chart range guard -------------------------------------------------------------------------------------
 
 def test_chart_range_clamped_and_capped(db, tr):
-    account(db, "a@school.example")
+    account(db, "a@school.demo.edu")
     c, (st,) = campaign(db, "J", date(2026, 11, 30), [
-        {"end": None, "per": "free", "resp": ["a@school.example"], "questions": [{"key": "jx"}]}])
+        {"end": None, "per": "free", "resp": ["a@school.demo.edu"], "questions": [{"key": "jx"}]}])
     sd = C.stage_dates(st)
     slots = V.slots_for([sd], TODAY, tr, "fr", gran="day", date_from=date(2000, 1, 1), date_to=date(2100, 1, 1))
     assert slots[0]["start"] == date(2026, 11, 30) and slots[-1]["start"] == TODAY      # [start, today]
     d, (long,) = campaign(db, "Long", date(2020, 1, 6), [
-        {"end": date(2030, 12, 31), "per": "daily", "school": False, "resp": ["a@school.example"], "questions": [{"key": "lx"}]}])
+        {"end": date(2030, 12, 31), "per": "daily", "school": False, "resp": ["a@school.demo.edu"], "questions": [{"key": "lx"}]}])
     slots = V.slots_for([C.stage_dates(long)], TODAY, tr, "fr", gran="day")
     assert len(slots) == V.MAX_SLOTS and slots[-1]["start"] == date(2030, 12, 31)
     assert V.indicator_charts(db, c, TODAY, TZ, tr, "fr", viewer_role="admin", gran="bogus")[0]["c"]["slots"][0]["key"] \
@@ -162,8 +162,8 @@ def test_chart_range_clamped_and_capped(db, tr):
 
 def test_parse_chart_query(db, w, tr):
     from starlette.datastructures import QueryParams
-    sam = db.scalar(select(User).where(User.email == "sam@school.example"))
-    anna = db.scalar(select(User).where(User.email == "anna@school.example"))
+    sam = db.scalar(select(User).where(User.email == "sam@school.demo.edu"))
+    anna = db.scalar(select(User).where(User.email == "anna@school.demo.edu"))
     qp = QueryParams(f"stage={w['s1'].id}&stage=99999&stage=x&who={sam.id}&gran=day&from=2027-01-01&to=99999-1-1")
     kw = V.parse_chart_query(qp, w["c"], "reader", tr, "fr")
     assert kw == {"stage_ids": {w["s1"].id}, "who": sam.id, "gran": "day", "date_from": date(2027, 1, 1),
@@ -175,15 +175,15 @@ def test_parse_chart_query(db, w, tr):
 # ---- 3. scheduler: one failing mail never stops the others ----------------------------------------------------
 
 def test_scheduler_isolates_a_failing_mail(app, db, monkeypatch):
-    for e in ("ok1@school.example", "bad@school.example", "ok2@school.example"):
+    for e in ("ok1@school.demo.edu", "bad@school.demo.edu", "ok2@school.demo.edu"):
         account(db, e)
     c, (st,) = campaign(db, "Iso", date(2026, 12, 7), [
-        {"end": date(2026, 12, 31), "per": "weekly", "resp": ["ok1@school.example", "bad@school.example", "ok2@school.example"],
+        {"end": date(2026, 12, 31), "per": "weekly", "resp": ["ok1@school.demo.edu", "bad@school.demo.edu", "ok2@school.demo.edu"],
          "questions": [{"key": "iso"}]}], status="scheduled")
     real = S.build_invite
 
     def flaky(db_, env_, r, *a):
-        if r.email == "bad@school.example":
+        if r.email == "bad@school.demo.edu":
             raise RuntimeError("broken template")
         return real(db_, env_, r, *a)
     monkeypatch.setattr(S, "build_invite", flaky)
@@ -191,26 +191,26 @@ def test_scheduler_isolates_a_failing_mail(app, db, monkeypatch):
     env = S.SchedEnv(app.state.settings.with_(smtp_user="u", smtp_password="p", mail_from="d@example.org"),
                      app.state.translations, lambda _s, m: sent.append(m), lambda: "A")
     res = S.run_due(db, datetime(2026, 12, 6, 22, 0), env)
-    assert sorted(m["To"] for m in sent) == ["ok1@school.example", "ok2@school.example"]
-    bad = next(r for r in res if r["email"] == "bad@school.example")
+    assert sorted(m["To"] for m in sent) == ["ok1@school.demo.edu", "ok2@school.demo.edu"]
+    bad = next(r for r in res if r["email"] == "bad@school.demo.edu")
     assert bad["ok"] is False and "broken template" in bad["error"]
-    row = db.scalar(select(SentMail).where(SentMail.email == "bad@school.example"))
+    row = db.scalar(select(SentMail).where(SentMail.email == "bad@school.demo.edu"))
     assert row.attempts == 1 and not row.ok
     # retried later within the limit, then given up
     S.run_due(db, datetime(2026, 12, 6, 22, 15), env)
     S.run_due(db, datetime(2026, 12, 6, 22, 30), env)
     assert S.run_due(db, datetime(2026, 12, 6, 23, 30), env) == []
     db.expire_all()
-    assert db.scalar(select(SentMail).where(SentMail.email == "bad@school.example")).attempts == 3
+    assert db.scalar(select(SentMail).where(SentMail.email == "bad@school.demo.edu")).attempts == 3
     assert len(sent) == 2
 
 
 # ---- 4. stored observation date stays valid on edit -----------------------------------------------------------
 
 def test_unchanged_old_observation_date_valid_on_edit(db):
-    account(db, "a@school.example")
+    account(db, "a@school.demo.edu")
     c, (st,) = campaign(db, "D", date(2026, 12, 1), [
-        {"end": None, "per": "free", "resp": ["a@school.example"],
+        {"end": None, "per": "free", "resp": ["a@school.demo.edu"],
          "questions": [{"key": "obsd", "type": "date", "required": True}]}])
     stored = {"obsd": "2026-12-01"}                                  # 44 days before TODAY (> 14)
     qs = F.form_questions(db, st.id, stored)
@@ -223,19 +223,19 @@ def test_unchanged_old_observation_date_valid_on_edit(db):
 # ---- 5. role change impact -------------------------------------------------------------------------------------
 
 def test_role_change_teacher_student_removes_places(db, w, settings):
-    impact = role_change_impact(db, "sam@school.example", "student", settings)
+    impact = role_change_impact(db, "sam@school.demo.edu", "student", settings)
     assert [s.id for s in impact["stages"]] == [w["s1"].id] and impact["campaigns"] == []
-    assert role_change_impact(db, "sam@school.example", "teacher", settings) == {"stages": [], "campaigns": []}
-    kid = role_change_impact(db, "kid@school.example", "teacher", settings)
+    assert role_change_impact(db, "sam@school.demo.edu", "teacher", settings) == {"stages": [], "campaigns": []}
+    kid = role_change_impact(db, "kid@school.demo.edu", "teacher", settings)
     assert [s.id for s in kid["stages"]] == [w["sk"].id]
-    rd = role_change_impact(db, "morgan@school.example", "teacher", settings)
+    rd = role_change_impact(db, "morgan@school.demo.edu", "teacher", settings)
     assert rd["stages"] == [] and [x.id for x in rd["campaigns"]] == [w["c"].id]
     n_entries = db.scalar(select(Entry.id).where(Entry.stage_id == w["s1"].id).limit(1))
-    set_role(db, "sam@school.example", "student", settings)
+    set_role(db, "sam@school.demo.edu", "student", settings)
     db.commit()
-    assert db.get(StageRespondent, (w["s1"].id, "sam@school.example")) is None
+    assert db.get(StageRespondent, (w["s1"].id, "sam@school.demo.edu")) is None
     assert db.get(Entry, n_entries) is not None                      # entries kept
-    assert "sam@school.example" not in {r.email for r in w["s1"].respondents}
+    assert "sam@school.demo.edu" not in {r.email for r in w["s1"].respondents}
 
 
 # ---- 7. HEAD /healthz ------------------------------------------------------------------------------------------
@@ -251,8 +251,8 @@ def test_role_change_never_relabels_past_entries(app, db, w, settings, tr):
     from app import fill as F2
     from app.migrate5 import backfill_author_roles
     # entries written through the service carry the role
-    kid = db.scalar(select(User).where(User.email == "kid@school.example"))
-    e_new = F2.create_entry(db, C.stage_dates(w["sk"]), kid.id, "kid@school.example", "student", {"feel": 3},
+    kid = db.scalar(select(User).where(User.email == "kid@school.demo.edu"))
+    e_new = F2.create_entry(db, C.stage_dates(w["sk"]), kid.id, "kid@school.demo.edu", "student", {"feel": 3},
                             datetime(2027, 1, 14, 10), TZ, F2.form_questions(db, w["sk"].id))
     assert e_new.author_role == "student"
     # helper-made entries (pre-column) are backfilled from the current role, idempotently
@@ -260,20 +260,20 @@ def test_role_change_never_relabels_past_entries(app, db, w, settings, tr):
     db.commit()
     assert backfill_author_roles(db, settings) == 0
     roles = {e.user.email: e.author_role for e in db.scalars(select(Entry)).all()}
-    assert roles["kid@school.example"] == "student" and roles["sam@school.example"] == "teacher"
+    assert roles["kid@school.demo.edu"] == "student" and roles["sam@school.demo.edu"] == "teacher"
     # switch roles both ways
-    set_role(db, "kid@school.example", "teacher", settings)
-    set_role(db, "sam@school.example", "student", settings)
+    set_role(db, "kid@school.demo.edu", "teacher", settings)
+    set_role(db, "sam@school.demo.edu", "student", settings)
     db.commit()
-    C.grant_reader(db, w["k"], "morgan@school.example", settings)
+    C.grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
     db.commit()
-    rows = EV.list_entries(db, viewer(db, "morgan@school.example", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
+    rows = EV.list_entries(db, viewer(db, "morgan@school.demo.edu", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
     by_author = {v.entry.user.email: v.author for v in rows}
-    assert by_author["kid@school.example"].name == "Auto-évaluation (élève)" and by_author["kid@school.example"].kind == "student"
+    assert by_author["kid@school.demo.edu"].name == "Auto-évaluation (élève)" and by_author["kid@school.demo.edu"].kind == "student"
     assert all("Alex" not in v.author.name for v in rows)
-    assert by_author["sam@school.example"].name == "Sam Lee" and by_author["sam@school.example"].kind == "person"
+    assert by_author["sam@school.demo.edu"].name == "Sam Lee" and by_author["sam@school.demo.edu"].kind == "person"
     admin = EV.list_entries(db, viewer(db, ADMIN, "admin"), EV.EntryFilters(), "fr", tr, TZ, settings)
-    assert {v.entry.user.email: v.author.kind for v in admin}["kid@school.example"] == "student"
+    assert {v.entry.user.email: v.author.kind for v in admin}["kid@school.demo.edu"] == "student"
     # chart series keep their origin: Sam's answer stays in the teachers' series, the student's in s2
     ch = V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role="admin")[0]
     assert ch["c"]["pts"][0]["n"] == 3 and ch["c"]["s2"]["pts"][0]["n"] == 1
@@ -303,9 +303,9 @@ def test_migration_adds_and_backfills_author_role(tmp_path, settings):
 # ---- N2: truncation note -------------------------------------------------------------------------------------
 
 def test_truncated_chart_flag_and_note(app, db, tr):
-    account(db, "a@school.example")
+    account(db, "a@school.demo.edu")
     d, (long,) = campaign(db, "Long", date(2020, 1, 6), [
-        {"end": date(2030, 12, 31), "per": "daily", "school": False, "resp": ["a@school.example"],
+        {"end": date(2030, 12, 31), "per": "daily", "school": False, "resp": ["a@school.demo.edu"],
          "questions": [{"key": "lq"}]}])
     ch = V.indicator_charts(db, d, TODAY, TZ, tr, "fr", viewer_role="admin", gran="day")[0]
     assert ch["truncated"] is True and ch["c"]["truncated"] is True

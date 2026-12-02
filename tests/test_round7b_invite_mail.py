@@ -21,9 +21,9 @@ def outbox(app, settings):
 def test_new_account_project_invitation_names_project_and_role(admin, db, modern, outbox):
     c = modern["c"]
     r = post(admin, f"/admin/campaigns/{c.id}/members/invite",
-             {"list": "fresh.teacher@school.example", "role": "teacher", "lang": "fr"})
+             {"list": "fresh.teacher@school.demo.edu", "role": "teacher", "lang": "fr"})
     assert r.status_code == 200
-    msgs = [m for m in outbox if m["To"] == "fresh.teacher@school.example"]
+    msgs = [m for m in outbox if m["To"] == "fresh.teacher@school.demo.edu"]
     assert len(msgs) == 1
     name = c.name["fr"]
     assert name in msgs[0]["Subject"] and "Invitation au projet" in msgs[0]["Subject"]

@@ -33,11 +33,11 @@ def uid(db, email):
 @pytest.fixture
 def w(db, settings):
     account(db, OWNER, "Alex Morgan")
-    account(db, "sam@school.example", "Sam Lee")
+    account(db, "sam@school.demo.edu", "Sam Lee")
     account(db, TAYLOR, "Taylor Morgan", role="parent")
-    account(db, "morgan@school.example", "Morgan", role="reader")
+    account(db, "morgan@school.demo.edu", "Morgan", role="reader")
     c, (s1,) = campaign(db, "Suivi", date(2026, 12, 7), [
-        {"name": "Hebdo", "end": date(2027, 1, 31), "per": "weekly", "resp": ["sam@school.example", TAYLOR],
+        {"name": "Hebdo", "end": date(2027, 1, 31), "per": "weekly", "resp": ["sam@school.demo.edu", TAYLOR],
          "questions": [{"key": "hum"}, {"key": "som", "type": "yesno"}]}])
     for q in db.scalars(select(Question).where(Question.stage_id == s1.id)).all():
         q.roles = ["teacher", "parent"] if q.key == "hum" else ["parent"]
@@ -50,7 +50,7 @@ def w(db, settings):
 
 def test_add_admin_owner_only_and_queries(db, w, settings):
     with pytest.raises(AD.AdminError) as e:
-        AD.add_admin(db, TAYLOR, "sam@school.example", settings)
+        AD.add_admin(db, TAYLOR, "sam@school.demo.edu", settings)
     assert e.value.code == "error.owner_only"
     assert AD.is_owner(OWNER, settings) and not AD.is_admin(db, TAYLOR, settings)
     AD.add_admin(db, TAYLOR, OWNER, settings)          # parent → also_parent kept by default
@@ -62,7 +62,7 @@ def test_add_admin_owner_only_and_queries(db, w, settings):
     assert db.scalars(select(CampaignReader).where(CampaignReader.email == TAYLOR)).all() == []   # grants dropped
     assert w["c"].id in visible_campaign_ids(db, TAYLOR, ADMIN)
     # an added admin can't manage administrators; nobody can add the owner or twice the same
-    for who, target, code in ((TAYLOR, "sam@school.example", "error.owner_only"), (OWNER, OWNER, "error.is_owner"),
+    for who, target, code in ((TAYLOR, "sam@school.demo.edu", "error.owner_only"), (OWNER, OWNER, "error.is_owner"),
                               (OWNER, TAYLOR, "error.already_admin"), (OWNER, "nobody@x.lt", "error.no_account")):
         with pytest.raises(AD.AdminError) as e:
             AD.add_admin(db, target, who, settings)
@@ -79,12 +79,12 @@ def test_add_admin_owner_only_and_queries(db, w, settings):
 
 
 def test_teacher_made_admin_loses_places_and_is_not_respondent(db, w, settings):
-    AD.add_admin(db, "sam@school.example", OWNER, settings)
+    AD.add_admin(db, "sam@school.demo.edu", OWNER, settings)
     db.commit()
-    assert db.get(StageRespondent, (w["s1"].id, "sam@school.example")) is None
-    assert not AD.also_parent(db, "sam@school.example", settings)
-    assert respondent_role(db, "sam@school.example", settings) == READER
-    assert "sam@school.example" not in {a.email for a, _r in eligible_respondents(db, settings)}
+    assert db.get(StageRespondent, (w["s1"].id, "sam@school.demo.edu")) is None
+    assert not AD.also_parent(db, "sam@school.demo.edu", settings)
+    assert respondent_role(db, "sam@school.demo.edu", settings) == READER
+    assert "sam@school.demo.edu" not in {a.email for a, _r in eligible_respondents(db, settings)}
 
 
 # ---- "Aussi parent" -----------------------------------------------------------------------------------------
@@ -106,7 +106,7 @@ def test_also_parent_owner_and_added(db, w, settings):
     assert db.get(StageRespondent, (w["s1"].id, OWNER)) is None and not AD.also_parent(db, OWNER, settings)
     assert OWNER not in {a.email for a, _r in eligible_respondents(db, settings)}
     with pytest.raises(AD.AdminError) as e:
-        AD.set_also_parent(db, "sam@school.example", True, OWNER, settings)
+        AD.set_also_parent(db, "sam@school.demo.edu", True, OWNER, settings)
     assert e.value.code == "error.not_admin"
 
 
@@ -129,7 +129,7 @@ def test_admin_parent_fills_parent_questions(app, db, w, settings):
     assert [ps.stage.id for ps in h["active"]] == [w["s1"].id]
     # visibility (assumption 92 + mockup 169 text): admins see it, teachers never; the parent author sees it
     assert can_view_entry(db, e, OWNER, ADMIN, uid(db, OWNER))
-    assert not can_view_entry(db, e, "sam@school.example", "teacher", uid(db, "sam@school.example"))
+    assert not can_view_entry(db, e, "sam@school.demo.edu", "teacher", uid(db, "sam@school.demo.edu"))
     assert can_view_entry(db, e, TAYLOR, PARENT, pu.id)
     # scheduler addresses her as a parent respondent
     r = S._recipient(db, TAYLOR, S.SchedEnv(settings, app.state.translations, lambda *_: None, lambda: "A"))
@@ -140,7 +140,7 @@ def test_admin_parent_fills_parent_questions(app, db, w, settings):
 
 def test_remove_admin_parent_and_reader(db, w, settings):
     AD.add_admin(db, TAYLOR, OWNER, settings)
-    AD.add_admin(db, "sam@school.example", OWNER, settings)
+    AD.add_admin(db, "sam@school.demo.edu", OWNER, settings)
     db.commit()
     entry(db, TAYLOR, w["s1"], "2027-W01", {"hum": 3}, created=datetime(2027, 1, 6, 19))
     with pytest.raises(AD.AdminError) as e:
@@ -151,11 +151,11 @@ def test_remove_admin_parent_and_reader(db, w, settings):
     assert AD.removal_preview(db, TAYLOR, settings) == {"email": TAYLOR, "new_role": PARENT, "also_parent": True,
                                                           "places": 1}
     assert AD.remove_admin(db, TAYLOR, OWNER, settings) == PARENT
-    assert AD.remove_admin(db, "sam@school.example", OWNER, settings) == READER
+    assert AD.remove_admin(db, "sam@school.demo.edu", OWNER, settings) == READER
     db.commit()
-    assert get_role(db, TAYLOR, settings) == PARENT and get_role(db, "sam@school.example", settings) == READER
+    assert get_role(db, TAYLOR, settings) == PARENT and get_role(db, "sam@school.demo.edu", settings) == READER
     assert db.get(StageRespondent, (w["s1"].id, TAYLOR)) is not None
-    assert db.scalars(select(CampaignReader).where(CampaignReader.email == "sam@school.example")).all() == []
+    assert db.scalars(select(CampaignReader).where(CampaignReader.email == "sam@school.demo.edu")).all() == []
     assert db.scalar(select(Entry).where(Entry.user_id == uid(db, TAYLOR))) is not None     # data kept
     assert db.get(Administrator, TAYLOR) is None and not AD.is_admin(db, TAYLOR, settings)
 
@@ -196,7 +196,7 @@ def test_admin_invite_owner_only_any_domain_mail(app, db, w, settings):
     cfg = auth.config
     assert not cfg.google_always_allowed(LAURA) and not cfg.is_privileged(LAURA)
     assert cfg.google_always_allowed(OWNER) and not cfg.is_privileged(OWNER)
-    assert not cfg.google_always_allowed("sam@school.example")
+    assert not cfg.google_always_allowed("sam@school.demo.edu")
 
 
 def test_added_admin_google_with_toggle_off_and_removal_next_request(app, db, w, settings, new_client, login):
@@ -266,7 +266,7 @@ def test_digest_to_all_admins_in_their_language(db, env, world, settings):
     db.commit()
     assert S.digest_recipients(db, settings) == [OWNER, TAYLOR]
     run(db, env, 2026, 12, 13, 22, 0)
-    entry(db, "sam@school.example", s2, "2026-W51", {"w1": 3}, created=datetime(2026, 12, 18, 13))
+    entry(db, "sam@school.demo.edu", s2, "2026-W51", {"w1": 3}, created=datetime(2026, 12, 18, 13))
     res, msgs = run(db, env, 2026, 12, 21, 6, 0)
     assert sorted(r["email"] for r in res if r["kind"] == "digest") == sorted([OWNER, TAYLOR])
     subj = {m["To"]: m["Subject"] for m in msgs}
