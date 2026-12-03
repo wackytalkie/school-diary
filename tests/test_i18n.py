@@ -79,6 +79,46 @@ def test_no_empty_translations():
         assert not empty, (code, empty)
 
 
+def test_non_dynamics_catalogs_do_not_reuse_foreign_prose():
+    """Catch copied locale blocks while allowing format-only strings whose words come entirely from data."""
+    catalogs = {code: catalog(code) for code in LANG_CODES}
+    format_only = {"c5u.past_entries", "m5.abs_dates", "m5.kicker", "mail.subject", "tl.cell", "tl.stage"}
+    leaks = []
+    for key, fr_value in catalogs["fr"].items():
+        if key.startswith(("r7d.", "dyn.")) or key in format_only or len(fr_value) <= 20:
+            continue
+        for code in ("en", "lt"):
+            if catalogs[code][key] == fr_value:
+                leaks.append((code, key, fr_value))
+    assert not leaks, leaks
+
+    # Short screenshot-visible leaks need an explicit guard because their values are below the prose threshold.
+    known_french = {
+        "Liste", "Langue de l'e-mail", "Actif", "Mot de passe", "Personne", "Retour",
+        "Enregistrer les accès", "hors domaines autorisés", "Destinataires des notifications",
+    }
+    for code in ("en", "lt"):
+        values = {value for key, value in catalogs[code].items() if not key.startswith(("r7d.", "dyn."))}
+        assert not known_french & values, (code, known_french & values)
+
+
+def test_help_popovers_and_checkbox_spacing_are_global_css_rules():
+    admin_css = (APP_DIR / "static" / "r5-admin.css").read_text(encoding="utf-8")
+    user_css = (APP_DIR / "static" / "r5-user.css").read_text(encoding="utf-8")
+    base_css = (APP_DIR / "static" / "style.css").read_text(encoding="utf-8")
+    assert ".hint-details > p { position: absolute" in admin_css
+    assert "details.r7-hint > .r7-hint-body { position: absolute" in user_css
+    assert "font-size: .875rem" in admin_css and "font-size: .875rem" in user_css
+    assert ".hint-line { display: flex; align-items: center" in admin_css
+    assert 'label:has(> input[type="checkbox"]:not(.switch)) { column-gap: 8px; }' in base_css
+    assert ".members-access { display: block; margin-bottom: 24px; }" in admin_css
+    assert ".rights-options { min-height: 40px; display: flex; flex-direction: column" in admin_css
+    for template in ("admin_teachers.html", "admin7/absences.html"):
+        markup = (APP_DIR / "templates" / template).read_text(encoding="utf-8")
+        assert '<div class="section-sub hint-line">' in markup or '<div class="page-sub hint-line">' in markup
+        assert '<p class="section-sub">' not in markup and '<p class="page-sub">' not in markup
+
+
 def test_backend_keys_exist():
     fr = catalog("fr")
     missing = [k for k in BACKEND_KEYS if k not in fr]

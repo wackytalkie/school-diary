@@ -24,7 +24,7 @@
       <span class="brand-name">{{ t('app.title') }}</span>
     </a>
     {% if user and not preview_frame %}
-    <details class="project-switcher">
+    <details class="project-switcher" name="popup">
       <summary>{% if nav7.project_id %}{% for p in nav7.projects %}{% if p.id == nav7.project_id %}<span>{{ p.name }}</span><small>{{ p.student_label }}</small>{% endif %}{% endfor %}{% else %}<span>{{ t('r7b.nav.all_projects') if nav7.owner else t('r7b.nav.my_projects') }}</span>{% endif %}</summary>
       <div class="project-menu">
         <a class="project-menu-all" href="{{ '/admin/campaigns' if nav7.owner else '/projects' }}">{{ t('r7b.nav.all_projects') if nav7.owner else t('r7b.nav.my_projects') }}</a>

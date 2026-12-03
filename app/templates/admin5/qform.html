@@ -237,7 +237,7 @@
         {% for item in group['items'] %}
           <label class="choice-card pick{% if not item.compatible and not item.linked %} dis{% endif %}">
             <input type="radio" name="indicator_id" value="{{ item.question.id }}"{% if (vals.get('indicator_id')|string == item.question.id|string) or item.linked %} checked{% endif %}{% if not item.compatible and not item.linked %} disabled{% endif %}>
-            <span class="grow"><span class="person-mail">{{ item.stage_title }} · Q{{ item.number }}</span><strong>{{ item.label }}</strong><span class="person-mail">{{ t('r7.admin.scale_short', scale=item.scale_label) }}{% if item.reason_code %} · <span class="warn-text">{{ t({'other_type':'r7.admin.reason_other_type','other_scale':'r7.admin.reason_other_scale','other_options':'r7.admin.reason_other_options','same_stage':'r7.admin.reason_same_stage'}.get(item.reason_code, 'error.invalid')) }}</span>{% endif %}</span></span>
+            <span class="grow"><span class="person-mail">{{ item.stage_title }} · Q{{ item.number }}</span><strong>{{ item.label }}</strong><span class="person-mail">{{ t('r7.admin.scale_short', scale=item.scale_label) if item.question.type == 'scale' else t('qtype.' ~ item.question.type) }}{% if item.reason_code %} · <span class="warn-text">{{ t({'other_type':'r7.admin.reason_other_type','other_scale':'r7.admin.reason_other_scale','other_options':'r7.admin.reason_other_options','same_stage':'r7.admin.reason_same_stage'}.get(item.reason_code, 'error.invalid')) }}</span>{% endif %}</span></span>
           </label>
         {% endfor %}
         </div>

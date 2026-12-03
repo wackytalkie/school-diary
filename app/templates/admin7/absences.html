@@ -2,7 +2,7 @@
 {% block title %}{{ t('r7c.admin.absences_title') }}{% endblock %}
 {% block content %}{% include "admin7/_owner_banner.html" %}
 <nav class="crumbs"><a href="/admin/campaigns/{{ project.id }}">{{ project.name.get(lang) or project.name.get('fr') }}</a><span>/</span><span>{{ t('r7c.admin.absences_title') }}</span></nav>
-<div class="page-head stacked"><h1>{{ t('r7c.admin.absences_heading', student=student.label) }}</h1><p class="page-sub">{{ t('r7c.admin.absences_projects', n=project_count) }} <details class="hint-details"><summary>?</summary><p>{{ t(r7key('admin.absences.shared')) }}</p></details></p></div>
+<div class="page-head stacked"><h1>{{ t('r7c.admin.absences_heading', student=student.label) }}</h1><div class="page-sub hint-line">{{ t('r7c.admin.absences_projects', n=project_count) }} <details class="hint-details" name="popup"><summary>?</summary><p>{{ t(r7key('admin.absences.shared')) }}</p></details></div></div>
 {% if errors %}<div class="alert danger">{{ ic.icon('alert') }}<p>{{ t('qform.has_errors') }}</p></div>{% endif %}
 <section class="card settings-section absence-add"><header class="section-head"><h2>{{ t('r7c.admin.absence_add') }}</h2></header>
   <form method="post" class="absence7-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">

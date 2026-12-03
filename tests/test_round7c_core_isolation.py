@@ -15,7 +15,7 @@ from tests.helpers5 import account
 from tests.helpers_user5 import client_for
 
 
-ROUTE_INVENTORY_SHA256 = "32acbfc6205dbc174ec713b4ef1ca34747f17ea36a99a1ef9b3329e12d2b6f2e"
+ROUTE_INVENTORY_SHA256 = "2e3d2f0f2513bac618cd8c67a9d1039b7bafc3f83951f2e72d62018758aace4f"
 
 
 def _route_inventory(app) -> list[str]:
@@ -30,7 +30,7 @@ def test_every_registered_route_has_a_reviewed_round7c_isolation_rule(app):
     isolation rule and the digest are deliberately reviewed together.
     """
     rows = _route_inventory(app)
-    assert len(rows) == 160
+    assert len(rows) == 161
     assert hashlib.sha256("\n".join(rows).encode()).hexdigest() == ROUTE_INVENTORY_SHA256
 
 

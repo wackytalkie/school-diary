@@ -35,7 +35,7 @@
 <section class="card settings-section">
   <header class="section-head">
     <h2>{{ t('r7.admin.invite') }}</h2>
-    <p class="section-sub">{{ t('r7.admin.invite_intro') }} <details class="hint-details"><summary>?</summary><p>{{ t('r7.admin.invite_details', domain=allowed_domain) }}</p></details></p>
+    <div class="section-sub hint-line">{{ t('r7.admin.invite_intro') }} <details class="hint-details" name="popup"><summary>?</summary><p>{{ t('r7.admin.invite_details', domain=allowed_domain) }}</p></details></div>
   </header>
   <form method="post" action="/admin/teachers/invite" class="inline-form invite-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

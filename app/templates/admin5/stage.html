@@ -87,7 +87,7 @@
     {% else %}
     <div class="toggle-row s5-25">
       <div><div class="tr-title" id="rem-title">{{ t('c5a.reminders') }} {% if values.reminders_on %}<span class="badge ok">{{ t('c5a.rem_on') }}</span>{% else %}<span class="badge neutral">{{ t('c5a.rem_off') }}</span>{% endif %}</div>
-      <p class="tr-text" id="rem-text"><span class="periodicity-standard">{{ t('c5a.rem_' ~ values.periodicity)|safe }}</span><span class="periodicity-custom">{{ t('r7c.admin.custom_reminder') }}</span></p></div>
+      <p class="tr-text" id="rem-text">{% if values.periodicity != 'custom' %}<span class="periodicity-standard">{{ t('c5a.rem_' ~ values.periodicity)|safe }}</span>{% endif %}<span class="periodicity-custom">{{ t('r7c.admin.custom_reminder') }}</span></p></div>
       <input type="checkbox" class="switch" role="switch" name="reminders_on" value="1" form="stage-form" aria-labelledby="rem-title" aria-describedby="rem-text"{% if values.reminders_on %} checked{% endif %}>
     </div>
     {% endif %}

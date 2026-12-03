@@ -18,11 +18,12 @@ from urllib.parse import urlencode
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from . import access, anonymity, campaigns as C, fill as F, lists, periods as P, qstore, schedules as S
-from .db import (Campaign, Entry, ListItem, ProjectChartAccess, ProjectMember, Question,
-                 SavedChartView, Stage, User, utcnow)
+from .db import (AccountPref, Campaign, Entry, ListItem, NoLesson, ProjectChartAccess,
+                 ProjectMember, ProjectTeacherSubject, Question, SavedChartView,
+                 ScheduleVersion, Stage, StageRespondent, User, utcnow)
 from .offdays import calendar_for
 from .questions import CHART_TYPES
 from .roles import PARENT, STUDENT, TEACHER, norm
@@ -31,6 +32,14 @@ MAX_SLOTS = 400
 MAX_FILTER_VALUES = 64
 MAX_SAVED_PARAMS = 128
 MAX_VIEW_NAME = 60
+
+# Twelve evenly separated hue families.  CSS ``.c1`` … ``.c12`` uses the
+# same values; keeping the catalogue here makes its size and distinctness
+# testable instead of hiding the data in presentation-only rules.
+SERIES_PALETTE = (
+    # ordered for contrast: neighbours in assignment order differ in hue and lightness
+    "#2F6FDE", "#F08A24", "#1A9E5C", "#D7263D", "#8E5BD9", "#17A2B8", "#E05AA8", "#8C5A3C", "#A3A321", "#5B6472", "#4E2A84", "#F2C12E",
+)
 
 VIEW_AS = ("over_time", "heatmap", "weekday", "ranking", "before_after", "gap")
 COMPARE = ("role", "subject", "teacher", "questionnaire", "moment", "weekday")
@@ -42,6 +51,22 @@ CHART_SCALE = ("lines", "bars")
 CHART_YESNO = ("bars", "lines")
 CHART_CHOICE = ("stacked", "lines")
 ROLES = (TEACHER, PARENT, STUDENT)
+VALID_TYPES_BY_QUESTION = {
+    "scale": VIEW_AS,
+    "yesno": VIEW_AS[:-1],
+    "choice": ("over_time", "weekday"),
+    "checks": ("over_time", "weekday"),
+    "moment": ("over_time", "weekday"),
+    "subject": ("over_time", "weekday"),
+}
+DYNAMICS_SETTING_KEYS = frozenset({
+    "view_as", "va", "compare", "period", "current_period", "step", "measure", "show",
+    "subjects", "subj", "roles", "role", "questionnaires", "q", "authors", "au",
+    "moments", "mo", "weekdays", "wd", "from", "to", "move", "ct", "chart_scale",
+    "chart_yesno", "chart_choice", "band", "count", "answers_count", "small", "y",
+    "y_axis", "opt", "include_optional", "trend", "compl", "completion", "a", "b",
+    "a_from", "a_to", "b_from", "b_to",
+})
 
 
 def _one(qp, *names: str, default: str = "") -> str:
@@ -76,14 +101,16 @@ def _day(raw: str) -> date | None:
         return None
 
 
-def _ids(values: Iterable[str], allowed: set[int] | None = None) -> tuple[int, ...]:
+def _ids(values: Iterable[str], allowed: set[int] | None = None, *,
+         allow_none: bool = False) -> tuple[int, ...]:
+    """Positive ids; with ``allow_none`` also 0, the "No subject"/"No time of day" option."""
     out = []
     for raw in values:
         try:
             value = int(raw)
         except (TypeError, ValueError):
             continue
-        if value > 0 and (allowed is None or value in allowed) and value not in out:
+        if (value > 0 or (allow_none and value == 0)) and (allowed is None or value in allowed) and value not in out:
             out.append(value)
     return tuple(out[:MAX_FILTER_VALUES])
 
@@ -127,6 +154,11 @@ class DynamicsQuery:
     a_to: date | None = None
     b_from: date | None = None
     b_to: date | None = None
+    # Stable immutable representation of URL fields ``type[question_id]``.
+    chart_types: tuple[tuple[int, str], ...] = ()
+
+    def chart_type_for(self, question_id: int) -> str | None:
+        return next((value for qid, value in self.chart_types if qid == question_id), None)
 
     def params(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -157,6 +189,8 @@ class DynamicsQuery:
                 out[key] = value.isoformat()
         if self.move:
             out["move"] = str(self.move)
+        for question_id, chart_type in self.chart_types:
+            out[f"type[{question_id}]"] = chart_type
         return out
 
     def query_string(self, **extra) -> str:
@@ -168,9 +202,9 @@ class DynamicsQuery:
 def parse_query(qp, project: Campaign | None = None) -> DynamicsQuery:
     """Strictly parse the public URL model; unknown values fall back safely."""
     stage_ids = {s.id for s in project.stages} if project else None
-    subjects = _ids(_many(qp, "subjects", "subj"))
+    subjects = _ids(_many(qp, "subjects", "subj"), allow_none=True)
     questionnaires = _ids(_many(qp, "questionnaires", "q", "stage"), stage_ids)
-    moments = _ids(_many(qp, "moments", "mo"))
+    moments = _ids(_many(qp, "moments", "mo"), allow_none=True)
     weekdays = []
     for raw in _many(qp, "weekdays", "wd"):
         try:
@@ -194,6 +228,19 @@ def parse_query(qp, project: Campaign | None = None) -> DynamicsQuery:
               _choice(_one(qp, "current_period"), PERIODS, "all"))
     view_as = _choice(_one(qp, "view_as", "va"), VIEW_AS, "over_time")
     raw_a, raw_b = _one(qp, "a")[:80], _one(qp, "b")[:80]
+    questions = ({q.id: q for q in project_questions(project)} if project is not None else {})
+    chart_types = []
+    keys = qp.keys() if hasattr(qp, "keys") else ()
+    for key in keys:
+        raw_key = str(key)
+        if not (raw_key.startswith("type[") and raw_key.endswith("]") and raw_key[5:-1].isdigit()):
+            continue
+        question_id = int(raw_key[5:-1])
+        question = questions.get(question_id)
+        value = _one(qp, raw_key)
+        if (question is not None and value in VALID_TYPES_BY_QUESTION.get(question.type, ())
+                and question_id not in {qid for qid, _ in chart_types}):
+            chart_types.append((question_id, value))
     if view_as == "before_after" and project is not None:
         ordered = C.ordered_stages(project)
         if not raw_a and ordered:
@@ -218,7 +265,19 @@ def parse_query(qp, project: Campaign | None = None) -> DynamicsQuery:
         a=raw_a, b=raw_b,
         a_from=_day(_one(qp, "a_from")), a_to=_day(_one(qp, "a_to")),
         b_from=_day(_one(qp, "b_from")), b_to=_day(_one(qp, "b_to")),
+        chart_types=tuple(chart_types[:MAX_FILTER_VALUES]),
     )
+
+
+def project_questions(project: Campaign | None) -> list[Question]:
+    """Questions already attached to this session, without a query per stage."""
+    if project is None:
+        return []
+    db = object_session(project)
+    stage_ids = [stage.id for stage in project.stages]
+    if not stage_ids or db is None:
+        return []
+    return list(db.scalars(select(Question).where(Question.stage_id.in_(stage_ids))).all())
 
 
 # ------------------------------------------------------------------ access
@@ -282,6 +341,22 @@ def default_view(db: Session, project_id: int) -> SavedChartView | None:
         SavedChartView.is_default.is_(True)).order_by(SavedChartView.id).limit(1))
 
 
+def query_from_saved_view(qp, project: Campaign, views: Sequence[SavedChartView],
+                          default: SavedChartView | None = None
+                          ) -> tuple[DynamicsQuery, SavedChartView | None, bool]:
+    """Resolve URL state while retaining the loaded view as an editable baseline."""
+    raw_view = qp.get("view")
+    selected = next((view for view in views if str(view.id) == str(raw_view)), None)
+    explicit = (any(key in qp for key in DYNAMICS_SETTING_KEYS)
+                or any(str(key).startswith("type[") for key in qp.keys()))
+    if selected is None and raw_view is None and not explicit:
+        selected = default
+    source = qp if explicit else selected.params if selected is not None else qp
+    query = parse_query(source, project)
+    baseline = parse_query(selected.params, project) if selected is not None else None
+    return query, selected, bool(baseline is not None and query != baseline)
+
+
 def save_view(db: Session, project_id: int, email: str, name: str, params: Mapping[str, Any],
               *, shared: bool = False, is_default: bool = False, admin: bool = False) -> SavedChartView:
     if not has_chart_access(db, project_id, email):
@@ -306,6 +381,19 @@ def save_view(db: Session, project_id: int, email: str, name: str, params: Mappi
     except IntegrityError as exc:
         raise ValueError("name_exists") from exc
     return row
+
+
+def overwrite_view(db: Session, row: SavedChartView, email: str, params: Mapping[str, Any],
+                   *, admin: bool = False) -> None:
+    """Replace a loaded view's complete setup without changing its identity."""
+    if row.shared:
+        if not admin:
+            raise PermissionError("project_admin_required")
+    elif norm(row.owner_email) != norm(email):
+        raise PermissionError("view_forbidden")
+    row.params = dict(list(dict(params).items())[:MAX_SAVED_PARAMS])
+    row.updated_at = utcnow()
+    db.flush()
 
 
 def _view_editable(row: SavedChartView, email: str, admin: bool) -> bool:
@@ -440,8 +528,18 @@ def answer_records(db: Session, project: Campaign, query: DynamicsQuery, tz, lan
     q_by_stage: dict[int, list[Question]] = defaultdict(list)
     for question in questions:
         q_by_stage[question.stage_id].append(question)
-    qdict = {q.id: qstore.to_dict(q, qstore.list_options(db)) for q in questions}
-    entries = list(db.scalars(select(Entry).where(Entry.stage_id.in_(stage_ids))).all()) if stage_ids else []
+    list_options = qstore.list_options(db)
+    qdict = {q.id: qstore.to_dict(q, list_options) for q in questions}
+    entries = list(db.scalars(select(Entry).where(Entry.stage_id.in_(stage_ids))
+                              .options(selectinload(Entry.user), selectinload(Entry.stage))).all()) \
+        if stage_ids else []
+    members = {norm(row.email): row for row in db.scalars(select(ProjectMember).where(
+        ProjectMember.project_id == project.id)).all()}
+    assigned: dict[str, list[int]] = defaultdict(list)
+    for row in db.scalars(select(ProjectTeacherSubject).where(
+            ProjectTeacherSubject.project_id == project.id)
+            .order_by(ProjectTeacherSubject.email, ProjectTeacherSubject.position)).all():
+        assigned[norm(row.email)].append(row.subject_id)
     item_ids: set[int] = set()
     for entry in entries:
         if entry.subject_id:
@@ -451,9 +549,13 @@ def answer_records(db: Session, project: Campaign, query: DynamicsQuery, tz, lan
                 raw = (entry.answers or {}).get(question.key)
                 if isinstance(raw, int) and not isinstance(raw, bool):
                     item_ids.add(raw)
+    item_ids.update(subject_id for values in assigned.values() for subject_id in values)
     items = {x.id: x for x in db.scalars(select(ListItem).where(ListItem.id.in_(item_ids))).all()} if item_ids else {}
     cal = calendar_for(db, project)
     anon_cache = anonymity.AnonCache(db)
+    entry_emails = {norm(entry.user.email) for entry in entries}
+    anon_cache._prefs = {row.email: row for row in db.scalars(select(AccountPref).where(
+        AccountPref.email.in_(entry_emails))).all()} if entry_emails else {}
     out: list[AnswerRecord] = []
     for entry in entries:
         stage = entry.stage
@@ -462,16 +564,23 @@ def answer_records(db: Session, project: Campaign, query: DynamicsQuery, tz, lan
         day = entry.observed_on or F.entry_day(entry, tz)
         if stage.periodicity == P.ONCE and stage.start_date is not None:
             day = stage.start_date
-        member = access.membership(db, project.id, entry.user.email)
+        member = members.get(norm(entry.user.email))
         role = _role(entry, member)
         if viewer_role == TEACHER and role == STUDENT:
             continue                         # teachers never see self-assessment
         sqs = q_by_stage.get(stage.id, ())
-        subject_id, explicit = answer_subject(db, entry, role, sqs, project.id)
-        subject_label = _label(items.get(subject_id) or db.get(ListItem, subject_id), lang) \
+        if stage.periodicity == S.CUSTOM and entry.subject_id:
+            subject_id, explicit = entry.subject_id, True
+        elif (explicit_id := _explicit_list_answer(entry, sqs, "subject")) is not None:
+            subject_id, explicit = explicit_id, True
+        elif role == TEACHER and len(assigned.get(norm(entry.user.email), ())) == 1:
+            subject_id, explicit = assigned[norm(entry.user.email)][0], False
+        else:
+            subject_id, explicit = None, False
+        subject_label = _label(items.get(subject_id), lang) \
             if subject_id else t("r7d.no_subject")
         moment_id = _explicit_list_answer(entry, sqs, "moment")
-        moment_label = _label(items.get(moment_id) or db.get(ListItem, moment_id), lang) \
+        moment_label = _label(items.get(moment_id), lang) \
             if moment_id else t("r7d.no_moment")
         author = anonymity.author_display(
             db, entry, anonymity.ADMIN_VIEW if viewer_is_admin else anonymity.READER_VIEW,
@@ -517,11 +626,11 @@ def _filter_records(records: list[AnswerRecord], q: DynamicsQuery) -> list[Answe
     authors, moments, weekdays = set(q.authors), set(q.moments), set(q.weekdays)
     return [r for r in records
             if (q.compare != "teacher" or r.role == TEACHER)
-            if (not subjects or r.subject_id in subjects)
+            if (not subjects or (r.subject_id or 0) in subjects)
             and (not roles or r.role in roles)
             and (not stages or r.stage_id in stages)
             and (not authors or r.author_key in authors)
-            and (not moments or r.moment_id in moments)
+            and (not moments or (r.moment_id or 0) in moments)
             and (not weekdays or r.weekday in weekdays)]
 
 
@@ -551,8 +660,14 @@ def filter_options(records: Sequence[AnswerRecord], project: Campaign, lang: str
         "en": ("morning", "afternoon", "evening"),
     }.get(lang, ("morning", "afternoon", "evening"))
     moment_order = {label.casefold(): index for index, label in enumerate(order_words)}
-    moments = [row for row in moments if row["label"].casefold() in moment_order]
-    moments.sort(key=lambda row: moment_order[row["label"].casefold()])
+    # Every time-of-day value present in the data is offered (known parts of the day first):
+    # an option missing from the list would be silently dropped by the form's default submit.
+    for row in moments:
+        if not row["label"]:
+            row["label"] = t("r7d.no_moment") if t else "No time of day"
+    moments.sort(key=lambda row: (row["value"] == 0,
+                                  moment_order.get(row["label"].casefold(), len(moment_order)),
+                                  row["label"].casefold()))
     return {
         "subjects": unique(lambda r: r.subject_id or 0, lambda r: r.subject_label),
         "roles": unique(lambda r: r.role, lambda r: t(f"r7d.{r.role}") if t else r.role.title()),
@@ -748,25 +863,100 @@ def _moving_average(values: Sequence[float | None]) -> list[float | None]:
 
 
 def _series_colour(key: str, fallback: int) -> int:
-    """Keep every semantic series on one of the seven stable catalog colours."""
+    """Return a stable fallback colour for a semantic series.
+
+    Full page rendering subsequently resolves collisions with
+    :func:`_assign_page_colours`; this pure fallback keeps standalone chart
+    helpers deterministic too.
+    """
+    # Choice questions use the option as their colour identity.  The same
+    # answer (for example "Calm") must therefore keep its colour when the
+    # compared entity changes from Parents to Student.  Other question kinds
+    # keep the compared entity as their identity.
+    colour_key = _colour_identity(key)
     return {f"role:{TEACHER}": 1, f"role:{PARENT}": 3,
             f"role:{STUDENT}": 5}.get(
-                key, int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:2], "big") % 7 + 1)
+                colour_key,
+                int.from_bytes(hashlib.sha256(colour_key.encode("utf-8")).digest()[:2], "big")
+                % len(SERIES_PALETTE) + 1)
+
+
+def _colour_identity(key: str) -> str:
+    """The entity whose colour must stay stable across the whole page."""
+    if key in ROLES:
+        return f"role:{key}"
+    return key.split("|", 1)[1] if "|" in key else key
+
+
+def _assign_page_colours(charts: Sequence[dict[str, Any]]) -> dict[str, int]:
+    """Colour semantic identities consistently without chart-local clashes.
+
+    Identities that occur together form a small graph.  A deterministic
+    greedy colouring makes every such pair different (up to the 12-colour
+    catalogue), while the same identity retains one colour in every chart.
+    """
+    neighbours: dict[str, set[str]] = defaultdict(set)
+    for chart in charts:
+        identities = list(dict.fromkeys(
+            _colour_identity(str(item.get("key") or item.get("name") or ""))
+            for item in chart.get("series", ())
+        ))
+        for identity in identities:
+            neighbours.setdefault(identity, set()).update(x for x in identities if x != identity)
+    ordered = sorted(neighbours, key=lambda key: (
+        -len(neighbours[key]), hashlib.sha256(key.encode("utf-8")).hexdigest(), key))
+    assigned: dict[str, int] = {}
+    for identity in ordered:
+        occupied = {assigned[key] for key in neighbours[identity] if key in assigned}
+        assigned[identity] = next((colour for colour in range(1, len(SERIES_PALETTE) + 1)
+                                   if colour not in occupied),
+                                  _series_colour(identity, 1))
+    for chart in charts:
+        by_key = {}
+        by_name = {}
+        for item in chart.get("series", ()):
+            identity = _colour_identity(str(item.get("key") or item.get("name") or ""))
+            item["colour"] = assigned.get(identity, _series_colour(identity, 1))
+            by_key[item.get("key")] = item["colour"]
+            by_name[item.get("name")] = item["colour"]
+        for bar in chart.get("bars", ()):
+            bar["colour"] = by_key.get(bar.get("key"), by_name.get(bar.get("series"), bar.get("colour", 1)))
+        for row in chart.get("rows", ()):
+            if row.get("key") in by_key:
+                row["colour"] = by_key[row["key"]]
+    return assigned
+
+
+def _assign_local_colours(series: Sequence[dict[str, Any]]) -> None:
+    """Give distinct semantic identities distinct colours in one chart."""
+    identities = list(dict.fromkeys(
+        _colour_identity(str(item.get("key") or item.get("name") or "")) for item in series))
+    colours = {identity: index % len(SERIES_PALETTE) + 1
+               for index, identity in enumerate(identities)}
+    for item in series:
+        identity = _colour_identity(str(item.get("key") or item.get("name") or ""))
+        item["colour"] = colours[identity]
 
 
 def _label_offsets(series: list[dict], y_min: float, y_max: float) -> None:
-    """Assign small SVG offsets so end labels never sit on top of each other."""
+    """Offset or suppress colliding end labels at the same x position."""
     span = max(.1, y_max - y_min)
-    placed: list[float] = []
-    for item in sorted((x for x in series if x.get("last")),
-                       key=lambda x: x["last"]["value"], reverse=True):
-        y = 210 - (item["last"]["value"] - y_min) * 170 / span
-        shifted = y
-        while any(abs(shifted - old) < 14 for old in placed):
-            shifted += 14
-        shifted = min(218, shifted)
-        item["last"]["label_dy"] = round(shifted - y, 2)
-        placed.append(shifted)
+    by_slot: dict[int, list[dict]] = defaultdict(list)
+    for item in series:
+        if item.get("last"):
+            by_slot[item["last"]["slot"]].append(item)
+    for items in by_slot.values():
+        placed: list[float] = []
+        for item in sorted(items, key=lambda x: x["last"]["value"], reverse=True):
+            point = item["last"]
+            y = 220 - (point["value"] - y_min) * 180 / span - 7
+            picked = next((y + offset for offset in (0, -18, 18, -36, 36, -54, 54)
+                           if 44 <= y + offset <= 218
+                           and all(abs(y + offset - old) >= 16 for old in placed)), None)
+            point["show_label"] = picked is not None
+            point["label_dy"] = round((picked - y) if picked is not None else 0, 2)
+            if picked is not None:
+                placed.append(picked)
 
 
 def _segments(points: list[dict], slots: Sequence[Slot], dotted_series: bool = False) -> list[dict]:
@@ -788,6 +978,9 @@ def _kpi(records: Sequence[AnswerRecord], previous: Sequence[AnswerRecord], comp
         [x for r in previous if (x := _numeric(r)) is not None]
     now, before = _metric(vals, "average"), _metric(old, "average")
     change = None if now is None or before is None else now - before
+    if change is not None:
+        # sign and arrow follow the displayed (rounded) value: never "↓ -0"
+        change = float(Decimal(str(change)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) or 0.0
     done, due = completion
     return [
         {"label": t("r7d.kpi_average_all" if all_period else "r7d.kpi_average_now"), "value": _fmt_num(now, lang),
@@ -829,9 +1022,17 @@ def _view_kpis(chart: dict, latest: Sequence[AnswerRecord], previous: Sequence[A
         for bar in chart["bars"]:
             by_day[bar["weekday"]].append(bar["value"])
         means = {day: sum(values) / len(values) for day, values in by_day.items() if values}
-        low, high = min(means, key=means.get), max(means, key=means.get)
-        items[0].update(label=t("r7e.lowest_day"), value=t(f"weekday.{low}")[:3])
-        items[1].update(label=t("r7e.highest_day"), value=t(f"weekday.{high}")[:3], tone="")
+        if len(means) < 2:
+            items[0].update(label=t("r7e.lowest_day"), value="—",
+                            caption=t("r7e.need_two_weekdays"))
+            items[1].update(label=t("r7e.highest_day"), value="—", tone="",
+                            caption=t("r7e.need_two_weekdays"))
+        else:
+            low, high = min(means, key=means.get), max(means, key=means.get)
+            items[0].update(label=t("r7e.lowest_day"), value=t(f"weekday.{low}")[:3],
+                            caption=t("r7e.lowest_day_caption"))
+            items[1].update(label=t("r7e.highest_day"), value=t(f"weekday.{high}")[:3], tone="",
+                            caption=t("r7e.highest_day_caption"))
     elif chart.get("kind") == "before_after":
         bvals = [row["b"] for row in chart["rows"] if row["b"] is not None]
         diffs = [row["difference"] for row in chart["rows"] if row["difference"] is not None]
@@ -867,72 +1068,171 @@ def _optional_bands(slots: Sequence[Slot]) -> list[dict]:
     return bands
 
 
+def _indicator_key(question: Question) -> str:
+    return f"i:{question.indicator_id}" if question.indicator_id else f"q:{question.id}"
+
+
 def _questionnaire_bands(project: Campaign, slots: Sequence[Slot], window: Window,
-                         lang: str) -> list[dict]:
+                         lang: str, stage_ids: set[int] | None = None) -> list[dict]:
+    """Questionnaire segments relevant to one chart, capped at two lanes."""
     out = []
     for stage in C.ordered_stages(project):
+        if stage_ids is not None and stage.id not in stage_ids:
+            continue
         dates = C.stage_dates(stage)
         if dates.start > window.end or (dates.end or window.end) < window.start:
             continue
         start = max(dates.start, window.start)
         once = stage.periodicity == P.ONCE
         end = start if once else min(dates.end or window.end, window.end)
-        out.append({"number": stage.position,
-                    "label": C.stage_title(stage, lang).removeprefix(f"{stage.position}. "),
+        label = C.stage_title(stage, lang).removeprefix(f"{stage.position}. ")
+        date_label = (f"{dates.start.strftime('%d.%m.%Y')}–"
+                      f"{(dates.end or dates.start).strftime('%d.%m.%Y')}")
+        out.append({"label": label,
+                    "display_label": label if len(label) <= 15 else label[:14].rstrip() + "…",
+                    "date_label": date_label, "title": f"{label} · {date_label}",
+                    "colour": len(out) % len(SERIES_PALETTE) + 1,
                     "start": start, "end": end, "start_slot": _slot_index(slots, start),
                     "end_slot": _slot_index(slots, end), "once": once})
+    lane_ends: list[int] = []
+    for band in sorted(out, key=lambda item: (item["start_slot"] is None,
+                                               item["start_slot"] or 0,
+                                               item["end_slot"] or 0)):
+        start_slot = band["start_slot"] if band["start_slot"] is not None else 0
+        end_slot = band["end_slot"] if band["end_slot"] is not None else start_slot
+        lane = next((index for index, occupied_to in enumerate(lane_ends[:2])
+                     if occupied_to < start_slot), min(len(lane_ends), 1))
+        if lane == len(lane_ends):
+            lane_ends.append(end_slot)
+        else:
+            lane_ends[lane] = max(lane_ends[lane], end_slot)
+        band["lane"] = lane
+        band["strip_y"] = 14 + lane * 23
     return out
+
+
+@dataclass(frozen=True)
+class CompletionUnit:
+    stage_id: int
+    role: str
+    subject_id: int | None
+    done: int
+    due: int
+    day: date | None = None
+    end_day: date | None = None
+
+
+def completion_units(db: Session, project: Campaign, window: Window, tz,
+                     today: date | None = None) -> list[CompletionUnit]:
+    """Build one bulk completion snapshot for all charts in a request.
+
+    The old implementation asked the schedule service about every day of
+    every participant once per chart.  On the demo project that was thousands
+    of tiny ``no_lesson``/entry queries.  This snapshot loads the same source
+    rows in bounded queries and performs the date arithmetic in memory.
+    """
+    today = today or date.today()
+    end = min(window.end, today)
+    stages = [stage for stage in project.stages if stage.start_date
+              and stage.start_date <= window.end
+              and (not stage.end_date or stage.end_date >= window.start)]
+    if not stages or end < window.start:
+        return []
+    stage_ids = {stage.id for stage in stages}
+    members = {norm(row.email): row for row in db.scalars(select(ProjectMember).where(
+        ProjectMember.project_id == project.id)).all()}
+    respondent_rows = list(db.scalars(select(StageRespondent).where(
+        StageRespondent.stage_id.in_(stage_ids))).all())
+    respondents: dict[int, set[str]] = defaultdict(set)
+    for row in respondent_rows:
+        respondents[row.stage_id].add(norm(row.email))
+    emails = {email for values in respondents.values() for email in values}
+    users = {norm(row.email): row for row in db.scalars(select(User).where(
+        func.lower(User.email).in_(emails))).all()} if emails else {}
+    entries = list(db.scalars(select(Entry).where(Entry.stage_id.in_(stage_ids))).all())
+    filled = {(entry.stage_id, entry.user_id, entry.period_key) for entry in entries}
+    assigned = {(norm(row.email), row.subject_id) for row in db.scalars(
+        select(ProjectTeacherSubject).where(ProjectTeacherSubject.project_id == project.id)).all()}
+    custom_ids = {stage.id for stage in stages if stage.periodicity == S.CUSTOM}
+    versions = list(db.scalars(select(ScheduleVersion).where(
+        ScheduleVersion.stage_id.in_(custom_ids)).order_by(
+            ScheduleVersion.stage_id, ScheduleVersion.email, ScheduleVersion.subject_id,
+            ScheduleVersion.effective_from)).all()) if custom_ids else []
+    by_row: dict[tuple[int, str, int | None], list[ScheduleVersion]] = defaultdict(list)
+    for version in versions:
+        email = norm(version.email)
+        if email in respondents.get(version.stage_id, ()) and (
+                version.subject_id is None or (email, version.subject_id) in assigned):
+            by_row[(version.stage_id, email, version.subject_id)].append(version)
+    no_lessons = {(row.stage_id, norm(row.email), row.subject_id, row.day) for row in db.scalars(
+        select(NoLesson).where(NoLesson.stage_id.in_(custom_ids),
+                               NoLesson.day >= window.start, NoLesson.day <= end)).all()} \
+        if custom_ids else set()
+    cal = calendar_for(db, project)
+    totals: dict[tuple[int, str, int | None, date, date], list[int]] = defaultdict(lambda: [0, 0])
+    for stage in stages:
+        if stage.periodicity == S.CUSTOM:
+            lo, hi = max(window.start, stage.start_date), min(end, stage.end_date or end)
+            for (stage_id, email, subject_id), row_versions in by_row.items():
+                if stage_id != stage.id or email not in users:
+                    continue
+                member = members.get(email)
+                role = member.role if member is not None else TEACHER
+                active_index = 0
+                day = lo
+                while day <= hi:
+                    while (active_index + 1 < len(row_versions)
+                           and row_versions[active_index + 1].effective_from <= day):
+                        active_index += 1
+                    version = row_versions[active_index]
+                    expected = (version.effective_from <= day and day.weekday() in version.weekdays
+                                and day.weekday() < 5 and not cal.day_off(day, school_days_only=True))
+                    if expected and (stage.id, email, subject_id, day) not in no_lessons:
+                        key = (stage.id, role, subject_id, day, day)
+                        totals[key][1] += 1
+                        totals[key][0] += int((stage.id, users[email].id,
+                                              S.period_key(day, subject_id)) in filled)
+                    day += timedelta(days=1)
+            continue
+        sd = C.stage_dates(stage)
+        for period, optional, cancelled in F.period_flags(db, sd, end, tz, cal):
+            if period.end < window.start or period.start > window.end or optional:
+                continue
+            for email in respondents.get(stage.id, ()):
+                user, member = users.get(email), members.get(email)
+                if user is None:
+                    continue
+                has = (stage.id, user.id, period.key) in filled
+                if cancelled and not has:
+                    continue
+                key = (stage.id, member.role if member is not None else TEACHER, None,
+                       max(period.start, window.start), min(period.end, window.end))
+                totals[key][1] += 1
+                totals[key][0] += int(has)
+    return [CompletionUnit(stage_id, role, subject_id, values[0], values[1], day, end_day)
+            for (stage_id, role, subject_id, day, end_day), values in totals.items()]
+
+
+def completion_total(units: Sequence[CompletionUnit], *, stage_ids: set[int] | None = None,
+                     roles: set[str] | None = None,
+                     subject_ids: set[int] | None = None,
+                     date_from: date | None = None,
+                     date_to: date | None = None) -> tuple[int, int]:
+    picked = [unit for unit in units
+              if (stage_ids is None or unit.stage_id in stage_ids)
+              and (roles is None or unit.role in roles)
+              and (subject_ids is None or unit.subject_id is None or unit.subject_id in subject_ids)
+              and (date_from is None or unit.day is None or (unit.end_day or unit.day) >= date_from)
+              and (date_to is None or unit.day is None or unit.day <= date_to)]
+    return sum(unit.done for unit in picked), sum(unit.due for unit in picked)
 
 
 def completion_for_window(db: Session, project: Campaign, window: Window, tz,
                           today: date | None = None, *, stage_ids: set[int] | None = None,
                           roles: set[str] | None = None,
                           subject_ids: set[int] | None = None) -> tuple[int, int]:
-    """Filled/expected units from participants' real, versioned schedules.
-
-    Unlike the former chart-record Cartesian estimate, this includes people
-    who have not answered and respects custom weekdays, no-lesson rows,
-    ordinary optional periods, holidays, and student absences.
-    """
-    today = today or date.today()
-    done = due = 0
-    for stage in project.stages:
-        if stage_ids is not None and stage.id not in stage_ids:
-            continue
-        if not stage.start_date or stage.start_date > window.end or (stage.end_date and stage.end_date < window.start):
-            continue
-        if stage.periodicity == S.CUSTOM:
-            for email, subject_id in S.participant_rows(db, stage):
-                member = access.membership(db, project.id, email)
-                if roles and (member is None or member.role not in roles):
-                    continue
-                if subject_ids and subject_id not in subject_ids:
-                    continue
-                expected = S.expected_days(db, stage, email, window.start, min(window.end, today), subject_id)
-                for item in expected:
-                    if S.no_lesson_for(db, item) is None:
-                        due += 1
-                        done += int(S.entry_for(db, item) is not None)
-            continue
-        sd = C.stage_dates(stage)
-        users = F.respondent_users(db, [r.email for r in stage.respondents])
-        entries = {(e.user_id, e.period_key) for e in db.scalars(select(Entry).where(Entry.stage_id == stage.id)).all()}
-        cal = calendar_for(db, project)
-        for period, optional, cancelled in F.period_flags(db, sd, min(window.end, today), tz, cal):
-            if period.end < window.start or period.start > window.end or optional:
-                continue
-            for email in users:
-                member = access.membership(db, project.id, email)
-                if roles and (member is None or member.role not in roles):
-                    continue
-                user = users[email]
-                if user is None:
-                    continue
-                has = (user.id, period.key) in entries
-                if not cancelled or has:
-                    due += 1
-                    done += int(has)
-    return done, due
+    return completion_total(completion_units(db, project, window, tz, today),
+                            stage_ids=stage_ids, roles=roles, subject_ids=subject_ids)
 
 
 def completion_for_records(records: Sequence[AnswerRecord], slots: Sequence[Slot],
@@ -984,42 +1284,74 @@ def previous_school_window(db: Session, project: Campaign, window: Window) -> tu
 
 
 def build_charts(db: Session, project: Campaign, query: DynamicsQuery, records: list[AnswerRecord],
-                 today: date, tz, lang: str, t) -> dict[str, Any]:
+                 today: date, tz, lang: str, t, *, allow_gap: bool = True) -> dict[str, Any]:
     window = resolve_window(project, query, today)
     all_records = records
     current = [r for r in all_records if window.start <= r.day <= window.end]
     previous = _previous_records(all_records, window)
     slots = slots_for(db, project, window, lang, t, today)
-    completion = completion_for_window(db, project, window, tz, today)
+    completion_snapshot = completion_units(db, project, window, tz, today)
+    completion = completion_total(completion_snapshot)
     groups: dict[str, list[AnswerRecord]] = defaultdict(list)
     for record in current:
         groups[record.indicator_key].append(record)
-    if query.view_as == "gap":
-        eligible = [r for values in groups.values()
-                    if any(x.role == STUDENT for x in values)
-                    and any(x.role in (TEACHER, PARENT) for x in values) for r in values]
-        groups = {"gap": eligible} if eligible else {}
+    stage_by_id = {stage.id: stage for stage in project.stages}
+    source_stage_ids: dict[str, set[int]] = defaultdict(set)
+    for question in project_questions(project):
+        if question.stage_id in stage_by_id:
+            source_stage_ids[_indicator_key(question)].add(question.stage_id)
     charts = []
-    for gi, (_indicator, rows) in enumerate(groups.items(), 1):
+    for gi, (indicator, rows) in enumerate(groups.items(), 1):
         title, kind = rows[0].title, rows[0].kind
-        if query.view_as == "gap":
+        question_id = rows[0].question_id
+        valid_types = VALID_TYPES_BY_QUESTION.get(kind, ("over_time",))
+        if not allow_gap:
+            valid_types = tuple(value for value in valid_types if value != "gap")
+        relevant_stage_ids = source_stage_ids.get(indicator) or {row.stage_id for row in rows}
+        if query.questionnaires:
+            relevant_stage_ids &= set(query.questionnaires)
+        source_stages = [stage_by_id[stage_id] for stage_id in relevant_stage_ids
+                         if stage_id in stage_by_id]
+        snapshot = bool(source_stages and
+                        all(stage.periodicity == P.ONCE for stage in source_stages))
+        override = query.chart_type_for(question_id)
+        chart_view = ("snapshot" if snapshot else
+                      override or (query.view_as if query.view_as in valid_types else "over_time"))
+        if chart_view == "gap" and not (any(x.role == STUDENT for x in rows)
+                                        and any(x.role in (TEACHER, PARENT) for x in rows)):
+            chart_view = "over_time"
+        if snapshot:
+            chart = _snapshot_chart(rows, query, title, kind, lang, t)
+        elif chart_view == "gap":
             chart = _gap_chart(rows, t)
-        elif query.view_as == "heatmap":
+        elif chart_view == "heatmap":
             chart = _heatmap_chart(rows, slots, query, title, lang, t)
-        elif query.view_as == "weekday":
+        elif chart_view == "weekday":
             chart = _weekday_chart(rows, query, title, lang, t)
-        elif query.view_as == "ranking":
+        elif chart_view == "ranking":
             school_weeks = previous_school_week_starts(db, project, window)
             old_rows = [r for r in all_records if r.indicator_key == rows[0].indicator_key
                         and r.day - timedelta(days=r.day.weekday()) in school_weeks]
             chart = _ranking_chart(rows, old_rows, query, title, lang, t)
-        elif query.view_as == "before_after":
+        elif chart_view == "before_after":
             chart = _before_after_chart(project, all_records, rows[0].indicator_key,
                                         query, title, lang, t, db=db, today=today)
         else:
             chart = _time_chart(rows, slots, query, title, kind, lang, t)
-        chart["id"] = f"dyn-{gi}"
+        chart["id"] = f"dyn-q{question_id}"
+        chart["question_id"] = question_id
+        chart["selected_type"] = chart_view
+        chart["valid_types"] = () if snapshot else valid_types
+        chart["type_links"] = [{"value": value, "label": t(f"dyn.view.{value}"),
+                                "query": query.query_string(**{f"type[{question_id}]": value})}
+                               for value in (() if snapshot else valid_types)]
+        chart["type_form_params"] = [
+            {"name": name, "values": value if isinstance(value, list) else [value]}
+            for name, value in query.params().items()
+            if name != f"type[{question_id}]"
+        ]
         chart["optional_bands"] = _optional_bands(slots)
+        chart["snapshot"] = snapshot
         chart["range_label"] = window.label
         chart["previous_range_label"] = f"{window.previous_start.strftime('%d.%m.%Y')}–{window.previous_end.strftime('%d.%m.%Y')}"
         occupied = sorted({idx for row in rows if (idx := _slot_index(slots, row.day)) is not None})
@@ -1031,15 +1363,14 @@ def build_charts(db: Session, project: Campaign, query: DynamicsQuery, records: 
             kpi_previous = [row for row in rows if previous_slot.start <= row.day <= previous_slot.end]
         else:
             kpi_previous = previous
-        previous_indicator = (kpi_previous if query.view_as == "gap" else
+        previous_indicator = (kpi_previous if chart_view == "gap" else
                               [r for r in kpi_previous if r.indicator_key == rows[0].indicator_key])
         completion_scope = {
             "stage_ids": {row.stage_id for row in rows},
             "roles": set(query.roles) or None,
             "subject_ids": set(query.subjects) or None,
         }
-        chart_completion = completion_for_window(
-            db, project, window, tz, today, **completion_scope)
+        chart_completion = completion_total(completion_snapshot, **completion_scope)
         current_caption = latest_slot.label if latest_slot else ""
         previous_caption = previous_slot.label if query.period == "all" and len(occupied) > 1 else ""
         if window.step == "week" and current_caption:
@@ -1051,26 +1382,231 @@ def build_charts(db: Session, project: Campaign, query: DynamicsQuery, records: 
         chart["kpi"] = _view_kpis(chart, latest, previous_indicator, chart_completion, window,
                                   lang, False, t, rows,
                                   current_caption, previous_caption)
-        chart["questionnaire_bands"] = _questionnaire_bands(project, slots, window, lang)
-        if query.completion and query.view_as == "over_time":
+        sources = _questionnaire_bands(project, slots, window, lang, relevant_stage_ids)
+        chart["questionnaire_sources"] = sources
+        chart["source_caption"] = sources[0] if len(sources) == 1 else None
+        chart["questionnaire_bands"] = sources if len(sources) > 1 and not snapshot else []
+        chart["questionnaire_band_height"] = (
+            61 if any(band["lane"] for band in chart["questionnaire_bands"]) else
+            38 if chart["questionnaire_bands"] else 0)
+        if query.completion and chart_view == "over_time":
             chart["completion_series"] = [
                 {"period": slot.label, "done": done, "expected": due,
                  "optional": slot.optional, "future": slot.future,
                  "value": (round(100 * done / due)
                            if due and not slot.future and not slot.optional else None)}
                 for slot in slots
-                for done, due in [completion_for_window(
-                    db, project, Window(slot.start, slot.end, slot.start, slot.end, window.step, slot.label),
-                    tz, today, **completion_scope)]]
+                for done, due in [completion_total(
+                    completion_snapshot, date_from=slot.start, date_to=slot.end,
+                    **completion_scope)]
+            ]
         chart["holiday_notes"] = [
             {"period": slot.label, "weeks": slot.holiday_weeks} for slot in slots
             if slot.holiday_weeks and window.step in ("month", "questionnaire")]
+        chart["empty"] = not chart_has_data(chart)
+        annotate_chart_series(chart, t)
         charts.append(chart)
+    charts.sort(key=lambda chart: chart["snapshot"])
+    _assign_page_colours(charts)
     optional = [{"start": s.start, "end": s.end, "kind": s.optional,
                  "label": s.optional_label} for s in slots if s.optional]
     return {"query": query, "window": window, "slots": slots, "charts": charts,
+            "timeline_charts": [chart for chart in charts if not chart["snapshot"]],
+            "snapshot_charts": [chart for chart in charts if chart["snapshot"]],
             "completion": completion, "optional": optional, "optional_bands": _optional_bands(slots),
             "truncated": len(slots) >= MAX_SLOTS}
+
+
+def chart_has_data(chart: Mapping[str, Any]) -> bool:
+    kind = chart.get("kind")
+    if kind == "snapshot":
+        return bool(chart.get("series"))
+    if kind in ("lines", "bars", "stacked"):
+        return any(series.get("points") for series in chart.get("series", ()))
+    if kind == "spread":
+        return bool(chart.get("spread"))
+    if kind == "heatmap":
+        return any(cell.get("value") is not None for cell in chart.get("cells", ()))
+    if kind == "weekday":
+        return bool(chart.get("bars"))
+    if kind == "ranking":
+        return bool(chart.get("rows"))
+    if kind == "before_after":
+        return any(row.get("a") is not None or row.get("b") is not None for row in chart.get("rows", ()))
+    if kind == "gap":
+        return any(any(value is not None for value in row.get("values", {}).values())
+                   for row in chart.get("rows", ()))
+    return False
+
+
+def annotate_chart_series(chart: dict[str, Any], t=None) -> None:
+    """Attach stable classes and grouped legend rows used by CSS-only toggles."""
+    kind = chart.get("kind")
+    if kind == "heatmap":
+        series = [{"key": row["key"], "name": row["name"],
+                   "colour": _series_colour(row["key"], index)}
+                  for index, row in enumerate(chart.get("rows", ()), 1)]
+    elif kind == "ranking":
+        series = [{"key": row["key"], "name": row["name"],
+                   "colour": _series_colour(row["key"], index)}
+                  for index, row in enumerate(chart.get("rows", ()), 1)]
+    elif kind == "before_after":
+        series = [{"key": row["key"], "name": row["name"],
+                   "colour": _series_colour(row["key"], index)}
+                  for index, row in enumerate(chart.get("rows", ()), 1)]
+    elif kind == "gap":
+        candidates = [
+            {"key": STUDENT, "name": t("r7d.student") if t else "Student",
+             "colour": _series_colour(f"role:{STUDENT}", 1), "marker": "square"},
+            {"key": TEACHER, "name": t("r7d.teachers") if t else "Teachers",
+             "colour": _series_colour(f"role:{TEACHER}", 2), "marker": "circle"},
+            {"key": PARENT, "name": t("r7d.parents") if t else "Parents",
+             "colour": _series_colour(f"role:{PARENT}", 3), "marker": "triangle"},
+        ]
+        series = [item for item in candidates if any(
+            row.get("values", {}).get(item["key"]) is not None for row in chart.get("rows", ()))]
+    else:
+        series = list(chart.get("series") or [])
+    _assign_local_colours(series)
+    by_key = {}
+    groups: list[dict[str, Any]] = []
+    for index, item in enumerate(series, 1):
+        item["css_index"] = index
+        item["css_class"] = f"s{index}"
+        by_key[item.get("key")] = item
+        name = str(item.get("name") or "")
+        if "|" in str(item.get("key") or "") and " · " in name:
+            group_name, option = name.rsplit(" · ", 1)
+        else:
+            group_name, option = name, ""
+        group = next((row for row in groups if row["name"] == group_name), None)
+        if group is None:
+            group = {"name": group_name, "series": []}
+            groups.append(group)
+        item["chip_label"] = option or name
+        group["series"].append(item)
+    chart["series"] = series
+    grouped = any(len(group["series"]) > 1 or
+                  (group["series"] and group["series"][0]["chip_label"] != group["name"])
+                  for group in groups)
+    if len(series) <= 4:
+        for item in series:
+            item["chip_label"] = item["name"]
+        grouped = False
+    if not grouped:
+        groups = [{"name": "", "series": series}]
+    # Pack the actual legend blocks into estimated 900 px rendered lines.
+    # Groups share lines and a very wide group can continue on the next line;
+    # this mirrors wrapping chips rather than counting logical groups.
+    lines: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    used = 0
+    for group in groups:
+        remaining = list(group["series"])
+        header_width = len(group["name"]) * 7 + 32 if group["name"] else 8
+        total_width = header_width + sum(
+            47 + len(str(item["chip_label"])) * 7 for item in remaining)
+        if current and total_width <= 900 and used + total_width > 900:
+            lines.append(current)
+            current, used = [], 0
+        while remaining:
+            fragment: list[dict[str, Any]] = []
+            fragment_width = header_width
+            while remaining:
+                chip_width = 47 + len(str(remaining[0]["chip_label"])) * 7
+                if fragment and used + fragment_width + chip_width > 900:
+                    break
+                if not fragment and current and used + fragment_width + chip_width > 900:
+                    lines.append(current)
+                    current, used = [], 0
+                fragment.append(remaining.pop(0))
+                fragment_width += chip_width
+            current.append({"name": group["name"], "series": fragment})
+            used += fragment_width
+            if remaining:
+                lines.append(current)
+                current, used = [], 0
+    if current:
+        lines.append(current)
+    preview_lines = lines[:2]
+    more_lines = lines[2:]
+    preview_groups = [group for line in preview_lines for group in line]
+    more_groups = [group for line in more_lines for group in line]
+    chart["legend_groups"] = groups
+    chart["legend_preview_groups"] = preview_groups
+    chart["legend_more_groups"] = more_groups
+    chart["legend_collapsed"] = bool(more_groups)
+    chart["legend_preview_lines"] = preview_lines
+    chart["legend_more_lines"] = more_lines
+    chart["legend_hidden_count"] = sum(len(group["series"]) for group in more_groups)
+    chart["legend_flat"] = not grouped
+    if kind == "heatmap":
+        for row in chart.get("rows", ()):
+            row["css_class"] = by_key[row["key"]]["css_class"]
+        for cell in chart.get("cells", ()):
+            cell["css_class"] = by_key[cell["row"]]["css_class"]
+    elif kind == "weekday":
+        by_name = {item["name"]: item for item in series}
+        for bar in chart.get("bars", ()):
+            bar["css_class"] = by_name[bar["series"]]["css_class"]
+    elif kind in ("ranking", "before_after"):
+        for row in chart.get("rows", ()):
+            row["css_class"] = by_key[row["key"]]["css_class"]
+            row["colour"] = by_key[row["key"]]["colour"]
+
+
+def _snapshot_chart(rows: Sequence[AnswerRecord], q: DynamicsQuery,
+                    title: str, kind: str, lang: str, t=None) -> dict:
+    """Compact, axis-free summary for indicators found only in ONCE stages."""
+    buckets: dict[str, list[float]] = defaultdict(list)
+    labels: dict[str, str] = {}
+    dates: dict[str, set[date]] = defaultdict(set)
+    option_kind = kind in ("choice", "checks", "moment", "subject")
+    options = sorted({str(option) for row in rows for option in
+                      (set(row.option_labels) or
+                       {str(x) for x in (row.value if isinstance(row.value, list) else [row.value])
+                        if x not in (None, "")})}) if option_kind else []
+    for row in rows:
+        key, label = _series_key(row, q.compare, t)
+        value = _numeric(row)
+        if value is not None:
+            labels[key] = label
+            buckets[key].append(value)
+            dates[key].add(row.day)
+            continue
+        if not option_kind:
+            continue
+        picked = {str(x) for x in (row.value if isinstance(row.value, list) else [row.value])}
+        for option in options:
+            option_key = f"{key}|{option}"
+            option_label = next((candidate.option_labels.get(option) for candidate in rows
+                                 if candidate.option_labels.get(option)), option)
+            labels[option_key] = (option_label if q.compare == "role" and
+                                  len({candidate.role for candidate in rows}) == 1
+                                  else f"{label} · {option_label}")
+            buckets[option_key].append(100.0 if option in picked else 0.0)
+            dates[option_key].add(row.day)
+    series = []
+    for index, key in enumerate(sorted(labels, key=lambda value: labels[value].lower()), 1):
+        value = _metric(buckets[key], q.measure)
+        if value is None or option_kind and value <= 0:
+            continue
+        ordered_dates = sorted(dates[key])
+        date_label = (ordered_dates[0].strftime("%d.%m.%Y") if len(ordered_dates) == 1 else
+                      f"{ordered_dates[0].strftime('%d.%m.%Y')}–"
+                      f"{ordered_dates[-1].strftime('%d.%m.%Y')}")
+        series.append({"key": key, "name": labels[key], "value": value,
+                       "label": _fmt_num(value, lang), "date": date_label,
+                       "colour": _series_colour(key, index),
+                       "marker": "triangle" if key == f"role:{PARENT}" else
+                                 "square" if key == f"role:{STUDENT}" else "circle"})
+    full_min = float(rows[0].scale_min if kind == "scale" and rows else 0)
+    full_max = float(rows[0].scale_max if kind == "scale" and rows else 100)
+    _assign_local_colours(series)
+    return {"kind": "snapshot", "question_kind": kind, "title": title,
+            "series": series, "data": [], "y_min": full_min, "y_max": full_max,
+            "full_min": full_min, "full_max": full_max,
+            "percent": kind != "scale", "empty": not series}
 
 
 def _time_chart(rows: Sequence[AnswerRecord], slots: Sequence[Slot], q: DynamicsQuery,
@@ -1122,7 +1658,9 @@ def _time_chart(rows: Sequence[AnswerRecord], slots: Sequence[Slot], q: Dynamics
         if q.band:
             item["band"] = [{"slot": i, "min": min(v), "max": max(v)}
                             for i in range(len(slots)) if (v := buckets.get((key, i)))]
-        series.append(item)
+        if not (kind in ("choice", "checks", "moment", "subject") and
+                not any(point["value"] > 0 for point in points)):
+            series.append(item)
     no_answers = [i for i, slot in enumerate(slots) if slot.expected and
                   not any((key, i) in buckets for key in labels)]
     chart_type = (q.chart_scale if kind == "scale" else q.chart_yesno if kind == "yesno"
@@ -1159,6 +1697,7 @@ def _time_chart(rows: Sequence[AnswerRecord], slots: Sequence[Slot], q: Dynamics
         y_min, y_max = full_min, full_max
     if q.measure == "spread" and kind == "scale":
         y_min, y_max = 0.0, 100.0
+    _assign_local_colours(series)
     _label_offsets(series, y_min, y_max)
     spread = []
     if q.measure == "spread" and kind == "scale":
@@ -1243,16 +1782,33 @@ def _weekday_chart(rows: Sequence[AnswerRecord], q: DynamicsQuery, title: str, l
                                       len({row.role for row in rows}) == 1 else f"{label} · {option_label}")
                 buckets[(option_key, r.weekday)].append(100.0 if option in picked else 0.0)
     ordered_keys = sorted(labels, key=lambda x: labels[x].lower())
-    colours = {key: _series_colour(key, index) for index, key in enumerate(ordered_keys, 1)}
-    bars = [{"series": labels[key], "weekday": day,
+    if option_kind:
+        ordered_keys = [key for key in ordered_keys if any(
+            (_metric(buckets.get((key, day), ()), q.measure) or 0) > 0 for day in range(5))]
+    identities = list(dict.fromkeys(_colour_identity(key) for key in ordered_keys))
+    local_colours = {identity: index % len(SERIES_PALETTE) + 1
+                     for index, identity in enumerate(identities)}
+    colours = {key: local_colours[_colour_identity(key)] for key in ordered_keys}
+    bars = [{"key": key, "series": labels[key], "weekday": day,
              "weekday_label": t(f"weekday.{day}") if t else str(day),
              "colour": colours[key],
              "value": _metric(buckets[(key, day)], q.measure),
              "label": _fmt_num(_metric(buckets[(key, day)], q.measure), lang),
              "n": len(buckets[(key, day)])}
-            for key in sorted(labels, key=lambda x: labels[x].lower()) for day in range(5)
+            for key in ordered_keys for day in range(5)
             if buckets.get((key, day))]
     series_names = [labels[k] for k in ordered_keys]
+    series_gap = min(2.0, 40.0 / max(len(ordered_keys) - 1, 1))
+    bar_width = min(24.0, (140 - series_gap * max(len(ordered_keys) - 1, 0)) /
+                    max(len(ordered_keys), 1))
+    group_width = len(ordered_keys) * bar_width + max(len(ordered_keys) - 1, 0) * series_gap
+    for bar in bars:
+        series_index = ordered_keys.index(bar["key"])
+        bar["width"] = round(bar_width, 2)
+        bar["x"] = round(70 + bar["weekday"] * 180 + (140 - group_width) / 2
+                         + series_index * (bar_width + series_gap), 2)
+        bar["label_x"] = round(bar["x"] + bar_width / 2, 2)
+        bar["show_label"] = bool(bar["value"] and len(ordered_keys) <= 4)
     percent = bool(rows and (rows[0].kind == "yesno" or option_kind))
     data_rows = []
     for day in range(5):
@@ -1265,7 +1821,7 @@ def _weekday_chart(rows: Sequence[AnswerRecord], q: DynamicsQuery, title: str, l
                                      (t("r7e.not_their_day") if t else "not their day")),
                            "answers": bar["n"] if bar else 0})
         data_rows.append({"period": t(f"weekday.{day}") if t else str(day), "values": values})
-    legend = [{"name": labels[key], "colour": _series_colour(key, index),
+    legend = [{"key": key, "name": labels[key], "colour": colours[key],
                "marker": "triangle" if key == f"role:{PARENT}" else
                          "square" if key == f"role:{STUDENT}" else "circle"}
               for index, key in enumerate(ordered_keys, 1)]
@@ -1302,6 +1858,7 @@ def _ranking_chart(rows: Sequence[AnswerRecord], previous: Sequence[AnswerRecord
     ranked.sort(key=lambda x: (-x["value"], x["name"].lower()))
     return {"kind": "ranking", "title": title, "rows": ranked, "data": ranked,
             "comparison": "previous school weeks", "percent": bool(rows and rows[0].kind == "yesno"),
+            "question_kind": rows[0].kind if rows else "scale",
             "y_min": 0 if rows and rows[0].kind == "yesno" else rows[0].scale_min if rows else 1,
             "y_max": 100 if rows and rows[0].kind == "yesno" else rows[0].scale_max if rows else 5}
 
@@ -1382,6 +1939,7 @@ def _before_after_chart(project: Campaign, records: Sequence[AnswerRecord], indi
     values = [v for row in rows for v in (row["a"], row["b"]) if v is not None]
     return {"kind": "before_after", "title": title, "rows": rows, "a_label": al,
             "b_label": bl, "a_range": ar, "b_range": br, "threshold": .5, "data": rows,
+            "question_kind": next((r.kind for r in records if r.indicator_key == indicator), "scale"),
             "y_min": min((r.scale_min for r in records if r.indicator_key == indicator), default=1),
             "y_max": max((r.scale_max for r in records if r.indicator_key == indicator), default=5),
             "values": values}
@@ -1410,7 +1968,7 @@ def _gap_chart(rows: Sequence[AnswerRecord], t=None) -> dict:
     low = max(1, (min(values) - .5) if values else 1)
     high = min(5, (max(values) + .5) if values else 5)
     chart_title = t("r7d.perception_gap") if callable(t) else (t or "Perception gap")
-    return {"kind": "gap", "title": chart_title,
+    return {"kind": "gap", "title": chart_title, "question_kind": "scale",
             "rows": data, "threshold": .6, "data": data, "y_min": low, "y_max": high}
 
 

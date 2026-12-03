@@ -4,6 +4,8 @@
 <div class="page-head">
   <h1>{{ t('admin.title') }}</h1>
   <div class="head-actions">
+    <a class="btn secondary sm" href="/admin?{{ export_query }}{% if export_query %}&amp;{% endif %}open=all">{{ t('r7e.admin.expand_all') }}</a>
+    <a class="btn secondary sm" href="/admin{% if export_query %}?{{ export_query }}{% endif %}">{{ t('r7e.admin.collapse_all') }}</a>
     <a class="btn secondary sm" href="/admin/export.csv?{{ export_query }}">{{ ic.icon('download') }}{{ t('admin.export_csv') }}</a>
     <a class="btn secondary sm" href="/admin/export.xlsx?{{ export_query }}">{{ ic.icon('download') }}{{ t('admin.export_xlsx') }}</a>
   </div>
@@ -43,17 +45,19 @@
   <a class="btn secondary" href="/admin">{{ t('admin.filter_reset') }}</a>
 </div>
 {% endif %}
+{% if groups %}<section class="card teacher-groups">
 {% for g in groups %}
 {% set a = g.author %}
-<section class="teacher-group">
-  <header class="teacher-head">
+<details class="teacher-group"{% if request.query_params.get('open') == 'all' %} open{% endif %}>
+  <summary class="teacher-head">
     <span class="avatar lg" aria-hidden="true">{{ ui.initials(a.name, a.email) }}</span>
     <div class="teacher-id">
       <h2>{{ a.name or a.email }}{% if a.kind == 'student' %} <span class="badge accent outline">{{ t('c5a.role_student') }}</span>{% endif %}</h2>
       {% if a.email and a.name != a.email %}<span class="muted">{{ a.email }}</span>{% endif %}
     </div>
     <span class="badge neutral">{{ ui.count_label(g.n) }}</span>
-  </header>
+  </summary>
+  <div class="teacher-body">
   {% for day, entries in g.days %}
   <section class="day">
     <header class="day-head">
@@ -75,6 +79,8 @@
     {% endfor %}
   </section>
   {% endfor %}
-</section>
+  </div>
+</details>
 {% endfor %}
+</section>{% endif %}
 {% endblock %}

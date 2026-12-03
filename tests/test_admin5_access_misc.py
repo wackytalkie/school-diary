@@ -101,6 +101,23 @@ def test_admin_entries_teacher_filter_and_observation_meta(admin, world, db):
     assert r.context["filters"] == {"teacher_id": "", "stage": "", "date_from": "", "date_to": "", "anonymous": ""}
 
 
+def test_admin_summary_teacher_groups_default_closed_and_expand_all_preserves_filters(admin, world):
+    closed = admin.get(f"/admin?stage={world['s2'].id}")
+    assert closed.status_code == 200
+    assert closed.text.count('<details class="teacher-group">') == len(closed.context["groups"])
+    assert '<section class="card teacher-groups">' in closed.text
+    assert closed.text.count('class="btn secondary sm"') >= 4  # expand/collapse and both exports
+    assert 'class="btn ghost sm"' not in closed.text
+    assert '<details class="teacher-group" open>' not in closed.text
+    assert f"stage={world['s2'].id}" in closed.text
+    assert "open=all" in closed.text
+    assert "/admin/export.csv?stage=" in closed.text
+
+    opened = admin.get(f"/admin?stage={world['s2'].id}&open=all")
+    assert opened.text.count('<details class="teacher-group" open>') == len(opened.context["groups"])
+    assert "Tout replier" in opened.text
+
+
 def test_admin_entries_anonymous_only_filter(admin, world, db):
     """Anonymity = the teacher's profile setting (assumption 41): the badge is on all of Jordan's entries;
     the badge links to the "anonymous only" filter."""

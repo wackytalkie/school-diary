@@ -226,13 +226,22 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         return request_lang(request), ctx.t_for(request)
 
     def render(request: Request, name: str, context: dict | None = None, status: int = 200):
-        return ctx.render(request, name, context or {}, status)
+        payload = dict(context or {})
+        user = getattr(request.state, "user", None)
+        if user is not None and request.url.path == "/reader/charts" and "dyn" in payload:
+            model = nav_context(request, user)
+            payload["nav7"] = model
+            payload["r7_nav_context"] = lambda _request, _user: model
+        return ctx.render(request, name, payload, status)
 
     def nav_context(request: Request, user) -> dict[str, Any]:
         """Shared base/admin navigation model; all counting stays in ``app.nav``."""
         if user is None:
             return {"show_fill": False, "fill_count": None, "zone_split": False,
                     "management_tabs": [], "is_admin": False, "is_reader": False}
+        cached = getattr(request.state, "r7_nav_context", None)
+        if cached is not None:
+            return cached
         with app.state.sessionmaker() as nav_db:
             answer_role = user.answer_role
             reading = user.role == READER or (answer_role == PARENT and bool(read_campaign_ids(nav_db, user.email)))
@@ -244,7 +253,8 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             sid_match = re.search(r"/(?:admin/)?stages/(\d+)(?:/|$)", request.url.path)
             qid_match = re.search(r"/admin/questions/(\d+)(?:/|$)", request.url.path)
             model = NAV.nav_context(nav_db, account=user, role=answer_role, is_admin=user.is_admin,
-                                    is_reader=reading, today=ctx.today(), tz=tz,
+                                    is_reader=reading,
+                                    today=ctx.today(), tz=tz,
                                     project_id=parse_int(raw_project, ctx.max_db_id) if raw_project else None,
                                     sid=parse_int(sid_match.group(1), ctx.max_db_id) if sid_match else None,
                                     qid=parse_int(qid_match.group(1), ctx.max_db_id) if qid_match else None)
@@ -264,6 +274,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             model["multi_project"] = any(not item["project"].is_legacy for item in model.get("projects", []))
             model["manages_any"] = bool(access.managed_project_ids(nav_db, user.email))
             model["can_create"] = bool(model.get("owner") or model["manages_any"])
+            request.state.r7_nav_context = model
             return model
 
     app.state.templates.env.globals["r7_nav_context"] = nav_context
@@ -1299,30 +1310,42 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             member = access.membership(db, modern.id, user.email)
             viewer_role = member.role if member is not None else user.role
             views = D.visible_views(db, modern.id, user.email)
-            picked_view = next((v for v in views if str(v.id) == str(qp.get("view"))), None)
-            setting_keys = {"view_as", "va", "compare", "period", "current_period", "step", "measure", "show", "subjects",
-                            "subj", "roles", "role", "questionnaires", "q", "authors", "au", "moments",
-                            "mo", "weekdays", "wd", "from", "to", "move", "ct", "chart_scale",
-                            "chart_yesno", "chart_choice", "band", "count", "answers_count", "small", "y",
-                            "y_axis", "opt", "include_optional", "trend", "compl", "completion", "a", "b",
-                            "a_from", "a_to", "b_from", "b_to"}
-            explicit = any(key in qp for key in setting_keys)
-            if picked_view is None and not explicit:
-                picked_view = D.default_view(db, modern.id)
-            query = D.parse_query(picked_view.params if picked_view is not None and not explicit else qp, modern)
+            if qp.get("manage"):
+                from baltcore_auth import Account
+                owner_emails = {view.owner_email for view in views}
+                owner_accounts = {account.email: account for account in db.scalars(select(Account).where(
+                    Account.email.in_(owner_emails))).all()} if owner_emails else {}
+                for view in views:
+                    account = owner_accounts.get(view.owner_email)
+                    view.owner_label = (t("r7e.you") if view.owner_email == user.email else
+                                        (account.name if account is not None and account.name else view.owner_email))
+            query, picked_view, view_modified = D.query_from_saved_view(
+                qp, modern, views, D.default_view(db, modern.id))
             if viewer_role == TEACHER and query.view_as == "gap":
-                query = replace(query, view_as="over_time")
+                query = replace(query, view_as="over_time",
+                                chart_types=tuple(item for item in query.chart_types if item[1] != "gap"))
+            if qp.get("manage"):
+                return render(request, "user5/reader_charts.html", {
+                    "c": modern, "project": modern, "cm": camp_meta(modern, t, lang),
+                    "dyn": {"charts": []}, "dq": query, "filter_options": {},
+                    "saved_views": views, "selected_view": picked_view,
+                    "view_modified": view_modified, "chart_admin": False, "viewer_role": viewer_role,
+                    "scoped_project": True, "reader_campaign": modern.id,
+                    "campaigns": [(modern.id, C.campaign_name(modern, lang))],
+                    "r7dkey": lambda suffix: "r7d." + suffix})
             broad = replace(query, subjects=(), roles=(), questionnaires=(), authors=(), moments=(), weekdays=())
             broad_records = D.answer_records(db, modern, broad, tz, lang, t, viewer_email=user.email,
                                              viewer_role=viewer_role, viewer_is_admin=False)
             records = D._filter_records(broad_records, query)
-            dyn = D.build_charts(db, modern, query, records, today, tz, lang, t)
+            dyn = D.build_charts(db, modern, query, records, today, tz, lang, t,
+                                 allow_gap=viewer_role != TEACHER)
             filter_options = D.filter_options(broad_records, modern, lang, t)
             filter_options["before_after"] = D.before_after_options(db, modern, lang, t)
             return render(request, "user5/reader_charts.html", {
                 "c": modern, "project": modern, "cm": camp_meta(modern, t, lang), "dyn": dyn, "dq": query,
                 "filter_options": filter_options, "saved_views": views,
-                "selected_view": picked_view, "chart_admin": False, "viewer_role": viewer_role,
+                "selected_view": picked_view, "view_modified": view_modified,
+                "chart_admin": False, "viewer_role": viewer_role,
                 "scoped_project": True, "reader_campaign": modern.id,
                 "campaigns": [(modern.id, C.campaign_name(modern, lang))],
                 "r7dkey": lambda suffix: "r7d." + suffix})

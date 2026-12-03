@@ -5,7 +5,7 @@
 {% if dyn is defined %}
 {{ hd.camp_head(cv, 'charts') }}
 {{ dp.panel(project, dq, filter_options, saved_views, selected_view, chart_admin, viewer_role) }}
-{% for chart in dyn.charts %}{{ dc.chart_card(chart) }}{% else %}<div class="card empty-state"><p>{{ t('r7d.no_data') }}</p></div>{% endfor %}
+{% if not request.query_params.get('manage') %}{% for chart in dyn.timeline_charts %}{{ dc.chart_card(chart) }}{% endfor %}{% if dyn.snapshot_charts %}<section class="dyn-snapshots" aria-labelledby="dyn-snapshot-title"><header><h2 id="dyn-snapshot-title">{{ t('dyn.snapshot') }}</h2><p>{{ t('dyn.snapshot_hint') }}</p></header><div class="dyn-snapshot-grid">{% for chart in dyn.snapshot_charts %}{{ dc.snapshot_card(chart) }}{% endfor %}</div></section>{% endif %}{% if not dyn.charts %}<div class="card empty-state"><p>{{ t('r7d.no_data') }}</p></div>{% endif %}{% endif %}
 {% else %}
 {{ hd.camp_head(cv, 'charts') }}
 <form class="card filters5" method="get" action="/admin/campaigns/{{ cv.id }}/charts">

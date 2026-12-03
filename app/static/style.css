@@ -379,14 +379,19 @@ a.lang:hover { color: var(--text); background: var(--surface); text-decoration: 
 
 /* Admin teacher groups */
 .result-count { font-size: 13px; color: var(--text-2); margin: 0 0 16px; font-variant-numeric: tabular-nums; }
-.teacher-group { margin-top: 32px; }
-.teacher-group:first-of-type { margin-top: 0; }
-.teacher-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.teacher-groups { padding: 0; overflow: hidden; }
+.teacher-group { margin: 0; }
+.teacher-group + .teacher-group { border-top: 1px solid var(--border); }
+.teacher-head { display: flex; align-items: center; gap: 12px; margin-bottom: 0; padding: 12px 16px; cursor: pointer; list-style: none; }
+.teacher-head::-webkit-details-marker { display: none; }
+.teacher-head::after { content: "⌄"; color: var(--text-3); font-size: 18px; margin-left: 4px; }
+.teacher-group[open] > .teacher-head::after { transform: rotate(180deg); }
 .teacher-id { display: flex; flex-direction: column; min-width: 0; }
 .teacher-id h2 { font-size: 17px; }
 .teacher-id .muted { font-size: 13px; overflow-wrap: anywhere; }
 .teacher-head .badge { margin-left: auto; }
-.teacher-group .day { margin-top: 20px; padding-left: 48px; }
+.teacher-body { padding: 4px 16px 16px; border-top: 1px solid var(--border); }
+.teacher-group .day { margin-top: 20px; padding-left: 0; }
 .teacher-group .day:first-of-type { margin-top: 0; }
 
 /* ---------- Forms: base controls ---------- */
@@ -427,6 +432,13 @@ input[type="checkbox"]::before {
 }
 input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
 input[type="checkbox"]:checked::before { transform: scale(1); }
+/* Checkbox text must never touch the control, including menu and chip labels
+   whose component stylesheet only changes their display mode. */
+:where(label:has(> input[type="checkbox"]:not(.switch))) {
+  display: inline-flex;
+  align-items: flex-start;
+}
+label:has(> input[type="checkbox"]:not(.switch)) { column-gap: 8px; }
 input[type="date"]::-webkit-calendar-picker-indicator { opacity: .6; cursor: pointer; }
 @media (prefers-color-scheme: dark) { input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); } }
 
@@ -894,3 +906,10 @@ input[type="checkbox"].switch:focus-visible { outline: 2px solid var(--accent); 
   .owner-password-banner { align-items: stretch; flex-direction: column; }
   .owner-password-banner .btn { width: 100%; }
 }
+
+/* Popup menus built on <details name="popup">: opening one closes the others (exclusive group),
+   and a transparent full-screen layer behind the open menu closes it on any outside click.
+   CSS only, no JS (CSP). The layer belongs to the summary, so a click on it toggles the details. */
+details[name="popup"][open] > summary::before { content: ""; position: fixed; inset: 0; z-index: 60; cursor: default; background: transparent; }
+details[name="popup"][open] > :not(summary) { z-index: 61 !important; }
+details[name="popup"][open] { z-index: 61; }

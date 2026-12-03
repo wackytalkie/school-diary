@@ -4,7 +4,7 @@
 {% import "user5/_cards.html" as cards_m with context %}
 {% block title %}{{ t('nav.fill') }}{% endblock %}
 {% block content %}
-{% if parent %}<div class="page-head stacked"><h1>{{ hello }}</h1><div class="page-sub">{{ intro }}<details class="r7-hint"><summary aria-label="{{ t('r7e.more_information') }}">?</summary><span class="r7-hint-body">{{ t('r7e.parent_help') }}</span></details></div></div><div class="todo-head"><h2>{{ t('c5u.todo_h') }}</h2><span class="muted small">{{ t('c5u.today', date=today_text) }}</span></div>
+{% if parent %}<div class="page-head stacked"><h1>{{ hello }}</h1><div class="page-sub">{{ intro }}<details class="r7-hint" name="popup"><summary aria-label="{{ t('r7e.more_information') }}">?</summary><span class="r7-hint-body">{{ t('r7e.parent_help') }}</span></details></div></div><div class="todo-head"><h2>{{ t('c5u.todo_h') }}</h2><span class="muted small">{{ t('c5u.today', date=today_text) }}</span></div>
 {% elif student %}<div class="page-head stacked"><h1>{{ student_hello }}</h1><p class="page-sub">{{ student_intro }}</p></div>
 {% else %}<div class="page-head fill7-head"><h1>{{ t('nav.fill') }}</h1><p class="page-sub">{{ t('c5u.today', date=today_text) }}</p></div>{% endif %}
 

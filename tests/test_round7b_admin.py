@@ -107,6 +107,43 @@ def test_members_page_partial_invite_role_subject_and_last_admin(admin, db, mode
     assert access.membership(db, cid, SAM).is_admin
 
 
+@pytest.mark.parametrize("lang, expected, forbidden", [
+    ("en", (
+        "Set a backup password", "List", "E-mail language", "Notification recipients",
+        "Save access", "Active", "Recipients are managed under",
+    ), (
+        "Définissez un mot de passe de secours", "Liste", "Langue de l'e-mail",
+        "Destinataires des notifications", "Enregistrer les accès", "Actif",
+        "hors domaines autorisés", "Les destinataires se gèrent dans",
+    )),
+    ("lt", (
+        "Nustatykite atsarginį slaptažodį", "Sąrašas", "El. laiško kalba",
+        "Pranešimų gavėjai", "Išsaugoti prieigą", "Aktyvus",
+        "Gavėjai tvarkomi skiltyje",
+    ), (
+        "Définissez un mot de passe de secours", "Liste", "Langue de l'e-mail",
+        "Destinataires des notifications", "Enregistrer les accès", "Actif",
+        "hors domaines autorisés", "Les destinataires se gèrent dans",
+    )),
+])
+def test_members_and_project_settings_are_language_pure_and_owner_banner_is_single(
+        admin, modern, lang, expected, forbidden):
+    """Regression: R7b copied French strings into EN/LT and admin pages rendered a second owner warning."""
+    admin.cookies.set("lang", lang)
+    cid = modern["c"].id
+    members = admin.get(f"/admin/campaigns/{cid}/members")
+    settings = admin.get(f"/admin/campaigns/{cid}/settings")
+    assert members.status_code == settings.status_code == 200
+    html = members.text + settings.text
+    for text in expected:
+        assert text in html, (lang, text)
+    for text in forbidden:
+        assert text not in html, (lang, text)
+    assert members.text.count('class="alert warn owner-password-banner"') == 1
+    assert settings.text.count('class="alert warn owner-password-banner"') == 1
+    assert 'class="rights-options"' in members.text
+
+
 def test_project_settings_domains_absences_and_copy_are_scoped(admin, db, modern):
     cid = modern["c"].id
     access.set_global_domains(db, "teacher", "example.test", ADMIN)

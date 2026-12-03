@@ -60,6 +60,13 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     settings, auth_service = ctx.settings, ctx.auth
     get_db, require_user = ctx.get_db, ctx.require_user
 
+    # Keep one-off Jinja compilation out of the first Dynamics request.  The
+    # page is intentionally SVG-heavy, so compiling its layout and imported
+    # macros lazily otherwise dominates an otherwise sub-300 ms first load.
+    for template_name in ("base.html", "admin5/_layout.html", "admin5/charts.html",
+                          "user5/reader_charts.html", "dyn/_panel.html", "dyn/_charts.html"):
+        app.state.templates.env.get_template(template_name)
+
     def render(request: Request, template: str, data: dict | None = None, status: int = 200):
         from . import nav
         lang = request_lang(request)
@@ -72,10 +79,29 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             with request.app.state.sessionmaker() as nav_db:
                 pid = request.path_params.get("cid")
                 project_id = int(pid) if isinstance(pid, (str, int)) and str(pid).isdigit() else None
-                base["nav7"] = nav.nav_context(
+                dynamics_page = getattr(request.scope.get("route"), "name", "") == "project_dynamics"
+                model = nav.nav_context(
                     nav_db, account=user, email=user.email, role=respondent.role,
                     is_admin=user.is_admin, is_reader=user.role in ("reader", "parent"),
                     today=ctx.today(), tz=settings.tz, project_id=project_id)
+                if dynamics_page:
+                    tr = ctx.t_for(request)
+                    for item in model.get("projects", []):
+                        item["name"] = C.campaign_name(item["project"], lang)
+                        item["role_label"] = tr(f"r7b.role.{item['role']}")
+                        if access.can_manage_project(nav_db, item["id"], user.email):
+                            item["url"] = f"/admin/campaigns/{item['id']}"
+                        elif access.can_read_project(nav_db, item["id"], user.email):
+                            item["url"] = f"/reader/entries?project={item['id']}"
+                        else:
+                            item["url"] = f"/fill?project={item['id']}"
+                    model["multi_project"] = any(
+                        not item["project"].is_legacy for item in model.get("projects", []))
+                    model["manages_any"] = bool(access.managed_project_ids(nav_db, user.email))
+                    # A context callable overrides the global helper.  Base
+                    # and main-nav blocks therefore reuse this one model.
+                    base["r7_nav_context"] = lambda _request, _user: model
+                base["nav7"] = model
                 acc = nav_db.get(Account, user.account_id)
                 base["owner_password_missing"] = bool(
                     access.is_owner(nav_db, user.email) and acc is not None and
@@ -97,26 +123,13 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     def dynamics_query(request: Request, db: Session, project: Campaign, email: str):
         """Apply a selected/default saved view only when no settings override it."""
         views = D.visible_views(db, project.id, email)
-        raw_view = request.query_params.get("view")
-        selected = next((v for v in views if str(v.id) == str(raw_view)), None)
-        setting_keys = {"view_as", "va", "compare", "period", "current_period", "step", "measure", "show",
-                        "subjects", "subj", "roles", "role", "questionnaires", "q", "authors", "au",
-                        "moments", "mo", "weekdays", "wd", "from", "to", "move", "ct",
-                        "chart_scale", "chart_yesno", "chart_choice", "band", "count", "answers_count",
-                        "small", "y", "y_axis", "opt", "include_optional", "trend", "compl",
-                        "completion", "a", "b", "a_from", "a_to", "b_from", "b_to"}
-        explicit = any(key in request.query_params for key in setting_keys)
-        if explicit:
-            selected = None
-        if selected is None and raw_view is None and not explicit:
-            selected = D.default_view(db, project.id)
-        query = D.parse_query(selected.params if selected is not None and not explicit else request.query_params,
-                              project)
-        return query, views, selected
+        query, selected, modified = D.query_from_saved_view(
+            request.query_params, project, views, D.default_view(db, project.id))
+        return query, views, selected, modified
 
     def dynamics_vm(request: Request, db: Session, project: Campaign, user, *, admin: bool):
         lang, t = request_lang(request), ctx.t_for(request)
-        query, views, selected = dynamics_query(request, db, project, user.email)
+        query, views, selected, modified = dynamics_query(request, db, project, user.email)
         owner_emails = {view.owner_email for view in views}
         owner_accounts = {a.email: a for a in db.scalars(select(Account).where(
             Account.email.in_(owner_emails))).all()} if owner_emails else {}
@@ -127,19 +140,25 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         member = access.membership(db, project.id, user.email)
         viewer_role = "admin" if admin else (member.role if member else user.role)
         if viewer_role == "teacher" and query.view_as == "gap":
-            query = replace(query, view_as="over_time")
+            query = replace(query, view_as="over_time",
+                            chart_types=tuple(item for item in query.chart_types if item[1] != "gap"))
+        if request.query_params.get("manage"):
+            return {"dyn": {"charts": []}, "dq": query, "filter_options": {},
+                    "saved_views": views, "selected_view": selected, "chart_admin": admin,
+                    "view_modified": modified, "viewer_role": viewer_role}
         # Options are based on the visible data before the user's narrowing filters.
         broad = replace(query, subjects=(), roles=(), questionnaires=(), authors=(), moments=(), weekdays=())
         broad_records = D.answer_records(db, project, broad, settings.tz, lang, t,
                                          viewer_email=user.email, viewer_role=viewer_role,
                                          viewer_is_admin=admin)
         records = D._filter_records(broad_records, query)
-        model = D.build_charts(db, project, query, records, ctx.today(), settings.tz, lang, t)
+        model = D.build_charts(db, project, query, records, ctx.today(), settings.tz, lang, t,
+                               allow_gap=viewer_role != "teacher")
         options = D.filter_options(broad_records, project, lang, t)
         options["before_after"] = D.before_after_options(db, project, lang, t)
         return {"dyn": model, "dq": query, "filter_options": options,
                 "saved_views": views, "selected_view": selected, "chart_admin": admin,
-                "viewer_role": viewer_role}
+                "view_modified": modified, "viewer_role": viewer_role}
 
     @app.get("/admin/campaigns/{cid}/charts")
     def project_dynamics(request: Request, cid: int, user=Depends(require_user),
@@ -189,21 +208,42 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         admin = access.can_manage_project(db, cid, user.email)
         target = f"/admin/campaigns/{cid}/charts" if admin else f"/reader/charts?project={cid}"
         try:
-            D.save_view(db, cid, user.email, _first(form, "name"), query.params(),
-                        shared=_first(form, "scope") == "shared",
-                        is_default=_checked(form, "is_default"), admin=admin)
+            row = D.save_view(db, cid, user.email, _first(form, "name"), query.params(),
+                              shared=_first(form, "scope") == "shared",
+                              is_default=_checked(form, "is_default"), admin=admin)
             db.commit()
         except (ValueError, PermissionError) as exc:
             db.rollback()
             sep = "&" if "?" in target else "?"
             return ctx.redirect(f"{target}{sep}view_error={str(exc)}")
-        return ctx.redirect(target)
+        sep = "&" if "?" in target else "?"
+        return ctx.redirect(f"{target}{sep}view={row.id}")
 
     def editable_view(db: Session, cid: int, vid: int) -> D.SavedChartView:
         row = db.get(D.SavedChartView, vid)
         if row is None or row.project_id != cid:
             raise ctx.NotFound()
         return row
+
+    @app.post("/projects/{cid}/dynamics/views/{vid}/overwrite")
+    def dynamics_view_overwrite(request: Request, cid: int, vid: int, user=Depends(require_user),
+                                form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
+        project = db.get(Campaign, cid)
+        if project is None or not D.has_chart_access(db, cid, user.email):
+            raise access.AccessError("charts_required")
+        row = editable_view(db, cid, vid)
+        admin = access.can_manage_project(db, cid, user.email)
+        target = f"/admin/campaigns/{cid}/charts" if admin else f"/reader/charts?project={cid}"
+        try:
+            D.overwrite_view(db, row, user.email,
+                             D.parse_query(request.query_params, project).params(), admin=admin)
+            db.commit()
+        except PermissionError as exc:
+            db.rollback()
+            sep = "&" if "?" in target else "?"
+            return ctx.redirect(f"{target}{sep}view_error={str(exc)}")
+        sep = "&" if "?" in target else "?"
+        return ctx.redirect(f"{target}{sep}view={vid}")
 
     @app.post("/projects/{cid}/dynamics/views/{vid}/rename")
     def dynamics_view_rename(request: Request, cid: int, vid: int, user=Depends(require_user),

@@ -175,11 +175,14 @@
 .projects7-empty p { margin-top: 8px; color: var(--text-2); }
 .filters6.is-scoped { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
 .entries7-filter { display: grid; grid-template-columns: minmax(0, 360px) auto; align-items: end; gap: 12px; margin-bottom: 20px; }
-details.r7-hint { display: inline; }
+details.r7-hint { display: inline-block; position: relative; vertical-align: middle; line-height: 1; }
 details.r7-hint > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; vertical-align: 1px; margin-left: 6px; background: var(--surface); }
 details.r7-hint > summary::-webkit-details-marker { display: none; }
 details.r7-hint[open] > summary { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
-details.r7-hint > .r7-hint-body { display: block; margin-top: 8px; padding: 10px 12px; border-radius: var(--r-control); background: var(--surface-2); font-size: 13px; line-height: 1.5; color: var(--text-2); font-weight: 400; max-width: 680px; }
+details.r7-hint > .r7-hint-body { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0;
+  display: block; width: min(420px, calc(100vw - 48px)); margin: 0; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: var(--r-control); background: var(--surface); box-shadow: var(--shadow-card); font-size: .875rem;
+  line-height: 1.45; color: var(--text-2); font-weight: 400; }
 .reader7-fill .person { align-items: center; }
 .reader7-fill .avatar .icon { width: 16px; height: 16px; }
 .reader7-fill .person-subject { display: block; margin-top: 2px; color: var(--text-2); font-size: 12px; font-weight: 400; }
