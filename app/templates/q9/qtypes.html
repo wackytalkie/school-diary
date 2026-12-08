@@ -1,0 +1,10 @@
+{% extends "q9/_layout.html" %}{% from "q9/_layout.html" import crumbs with context %}
+{% block title %}{{ t(rq ~ 'qtypes.title') }}{% endblock %}
+{% block content %}
+{{ crumbs(stage.campaign, stage.campaign.name.get(lang) or stage.campaign.name.get('fr') or '', stage=stage, current=t(rq ~ 'qtypes.title')) }}
+<header class="page-head9"><div><h1>{{ t(rq ~ 'qtypes.title') }}</h1><p>{{ t(rq ~ 'qtypes.subtitle') }}</p></div><div class="q9-head-actions"><a class="btn ghost" href="/admin/stages/{{ stage.id }}">{{ t(rq ~ 'cancel') }}</a></div></header>
+{% if error %}<div class="alert danger" role="alert">{{ t(rq ~ 'error.' ~ error) }}</div>{% endif %}
+<section class="q9-type-grid">
+{% for item in types %}<a class="q9-type-card{% if item.disabled %} disabled{% endif %}"{% if not item.disabled %} href="/admin/stages/{{ stage.id }}/questions/new?type={{ item.type }}{% if placement %}&amp;placement={{ placement|urlencode }}{% endif %}"{% else %} aria-disabled="true"{% endif %}><span class="q9-type-icon">{{ t(rq ~ 'type_icon.' ~ item.type) }}</span><span><strong>{{ t(rq ~ 'type.' ~ item.type) }}{% if item.recommended %}<span class="badge accent">{{ t(rq ~ 'recommended') }}</span>{% endif %}</strong><small>{{ t(rq ~ 'type_desc.' ~ item.type) }}</small>{% if item.disabled %}<small>{{ t(rq ~ 'error.one_date') }}</small>{% endif %}</span></a>{% endfor %}
+</section>
+{% endblock %}

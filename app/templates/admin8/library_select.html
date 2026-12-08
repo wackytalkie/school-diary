@@ -1,0 +1,12 @@
+{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}
+{% block title %}{{ t('r8a.select.title') }}{% endblock %}
+{% block content %}{% include "admin7/_owner_banner.html" %}
+<nav class="crumbs"><a href="/admin/projects/{{ c.id }}">{{ cname }}</a><span aria-hidden="true">/</span><a href="/admin/stages/{{ st.id }}">{{ stage_title }}</a><span aria-hidden="true">/</span><span>{{ t('r8a.select.title') }}</span></nav>
+<div class="page-head"><div><h1>{{ t('r8a.select.title') }}</h1><p class="page-sub">{{ t('r8a.select.subtitle') }}</p></div><a class="btn secondary" href="/admin/stages/{{ st.id }}#s-q-section">{{ t('r8a.select.back') }}</a></div>
+{% if error %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p>{{ t(error_key) }}</p></div>{% endif %}
+<form class="card form-card r8-select-library" method="post" action="/admin/stages/{{ st.id }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="r8_action" value="library_add">
+  <fieldset><legend class="visually-hidden">{{ t('r8a.select.title') }}</legend>{% for node in library %}<div class="r8-select-category"><label><input type="checkbox" name="category_id" value="{{ node.category.id }}"{% if node.selected %} checked disabled{% endif %}>{% if node.selected %}<input type="hidden" name="category_id" value="{{ node.category.id }}">{% endif %}<strong>{{ node.category.code or '' }}{% if node.category.code %} · {% endif %}{{ node.label }}</strong><span class="badge accent">{{ t('r8a.library.category') }}</span></label>{% for item in node.groups %}<label class="r8-select-group"><input type="checkbox" name="group_id" value="{{ item.group.id }}"{% if item.selected %} checked disabled{% endif %}>{% if item.selected %}<input type="hidden" name="group_id" value="{{ item.group.id }}">{% endif %}<span>{{ item.group.code or '' }}{% if item.group.code %} · {% endif %}{{ item.label }}</span><span class="badge neutral">{{ t('r8a.library.group') }}</span></label>{% endfor %}</div>{% else %}<p class="empty-inline">{{ t('r8a.select.empty') }} <a href="/admin/projects/{{ c.id }}/edit?library=new-category">{{ t('r8a.library.new_category') }}</a></p>{% endfor %}</fieldset>
+  <div class="form-actions"><button class="btn primary" type="submit">{{ t('r8a.select.add') }}</button><a class="btn secondary" href="/admin/stages/{{ st.id }}#s-q-section">{{ t('form.cancel') }}</a></div>
+</form>
+{% endblock %}

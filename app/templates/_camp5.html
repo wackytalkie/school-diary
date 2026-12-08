@@ -43,10 +43,10 @@
 {%- endmacro %}
 
 {% macro period_label(p) -%}
-{%- if p.key == 'once' %}{{ t('viz.once') }}{% elif '-W' in p.key %}{{ t('viz.week_short', n=p.key[-2:]|int) }}{% else %}{{ p.start.strftime('%d.%m') }}{% endif -%}
+{%- if p.key == 'once' %}{{ t('viz.once') }}{% elif '-W' in p.key %}{{ t('viz.week_short', n=p.key[-2:]|int) }}{% else %}{{ fmt_day(p.start) }}{% endif -%}
 {%- endmacro %}
 {% macro period_sub(p) -%}
-{%- if p.key == 'once' or '-W' in p.key %}{{ p.start.strftime('%d.%m') }}–{{ p.end.strftime('%d.%m') }}{% else %}{% set wd = t('weekday.' ~ p.start.weekday()) %}{{ wd if lang == 'en' else wd|lower }}{% endif -%}
+{%- if p.key == 'once' or '-W' in p.key %}{{ fmt_day(p.start) }}–{{ fmt_day(p.end) }}{% else %}{% set wd = t('weekday.' ~ p.start.weekday()) %}{{ wd if lang == 'en' else wd|lower }}{% endif -%}
 {%- endmacro %}
 
 {# Remplissage table. ``ft`` = fill.fill_grid(...); ``stage_choices`` = [(id, label)] for the filter form
@@ -55,17 +55,17 @@
 {% if filter %}
 <form class="card toolbar s5-4{% if ft.custom %} custom-fill-filter{% endif %}" method="get" action="{{ action }}">
   <div class="fld"><label for="f-stage">{{ t('c5a.f_stage') }}</label><select id="f-stage" name="stage">{% for sid, label in stage_choices %}<option value="{{ sid }}"{% if sid == ft.stage.id %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-  {% if ft.custom %}<div class="fld"><label for="f-window">{{ t('r7c.fill.weeks') }}</label><select id="f-window" name="window_start">{% for window in ft.windows %}<option value="{{ window.key }}"{% if window.start == ft.window.start %} selected{% endif %}>{{ window.start.strftime('%d.%m') }} → {{ window.end.strftime('%d.%m') }}</option>{% endfor %}</select></div>{% endif %}
+  {% if ft.custom %}<div class="fld"><label for="f-window">{{ t('r7c.fill.weeks') }}</label><select id="f-window" name="window_start">{% for window in ft.windows %}<option value="{{ window.key }}"{% if window.start == ft.window.start %} selected{% endif %}>{{ fmt_range(window.start, window.end) }}</option>{% endfor %}</select></div>{% endif %}
   <div class="fld-actions"><button class="btn primary" type="submit">{{ ic.icon('filter') }}{{ t('c5a.show') }}</button></div>
 </form>
 {% endif %}
 <div class="table-card card">
-<div class="table-wrap">
+<div class="table-wrap" data-enhance="scroll-hint">
 <table class="data fill">
   <caption class="visually-hidden">{{ t('r7e.admin.fill_caption', stage=stage_title) }}</caption>
   <thead><tr>
-    <th scope="col">{{ t('c6a.fill_respondent') if ft.rows|selectattr('role', 'in', ['parent', 'student'])|list else t('c5a.fill_person') }}</th>
-    {% for p in ft.periods %}<th scope="col" class="per{% if p.current %} cur{% endif %}{% if p.off %} off{% endif %}"{% if p.off %} title="{{ t('c6a.per_off_title', label=p.off_title) }}"{% endif %}>{% if ft.custom %}{% set weekday_key = 'r7c.admin.weekday_short_' ~ p.weekday %}{{ t(weekday_key) }}<span class="d">{{ p.start.strftime('%d.%m') }}</span>{% else %}{{ period_label(p) }}{% if p.current %} · {{ t('c5a.fill_current') }}{% endif %}<span class="d">{{ period_sub(p) }}</span>{% endif %}</th>{% endfor %}
+    <th scope="col">{{ t('c6a.fill_respondent') }}</th>
+    {% for p in ft.periods %}<th scope="col" class="per{% if p.current %} cur{% endif %}{% if p.off %} off{% endif %}"{% if p.off %} title="{{ t('c6a.per_off_title', label=p.off_title) }}"{% endif %}>{% if ft.custom %}{% set weekday_key = 'r7c.admin.weekday_short_' ~ p.weekday %}{{ t(weekday_key) }}<span class="d">{{ fmt_day(p.start) }}</span>{% else %}{{ period_label(p) }}{% if p.current %} · {{ t('c5a.fill_current') }}{% endif %}<span class="d">{{ period_sub(p) }}</span>{% endif %}</th>{% endfor %}
     <th scope="col" class="num">{{ t('c5a.fill_total') }}</th>
   </tr></thead>
   <tbody>
@@ -110,21 +110,3 @@
   </details>
 </figure>
 {% endmacro %}
-
-{% macro link_icon() -%}<svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6"/><path d="M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6"/></svg>{%- endmacro %}
-
-{# Question type icons (picker 52). #}
-{% macro ticon(name) -%}
-<svg class="icon" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-{%- if name == 'scale' -%}<path d="M2.5 12.5h11"/><path d="M4 12.5v-3M7 12.5v-5M10 12.5v-7M13 12.5V3"/>
-{%- elif name == 'yesno' -%}<circle cx="8" cy="8" r="5.75"/><path d="M5.5 8.2l1.8 1.8 3.2-3.8"/>
-{%- elif name == 'choice' -%}<circle cx="4" cy="4.5" r="1.5"/><circle cx="4" cy="11.5" r="1.5"/><path d="M7.5 4.5h6M7.5 11.5h6"/>
-{%- elif name == 'text' -%}<path d="M2.75 4h10.5M2.75 8h10.5M2.75 12h6.5"/>
-{%- elif name == 'date' -%}<rect x="2.25" y="3.25" width="11.5" height="10.5" rx="1.5"/><path d="M2.25 6.5h11.5M5.5 1.75v3M10.5 1.75v3"/><path d="M5 9.5h1.5M9.5 9.5H11M5 11.75h1.5"/>
-{%- elif name == 'time' -%}<circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/>
-{%- elif name == 'moment' -%}<path d="M2 11.5h12"/><path d="M4.5 11.5a3.5 3.5 0 0 1 7 0"/><path d="M8 3v2M3.4 5.4l1.3 1.3M12.6 5.4l-1.3 1.3"/>
-{%- elif name == 'subject' -%}<path d="M3 3.25h4a1.5 1.5 0 0 1 1 .4 1.5 1.5 0 0 1 1-.4h4v9.5H9a1 1 0 0 0-1 1 1 1 0 0 0-1-1H3z"/><path d="M8 3.65v10.1"/>
-{%- elif name == 'checks' -%}<rect x="2.25" y="2.75" width="4" height="4" rx="1"/><rect x="2.25" y="9.25" width="4" height="4" rx="1"/><path d="M3.2 4.8l.8.8 1.4-1.6M8.5 4.75h5M8.5 11.25h5"/>
-{%- endif -%}
-</svg>
-{%- endmacro %}

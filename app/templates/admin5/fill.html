@@ -1,7 +1,10 @@
-{% extends "admin5/_layout.html" %}{% import "_camp5.html" as cp with context %}{% import "admin5/_head.html" as hd with context %}
+{% extends "admin5/_layout.html" %}{% import "_camp5.html" as cp with context %}
+{% set r9c_prefix = 'r9c.' %}
+{% block head_extra %}{{ super() }}<link rel="stylesheet" href="/static/admin9.css">{% endblock %}
 {% block title %}{{ t('c5a.view_fill') }} · {{ cv.name }}{% endblock %}
 {% block content %}
-{{ hd.camp_head(cv, 'fill') }}
-{% if ft %}{{ cp.fill_table(ft, stage_choices, '/admin/campaigns/' ~ cv.id ~ '/fill', true, stage_title) }}
+<nav class="a9-crumbs"><a href="/admin/projects">{{ t(r9c_prefix ~ 'nav.project') }}</a><span>›</span><a href="/admin/projects/{{ cv.id }}">{{ cv.name }}</a><span>›</span><strong>{{ t(r9c_prefix ~ 'nav.completion') }}</strong></nav>
+<header class="page-head9"><div><h1>{{ t(r9c_prefix ~ 'nav.completion') }}</h1><p>{{ cv.name }} · {{ completion_meta.dates if completion_meta else cv.dates }}{% if completion_meta %} · {{ completion_meta.count }}{% endif %}</p></div></header>
+{% if ft %}{{ cp.fill_table(ft, stage_choices, '/admin/projects/' ~ cv.id ~ '/fill', true, stage_title) }}
 {% else %}<p class="empty-inline">{{ t('c5a.stages_empty') }}</p>{% endif %}
 {% endblock %}

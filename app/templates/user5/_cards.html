@@ -1,28 +1,36 @@
-{#- Home cards of the teacher (34–39) and the student (72). ``c`` = routes_user5.card_view(...). -#}
-{% import "_icons.html" as ic %}
-{% macro check_svg() -%}<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{%- endmacro %}
-{% macro todo_card(c) %}
-<article class="card todo{% if c.is_due %} is-due{% endif %}">
-  <div>
-    <p class="kicker">{{ c.kicker }}</p>
-    <h3>{{ c.title }}</h3>
-    {% if c.excerpt %}<p class="excerpt">{{ c.excerpt }}</p>{% endif %}
-    <p class="status-line"><span class="st-pill {{ c.pill_cls }}">{% if c.pill_icon %}{{ ic.icon(c.pill_icon) }}{% endif %}{{ c.pill }}</span>{% if c.due %}<span class="due">{{ c.due }}</span>{% endif %}</p>
-    {% if c.week %}
-    <ol class="week-strip" aria-label="{{ t('c5u.st_week') }}">
-      {% for d in c.week %}<li class="ws {{ d.st }}"><span class="ws-d" aria-hidden="true">{{ d.d }}</span><span class="ws-box" aria-hidden="true">{% if d.st == 'done' %}{{ check_svg() }}{% endif %}</span><span class="visually-hidden">{{ d.t }}</span></li>{% endfor %}
-    </ol>
+{#- Entry answer blocks shared by the stage form, the reader entries and the admin entries pages. -#}
+{% import "_ui.html" as ui with context %}
+{% macro entry_answers(entry) %}
+{% if entry.answer_items %}
+<div class="r8f-read-answers">
+  {% for item in entry.answer_items %}
+    {% if item.kind == 'category' %}<h4 class="r8f-read-heading r8f-read-category">{{ item.label }}</h4>
+    {% elif item.kind == 'group' %}<h5 class="r8f-read-heading r8f-read-group">{{ item.label }}</h5>
+    {% else %}<dl class="answers r8f-answer"><div class="answer-row"><dt>{{ item.label }}</dt><dd>{{ ui.answer_value(item.value) }}{% if item.warning %}<small class="r8n-history-warning">{{ item.warning }}</small>{% endif %}</dd></div></dl>
     {% endif %}
-  </div>
-  {% if c.btn %}<div class="actions"><a class="btn {{ c.btn.cls }}" href="{{ c.href }}">{{ ic.icon(c.btn.icon) }}{{ c.btn.label }}</a></div>{% endif %}
-</article>
+  {% endfor %}
+</div>
+{% else %}{{ ui.answers(entry.answers_display) }}{% endif %}
 {% endmacro %}
 
-{#- Final thanks of a finished campaign (shown THANKS_DAYS days after its end; also sent by e-mail). -#}
-{% macro thanks_card(x) %}
-<article class="card thanks-card">
-  <p class="kicker">{{ t('c5u.thanks_kicker', date=x.end) }}</p>
-  <h3>{{ ic.icon('check') }}{{ x.name }}</h3>
-  {% for para in x.text %}<p class="thanks-text">{{ para }}</p>{% endfor %}
-</article>
+{# The filled-stage route already supplies the localized form stream and the
+   compact answer pairs.  Render headings from that stream while retaining the
+   established value formatter (including dates and list options). #}
+{% macro stage_answers(answer_pairs, questions, stored) %}
+{% set ns = namespace(index=0) %}
+<div class="r8f-read-answers">
+{% for q in questions %}
+  {% if q.type == 'r8_category' %}<h4 class="r8f-read-heading r8f-read-category">{{ q.label }}</h4>
+  {% elif q.type == 'r8_group' %}<h5 class="r8f-read-heading r8f-read-group">{{ q.label }}</h5>
+  {% elif stored.get(q.id) is not none and stored.get(q.id) != '' and stored.get(q.id) != [] and ns.index < answer_pairs|length %}
+    {% set pair = answer_pairs[ns.index] %}
+    {% set raw = stored.get(q.id) %}
+    {% set value = pair[1] %}
+    {% if q.type == 'change' and raw is number and raw is not sameas true and raw is not sameas false %}{% set value = ('+' ~ raw if raw > 0 else raw|string) ~ ' · ' ~ value %}{% endif %}
+    <dl class="answers r8f-answer"><div class="answer-row"><dt>{{ pair[0] }}</dt><dd>{{ ui.answer_value(value) }}</dd></div></dl>
+    {% set ns.index = ns.index + 1 %}
+  {% endif %}
+{% endfor %}
+{% for pair in answer_pairs[ns.index:] %}<dl class="answers r8f-answer"><div class="answer-row"><dt>{{ pair[0] }}</dt><dd>{{ ui.answer_value(pair[1]) }}</dd></div></dl>{% endfor %}
+</div>
 {% endmacro %}

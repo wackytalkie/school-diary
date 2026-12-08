@@ -1,0 +1,13 @@
+{# One submission in a list (respondent "My submissions" and reader "Submissions"):
+   a collapsed card with date, questionnaire and who; opening it shows a short preview,
+   "Read all N answers" reveals every answer in place. #}
+{% macro period_tag(period) %}<span class="wk-tag {{ period.scope }}">{{ period.label }}</span>{% endmacro %}
+{% macro entry_row(row, who, open=false, actions=none) %}{% set view = row.view %}
+<details class="card r9-entry-row" id="entry-{{ view.id }}"{% if open %} open{% endif %}>
+<summary><div class="r9-entry-summary-head"><div><span class="r9-entry-date">{{ row.when }}</span><h3>{{ row.title }}</h3>{% if row.period %}<p>{{ period_tag(row.period) }}</p>{% endif %}<p>{{ who }}</p></div><span class="r9-entry-badges">{% if row.archived %}<span class="badge neutral">{{ t('r9a.status.archived') }}</span>{% endif %}{% if row.late %}<span class="badge warn">{{ row.late }}</span>{% endif %}<span class="badge {{ 'warn' if view.updated_local else 'ok' }}">{{ r9t('r9r.edited') if view.updated_local else r9t('r9r.submitted') }}</span></span></div></summary>
+<div class="r9-entry-answer">{% if view.key_answers %}<dl class="r9-entry-preview">{% for item in view.key_answers %}<div><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>{% endfor %}</dl>{% endif %}
+<details class="r9-entry-all"><summary class="btn ghost">{{ pl('r9r.reader.read_all', view.answer_count) }}</summary><div class="r9-entry-full">{% import "_answer_sections.html" as answers_m %}{{ answers_m.grouped(view.answer_sections, pl) }}</div></details>
+{% if actions %}<div class="r9-entry-actions">{{ actions }}</div>{% endif %}</div>
+</details>{% endmacro %}
+
+{% macro crumbs(project_name, project_href, current, current_href=none) %}<nav class="crumbs r9-crumbs" aria-label="{{ r9t('r9r.crumbs') }}">{% if project_name %}<a href="{{ project_href }}">{{ project_name }}</a><span aria-hidden="true">›</span>{% endif %}{% if current_href %}<a href="{{ current_href }}">{{ current }}</a>{% else %}<span>{{ current }}</span>{% endif %}</nav>{% endmacro %}

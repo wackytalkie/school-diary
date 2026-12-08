@@ -13,6 +13,7 @@ from app import schedules as S
 from app.db import ProjectMember, ProjectTeacherSubject, Question, ScheduleVersion, Stage
 from tests.admin5_fixtures import SAM, post, world  # noqa: F401
 from tests.helpers5 import account, campaign
+from tests.helpers_round9 import only_round9_scripts
 
 
 ROOT = Path(__file__).parents[1]
@@ -45,8 +46,7 @@ def _scale_form(q: Question, **over):
 
 
 def _only_altcha_scripts(html: str) -> bool:
-    tags = re.findall(r"<script\b[^>]*>", html, flags=re.I)
-    return all("altcha" in tag.lower() for tag in tags)
+    return only_round9_scripts(html)
 
 
 def test_settings_sections_are_collapsed_and_error_section_opens(admin):
@@ -62,22 +62,25 @@ def test_settings_sections_are_collapsed_and_error_section_opens(admin):
     assert 'aria-invalid="true"' in bad.text
 
 
-def test_projects_show_linked_sorted_overlapping_questionnaires(admin, world, db):
+def test_projects_show_round9_questionnaire_counts_and_summary_link(admin, world, db):
     s2, s3 = world["s2"], world["s3"]
     s3.start_date = date(2027, 1, 10)
     db.commit()
 
-    listing = admin.get("/admin/campaigns")
+    listing = admin.get("/admin/projects")
     assert listing.status_code == 200
     assert "Projets" in listing.text
-    assert "Suivi hebdomadaire" in listing.text and "Bilan" in listing.text
-    project = admin.get(f"/admin/campaigns/{world['c'].id}")
+    row = next(item for item in listing.context["rows"] if item["project"].id == world["c"].id)
+    assert row["questionnaires"] == len(world["c"].stages)
+    project = admin.get(f"/admin/projects/{world['c'].id}")
     assert project.status_code == 200
-    assert f'href="/admin/stages/{s2.id}"' in project.text
-    assert f'href="/admin/stages/{s3.id}"' in project.text
-    assert "chevauche le n° 2" in project.text
+    assert 'id="questionnaires"' in project.text
+    assert f'href="/admin/projects/{world["c"].id}/questionnaires"' in project.text   # Round 10: card → list
+    # Fix10: the Questionnaires card summarises the schedules ("Quotidien et hebdomadaire").
+    assert "hebdomadaire" in project.text.lower()
+    assert "Suivi hebdomadaire" not in listing.text and "Bilan" not in listing.text
+    assert "chevauche le n° 2" not in project.text
     assert f'/admin/stages/{s3.id}/move' not in project.text
-    assert project.text.index("Suivi hebdomadaire") < project.text.index("Bilan")
 
 
 def test_custom_questionnaire_form_creates_personal_schedule(admin, app, db):
@@ -114,7 +117,7 @@ def test_custom_questionnaire_form_creates_personal_schedule(admin, app, db):
         "schedule_0_exact_time": "",
         "schedule_0_reminder_delay": "2",
     }
-    invalid = post(admin, f"/admin/campaigns/{project.id}/stages", form)
+    invalid = post(admin, f"/admin/projects/{project.id}/stages", form)
     assert invalid.status_code == 422
     assert "Personnalisé" in invalid.text
     assert 'name="schedule_0_weekdays"' in invalid.text
@@ -123,7 +126,7 @@ def test_custom_questionnaire_form_creates_personal_schedule(admin, app, db):
     assert "Rappels max" in invalid.text
 
     form["schedule_0_weekdays"] = ["0", "2"]
-    saved = post(admin, f"/admin/campaigns/{project.id}/stages", form)
+    saved = post(admin, f"/admin/projects/{project.id}/stages", form)
     assert saved.status_code == 303
     stage = db.scalar(select(Stage).where(Stage.campaign_id == project.id))
     version = db.scalar(select(ScheduleVersion).where(ScheduleVersion.stage_id == stage.id))
@@ -144,16 +147,17 @@ def test_custom_questionnaire_form_creates_personal_schedule(admin, app, db):
                     {"weekdays": [0, 2], "time_mode": "morning", "reminder_delay": 1},
                     date(2027, 1, 14), existing_stage=False, role="teacher")
     db.commit()
-    listing = admin.get("/admin/campaigns")
+    listing = admin.get("/admin/projects")
     row = next(item for item in listing.context["camps"] if item["id"] == current.id)
     assert "jour" in row["rate_txt"] and "réponse" not in row["rate_txt"]
 
-    edit = admin.get(f"/admin/stages/{stage.id}")
+    edit = admin.get(f"/admin/stages/{stage.id}?section=schedule")
     assert edit.status_code == 200
     assert 'name="effective_from"' in edit.text
     assert "En vigueur à partir du" in edit.text
     assert "historique" not in edit.text.lower()
-    assert _only_altcha_scripts(edit.text)
+    assert 'src="/static/js/q9.js"' in edit.text
+    assert not re.search(r"<script(?![^>]+src=)", edit.text)
 
 
 def test_users_subject_chips_and_inline_editor_persist(admin, world, db):
@@ -176,7 +180,7 @@ def test_users_subject_chips_and_inline_editor_persist(admin, world, db):
 
 
 def test_admin_layout_receives_round7_navigation_context(admin, world):
-    page = admin.get("/admin/campaigns")
+    page = admin.get("/admin/projects")
     assert page.status_code == 200
     nav = page.context["nav7"]
     assert [tab["id"] for tab in nav["management_tabs"]] == [
@@ -192,42 +196,44 @@ def test_indicator_picker_is_in_question_editor_and_scale_link_errors(admin, wor
     target = _question(db, "humeur_init")
     edit = admin.get(f"/admin/questions/{question.id}/edit")
     assert edit.status_code == 200
-    assert "Même indicateur que…" in edit.text
-    assert 'class="indicator-picker"' in edit.text
+    # Round 10: "Linked questions" section; candidates are listed in the "Link similar question" dialog.
+    assert "Questions liées" in edit.text and 'value="link_open"' in edit.text
     assert 'name="min"' in edit.text and 'name="max"' in edit.text
-    assert f'value="{target.id}"' in edit.text
+    picker = admin.get(f"/admin/questions/{question.id}/edit?link=1")
+    assert f'name="link_pick" value="{target.id}"' in picker.text
 
     linked = post(admin, f"/admin/questions/{question.id}",
                   _scale_form(question, indicator_id=str(target.id)))
     assert linked.status_code == 303
-    assert _question(db, "bilan_hum").indicator_id is not None
+    assert _question(db, "bilan_hum").link_key is not None   # Round 10: link groups are the only link model
     linked_page = admin.get(f"/admin/questions/{question.id}/edit")
-    assert "Délier" in linked_page.text and "Changer de question…" in linked_page.text
+    assert 'name="unlink"' in linked_page.text
+    assert f'value="{target.id}"' in linked_page.text
 
     rejected = post(admin, f"/admin/questions/{question.id}", _scale_form(question, max="10"))
     assert rejected.status_code == 422
-    assert 'class="card form-card indicator-card sec-error"' in rejected.text
-    assert "Gardez 1–5, ou cliquez « Délier »" in rejected.text
+    assert 'class="alert danger"' in rejected.text
+    assert 'name="unlink"' in rejected.text
     assert 'name="max" value="10"' in rejected.text
     assert (_question(db, "bilan_hum").min, _question(db, "bilan_hum").max) == (1, 5)
     assert admin.get(f"/admin/questions/{question.id}/indicator").status_code == 404
 
 
 def test_chart_data_and_admin_tables_have_mobile_fallbacks(admin, world):
-    charts = admin.get(f"/admin/campaigns/{world['c'].id}/charts")
+    charts = admin.get(f"/admin/projects/{world['c'].id}/charts?lens=roles&period=all")
     assert charts.status_code == 200
     assert "Afficher les données" in charts.text
     assert 'class="table-wrap chart-data-desktop"' in charts.text
     assert 'class="chart-data-mobile"' in charts.text
     assert "· n " in charts.text or "Aucune réponse" in charts.text
 
-    projects = admin.get("/admin/campaigns")
-    project = admin.get(f"/admin/campaigns/{world['c'].id}")
+    projects = admin.get("/admin/projects")
+    project = admin.get(f"/admin/projects/{world['c'].id}")
     users = admin.get("/admin/teachers")
-    assert 'class="data campaigns r7-card-table"' in projects.text
-    assert 'class="data stages r7-card-table"' in project.text
+    assert 'class="a9-project-grid"' in projects.text
+    assert 'class="a9-hub-grid"' in project.text
     assert 'class="data teachers teachers5"' in users.text
-    assert 'class="card r7-timeline-mobile"' in project.text
+    assert 'class="a9-summary-grid"' in project.text
     assert all(_only_altcha_scripts(r.text) for r in (projects, project, users, charts))
 
     css = (ROOT / "app/static/r5-admin.css").read_text()
@@ -236,5 +242,8 @@ def test_chart_data_and_admin_tables_have_mobile_fallbacks(admin, world):
     assert ".r7-timeline-mobile" in css
     assert "@media (max-width: 720px)" in css
     assert ".chart-data-desktop { display: none; }" in css
+    r9_css = (ROOT / "app/static/admin9.css").read_text()
+    assert "@media(max-width:760px)" in r9_css
+    assert ".a9-project-grid" in r9_css and ".a9-hub-grid" in r9_css
     assert ".chart-data-mobile { display: flex" in css
     assert ".viz-scroll { overflow-x: auto; }" in css

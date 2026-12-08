@@ -1,0 +1,32 @@
+{% extends "q9/_layout.html" %}{% from "q9/_layout.html" import crumbs, csrf with context %}{% from "q9/_tree10.html" import branch, search_box with context %}
+{% set rr = 'r9q.r10.' %}
+{% block title %}{{ t(rr ~ 'reuse.title') }}{% endblock %}
+{% block content %}
+{{ crumbs(project, project_name, stage=stage, current=t(rr ~ 'reuse.title')) }}
+<header class="page-head9"><div><h1>{{ t(rr ~ 'reuse.title') }}</h1><p>{{ t(rr ~ 'reuse.subtitle', name=stage_name) }}</p></div></header>
+{% if error %}<div class="alert danger" role="alert">{{ t(rr ~ 'reuse.error_' ~ error) }}</div>{% endif %}
+<form class="card pk-card" method="post" action="/admin/stages/{{ stage.id }}/reuse" data-enhance="q10-reuse" data-pk-i18n="{{ pk_i18n }}">
+{{ csrf() }}<input type="hidden" name="js" value="0" data-pk-js>
+<input type="hidden" name="sel_was" value="{{ selected_order|join(',') }}">
+{% for node in tree.walk() %}{% if not node.is_question and node.state == 'all' and node.selectable_ids %}<input type="hidden" name="node_was" value="{{ node.key }}">{% endif %}{% endfor %}
+{{ search_box(tree, 'reuse', 'search', 'clear_search') }}
+<div class="pk-tree" role="tree" aria-multiselectable="true" aria-label="{{ t(rr ~ 'tree.scope') }}">{% for root in tree.roots %}{{ branch(root, tree, 'reuse') }}{% else %}<p class="pk-empty">{{ t(rr ~ 'tree.empty') }}</p>{% endfor %}</div>
+<div class="pk-footer2" data-pk-footer aria-live="polite">
+{% if not selected_order %}
+  <p class="pk-fhead"><strong>{{ t(rr ~ 'reuse.none_selected') }}</strong></p>
+  <p class="pk-fnote">{{ t(rr ~ 'reuse.where_hint', name=stage_name) }}</p>
+{% else %}
+  <p class="pk-fhead"><strong>{{ pl(rr ~ 'reuse.n_selected', selected_order|length) }}</strong>{% if tree.hidden_selected %} <span class="pk-hidden-note">· {{ pl(rr ~ 'reuse.n_hidden', tree.hidden_selected) }}</span>{% endif %}</p>
+  {% if plan.skipped %}<p class="pk-fnote">{{ pl(rr ~ 'reuse.n_skipped_date', plan.skipped|length) }}</p>{% endif %}
+  {% if plan.dests %}<div class="pk-dest" role="table" aria-label="{{ t(rr ~ 'reuse.where') }}"><p class="pk-dest-title" role="row"><span role="columnheader">{{ t(rr ~ 'reuse.where') }}</span></p>
+  {% for d in plan.dests %}
+    <div class="pk-dest-row" role="row"><span class="pk-dest-path" role="cell">{% if d.kind == 'plain' %}{{ t(rr ~ 'reuse.plain') }}{% else %}{% if d.code %}<span class="pk-code">{{ d.code }} ·</span> {% endif %}{{ d.label }}{% endif %}</span><span class="pk-dest-n" role="cell">{{ d.count }}</span><span class="pk-dest-chip" role="cell">{% if d.chip %}<span class="badge {{ 'ok' if d.chip == 'new' else 'accent' if d.chip == 'added' else 'neutral' }}">{{ t(rr ~ 'reuse.chip_' ~ d.chip) }}</span>{% endif %}</span>
+    {% if d.near %}<fieldset class="pk-near"><legend>{{ t(rr ~ 'reuse.near', name=d.source.labels.get(lang) or d.source.labels.get('fr')) }} {% for c in d.near %}{% if c.code %}<span class="pk-code">{{ c.code }} ·</span> {% endif %}{{ c.labels.get(lang) or c.labels.get('fr') }}{% if not loop.last %}, {% endif %}{% endfor %}</legend><label class="q9-check"><input type="radio" name="near_{{ d.source.id }}" value="create"{% if d.near_choice == 'create' %} checked{% endif %}><span>{{ t(rr ~ 'reuse.near_create', name=d.source.labels.get(lang) or d.source.labels.get('fr')) }}</span></label>{% for c in d.near %}<label class="q9-check"><input type="radio" name="near_{{ d.source.id }}" value="use:{{ c.id }}"{% if d.near_choice == 'use:' ~ c.id %} checked{% endif %}><span>{{ t(rr ~ 'reuse.near_use') }} {% if c.code %}<span class="pk-code">{{ c.code }} ·</span> {% endif %}{{ c.labels.get(lang) or c.labels.get('fr') }}</span></label>{% endfor %}</fieldset>{% endif %}</div>
+    {% for g in d.groups %}<div class="pk-dest-row sub" role="row"><span class="pk-dest-path" role="cell">{% if g.code %}<span class="pk-code">{{ g.code }} ·</span> {% endif %}{{ g.label }}</span><span class="pk-dest-n" role="cell">{{ g.count }}</span><span class="pk-dest-chip" role="cell"><span class="badge {{ 'ok' if g.chip == 'new' else 'accent' if g.chip == 'added' else 'neutral' }}">{{ t(rr ~ 'reuse.chip_' ~ g.chip) }}</span></span></div>{% endfor %}
+  {% endfor %}</div>{% endif %}
+  {% for w in role_warnings %}<div class="pk-warn" role="status"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5v4M8 10.8v.2"/></svg><p>{{ pl(rr ~ 'reuse.role_warning', w.count, role=t(rq ~ 'role.' ~ w.role), name=stage_name, a_role=t(rr ~ 'role_a.' ~ w.role)) }}</p></div>{% endfor %}
+{% endif %}
+  <div class="pk-bar">{% if linkable %}<input type="hidden" name="link_shown" value="1"><input type="hidden" name="link_default" value="{{ '1' if link_default else '0' }}"><label class="pk-link-copies"><input type="checkbox" name="link_copies" value="1"{% if link_copies %} checked{% endif %}><span><strong>{{ t(rr ~ 'reuse.link_copies') }}</strong><small>{{ t(rr ~ 'reuse.link_copies_hint') }}</small></span></label>{% else %}<span></span>{% endif %}<div class="pk-bar-actions"><noscript><button class="btn secondary" type="submit" name="action" value="update">{{ t(rr ~ 'reuse.update') }}</button></noscript><a class="btn ghost" href="/admin/stages/{{ stage.id }}">{{ t(rq ~ 'cancel') }}</a><button class="btn primary" type="submit" name="action" value="copy" data-pk-copy{% if not copy_count %} disabled{% endif %}>{% if copy_count %}{{ pl(rr ~ 'reuse.copy_n', copy_count) }}{% else %}{{ t(rr ~ 'reuse.copy') }}{% endif %}</button></div></div>
+</div>
+</form>
+{% endblock %}

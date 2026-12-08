@@ -22,13 +22,14 @@ def test_no_project_user_is_sent_to_projects_without_student_header(new_client, 
     client = client_for(new_client, login, NO_PROJECT)
 
     response = client.get("/entries")
-    assert response.status_code == 303 and response.headers["location"] == "/projects"
+    assert response.status_code == 200 and response.context["rows"] == []
+    assert "Nadia Petit" not in response.text
     response = client.get("/projects")
     assert response.status_code == 200
     assert "Mes projets" in response.text
     assert "Vous ne participez à aucun projet pour l’instant" in response.text
     assert "Quand un administrateur vous ajoutera à un projet" in response.text
-    assert "student-chip" not in response.text and "Mes entrées" not in response.text
+    assert "student-chip" not in response.text and "Mes réponses" not in response.text
 
 
 def test_projects_banner_has_count_link_and_fill_button(project_world, new_client, login):
@@ -52,23 +53,24 @@ def test_fill_uses_core_kind_order_and_hides_single_project_group_header(
 
     client = client_for(new_client, login, TEACHER)
     response = client.get("/fill")
-    kinds = [card["kind"] for card in response.context["cards"]]
-    # The route preserves the core's actionable-custom-first order.
-    assert kinds == ["custom", "free"]
-    assert 'class="fill7-group-title"' not in response.text
-    assert "Aujourd&#39;hui" in response.text
+    group = response.context["groups"][0]
+    assert group["lessons"] and [card["stage"].periodicity for card in group["cards"]] == ["free"]
+    # Scheduled lesson actions remain before non-lesson questionnaires.
+    assert response.text.index("Pas de cours aujourd’hui") < response.text.index("Journal libre")
 
 
-def test_late_status_is_an_orange_info_pill(custom_world, new_client, login):
+def test_due_lesson_uses_round9_actions_instead_of_legacy_late_pill(custom_world, new_client, login):
     client = client_for(new_client, login, TEACHER)
     response = client.get("/fill")
-    assert '<span class="st-pill warn">' in response.text
-    assert "En retard" in response.text
-    assert re.search(r'<span class="st-pill warn">\s*<svg class="icon"', response.text)
+    assert '<span class="st-pill warn">' not in response.text
+    lesson = response.context["groups"][0]["lessons"][0]
+    assert lesson["href"].replace("&", "&amp;") in response.text
+    assert f'action="/fill/{lesson["stage"].id}/no-lesson"' in response.text
 
     stage, subject = custom_world["stage"], custom_world["subject"]
     response = client.get(f"/fill/{stage.id}?day=2027-02-24&subject_id={subject.id}")
-    assert '<span class="st-pill warn">' in response.text and "En retard" in response.text
+    assert response.context["day_text"].startswith("mer. 24 févr.")   # fix10 D30 short date family
+    assert response.context["subject_label"] == "Français"
 
 
 def test_student_and_teacher_navigation_matches_participant_catalog(
@@ -76,34 +78,32 @@ def test_student_and_teacher_navigation_matches_participant_catalog(
     student = client_for(new_client, login, STUDENT)
     response = student.get("/fill")
     assert "Bonjour Alex" in response.text
-    assert "Voici ton questionnaire" in response.text
-    assert "Mes entrées" not in response.text
+    assert "Un questionnaire est prêt pour toi aujourd’hui." in response.text
+    assert len(response.context["week"]) == 5
+    assert "Mes réponses" in response.text
 
     teacher = client_for(new_client, login, TEACHER)
     response = teacher.get("/entries")
     assert response.status_code == 200 and 'name="project"' not in response.text
-    assert 'aria-current="page">Mes entrées</a>' in response.text
+    assert 'aria-current="page">Mes réponses</a>' in response.text
 
 
 def test_parent_help_and_absences_are_project_scoped(custom_world, new_client, login):
     parent = client_for(new_client, login, PARENT)
     fill = parent.get("/fill")
-    assert "Vos questionnaires de parent." in fill.text
-    assert 'class="r7-hint"' in fill.text
-    assert "Vos réponses sont signées" in fill.text
-    assert "Absences de l&#39;élève" not in fill.text
+    assert "Une absence aujourd’hui pour Alex ?" in fill.text      # fix10: names the student (resp-05)
+    assert "Enregistrer une absence" in fill.text
 
     response = parent.get("/absences")
-    assert response.status_code == 303
-    assert response.headers["location"] == f"/absences?project={custom_world['campaign'].id}"
-    scoped = parent.get(response.headers["location"])
-    assert scoped.status_code == 200
-    assert "Absences de l&#39;élève" in scoped.text and "Gestion :" not in scoped.text
+    assert response.status_code == 200
+    assert response.context["project"].id == custom_world["campaign"].id
+    assert response.context["absence_title"].startswith("Absences d’Alex M.")
+    assert "Gestion :" not in response.text
 
 
 def test_reader_projects_nav_and_scoped_parent_copy(custom_world, project_world, new_client, login, db):
     project_admin = client_for(new_client, login, ADMIN)
-    for path in ("/projects", "/admin/students", "/admin/campaigns/new"):
+    for path in ("/projects", "/admin/students", "/admin/projects/new"):
         response = project_admin.get(path)
         assert response.status_code == 200, path
         assert "Gestion :" not in response.text, path
@@ -119,8 +119,9 @@ def test_reader_projects_nav_and_scoped_parent_copy(custom_world, project_world,
 
     reader = client_for(new_client, login, OTHER)
     projects = reader.get("/projects")
-    assert 'aria-current="page">Mes projets</a>' in projects.text
-    assert 'aria-current="page">Entrées</a>' not in projects.text
+    assert all(f'href="/reader?project={project.id}"' in projects.text
+               for project, _stage in project_world["projects"])
+    assert 'aria-current="page">Réponses</a>' not in projects.text
 
     member = db.scalar(select(ProjectMember).where(
         ProjectMember.project_id == custom_world["campaign"].id,
@@ -130,7 +131,7 @@ def test_reader_projects_nav_and_scoped_parent_copy(custom_world, project_world,
     parent = client_for(new_client, login, PARENT)
     response = parent.get(f"/reader/entries?project={custom_world['campaign'].id}")
     assert response.status_code == 200
-    assert response.context["parent_meta"] == ""
+    assert response.context["project"].id == custom_world["campaign"].id
     assert "projet ouvert par l&#39;administrateur" not in response.text
 
 
@@ -146,7 +147,7 @@ def test_anonymous_reader_rows_show_subline_and_subject(
     entries = reader.get(f"/reader/entries?project={custom_world['campaign'].id}")
     assert entries.status_code == 200
     assert "Enseignant(e) · Français" in entries.text
-    assert "Entrées anonymes : nom masqué par l&#39;enseignant" in entries.text
+    assert TEACHER not in entries.text and "Sam Lee" not in entries.text
 
     calendar = reader.get(f"/reader/calendar?project={custom_world['campaign'].id}")
     assert calendar.status_code == 200

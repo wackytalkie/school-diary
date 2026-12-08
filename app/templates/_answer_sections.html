@@ -1,0 +1,5 @@
+{#- Round 12: one submission's answers, grouped — loose answers (date, lesson, subject) first,
+    then one collapsed block per category with its answer count.  Used by the respondent,
+    reader and admin submission views. -#}
+{% macro rows(items) %}{% for item in items %}{% if item.kind == 'group' %}<div class="r9-answer-group"><dt>{{ item.label }}</dt><dd></dd></div>{% elif item.kind == 'category' %}<div class="r9-answer-section"><dt>{{ item.label }}</dt><dd></dd></div>{% else %}<div><dt>{{ item.label }}</dt><dd>{{ item.value }}{% if item.warning %}<small class="r8n-history-warning">{{ item.warning }}</small>{% endif %}</dd></div>{% endif %}{% endfor %}{% endmacro %}
+{% macro grouped(sections, pl) %}<div class="r12-grouped">{% if sections.loose %}<dl class="r12-answers">{{ rows(sections.loose) }}</dl>{% endif %}{% for section in sections.sections %}<details class="r12-answer-section"><summary><span>{{ section.label }}</span><small>{{ pl('r12.answers.count', section.count) }}</small></summary><dl class="r12-answers">{{ rows(section['items']) }}</dl></details>{% endfor %}</div>{% endmacro %}

@@ -1,5 +1,0 @@
-{{ hello }}
-
-{{ title }}
-{{ body }}
-{{ url }}

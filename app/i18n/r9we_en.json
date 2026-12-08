@@ -1,0 +1,5 @@
+{
+  "wk.mail.week_range": "Week {start}–{end}",
+  "wk.mail.digest_filled_late": "Filled late · {date}",
+  "wk.mail.digest_sub_late": " · {n} late"
+}

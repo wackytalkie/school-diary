@@ -47,19 +47,19 @@ from . import campaigns as C
 from . import mailer
 from . import periods as P
 from . import schedules as S
+from . import weekly
 from . import lists
-from .db import Campaign, Entry, ListItem, SentMail, Stage, utcnow
-from .fill import entry_day, period_entry, respondent_totals, user_for_email
+from .db import Campaign, ListItem, SentMail, Stage, utcnow
+from .fill import period_entry, respondent_totals, user_for_email
 from .i18n import LANG_CODES
 from .offdays import calendar_for, period_optional
-from . import admins
 from .roles import PARENT, STUDENT, TEACHER, norm, respondent_role
 from .views import to_local
 
 log = logging.getLogger(__name__)
 
-INVITE, THANKS, NEXT, FINAL, REMINDER, MISSED, DIGEST, CANCEL = (
-    "invite", "thanks", "next", "final", "reminder", "missed", "digest", "cancel")
+INVITE, THANKS, NEXT, FINAL, REMINDER, DIGEST, CANCEL = (
+    "invite", "thanks", "next", "final", "reminder", "digest", "cancel")
 KINDS = (INVITE, THANKS, NEXT, FINAL, REMINDER, DIGEST, CANCEL)
 CATCHUP_CANCEL_DAYS = 14
 CATCHUP_THANKS_DAYS = 7
@@ -343,7 +343,7 @@ def build_final(db, env, r: Recipient, c: Campaign, today: date) -> MailModel:
     text = C.tr(c.final_thanks, r.lang)
     if text:
         m.p(_html_text(text), text)
-    sch = C.schedule(c)
+    sch = C.collecting_schedule(c)
     mine = [sd for sd in sch if any(x.email == r.email for x in sd.stage.respondents)]
     done = due = 0
     for sd in mine:
@@ -379,7 +379,7 @@ def build_cancel(db, env, r: Recipient, c: Campaign, today: date) -> MailModel:
         m.box(t("m5.cancel_message"), msg)
     m.p(*_rich(t, "m5.cancel_thanks_tu" if r.tu else "m5.cancel_thanks"))
     tz = env.settings.tz
-    mine = [sd for sd in C.schedule(c) if any(x.email == r.email for x in sd.stage.respondents)]
+    mine = [sd for sd in C.collecting_schedule(c) if any(x.email == r.email for x in sd.stage.respondents)]
     done = due = 0
     for sd in mine:
         if sd.stage.periodicity != P.FREE:
@@ -469,50 +469,6 @@ def notify_parent_absence(sessionmaker, settings, translations, sender, student_
         db.close()
 
 
-def _period_words(t, lang: str, st: Stage, p: P.Period) -> str:
-    if st.periodicity == P.WEEKLY:
-        return t("m5.period_range", wd_start=weekday(p.start, lang, t), start=fmt_s(p.start),
-                 wd_end=weekday(p.end, lang, t), end=fmt_s(p.end))
-    if st.periodicity == P.DAILY:
-        return f"{weekday(p.start, lang, t)} {fmt_s(p.start)}"
-    return fmt(p.end)
-
-
-def _unit(st: Stage) -> str | None:
-    return {P.WEEKLY: "week", P.DAILY: "day"}.get(st.periodicity)
-
-
-def build_reminder(db, env, r: Recipient, c: Campaign, sd: C.StageDates, p: P.Period, today: date) -> MailModel:
-    t = env.translations.translator(r.lang)
-    st = sd.stage
-    per = st.periodicity
-    name = C.tr(st.name, r.lang)
-    deadline = p.end
-    subj = {P.WEEKLY: t("m5.reminder_subject_weekly", stage=name, start=fmt_s(p.start), end=fmt_s(p.end)),
-            P.DAILY: t("m5.reminder_subject_daily", stage=name, wd=weekday(p.start, r.lang, t), date=fmt_s(p.start)),
-            P.ONCE: t("m5.reminder_subject_once", stage=name, date=fmt(deadline))}[per]
-    m = _base_model(REMINDER, r.lang, t, env, subj, _kicker(db, t, c, r.lang, env), t(f"m5.reminder_title_{per}"),
-                    _reason(r))
-    _hello(m, t, r)
-    dl = weekday(deadline, r.lang, t) if per == P.WEEKLY else fmt(deadline)
-    key = f"m5.reminder_body_{per}" + ("_tu" if r.tu else "")
-    m.p(*_rich(t, key, strong=("stage", "period"), stage=name, period=_period_words(t, r.lang, st, p), deadline=dl))
-    m.button(_button_label(t, st), _fill_url(env, st))
-    unit = _unit(st)
-    if unit:
-        cal = calendar_for(db, c)
-        closed_p = [q for q in C.stage_periods(sd) if q.end < today
-                    and not period_optional(cal, st, q.start, q.end)]          # R6.6: optional ones not counted
-        closed = len(closed_p)
-        if closed:
-            done_closed = sum(1 for q in closed_p if period_entry(db, st.id, r.user_id, q.key) is not None) \
-                if r.user_id is not None else 0
-            key = "m5.progress_tu" if r.tu else "m5.progress"
-            txt = t(key, done=count_text(t, r.lang, unit, done_closed), total=closed)
-            m.small(escape(txt), txt)
-    return m
-
-
 def build_custom_reminder(db, env, r: Recipient, expected: list[S.ExpectedDay], today: date) -> MailModel:
     """One daily aggregate containing every still-open missed custom day for this recipient."""
     t = env.translations.translator(r.lang)
@@ -555,11 +511,15 @@ def build_daily_reminder(db, env, r: Recipient, ordinary: list[tuple], expected:
     _hello(m, t, r)
     m.p(*_rich(t, "r7.mail.reminder_intro_1" if n == 1 else "r7.mail.reminder_intro_n", n=n))
     rows = []
-    for _key, project, sd, period, _due_at in ordinary:
+    for ordinary_item in ordinary:
+        _key, project, sd, period, _due_at, *extra = ordinary_item
+        available_until = extra[0] if extra else period.end
+        is_week = sd.stage.periodicity == P.WEEKLY and sd.stage.due_weekday is not None
         rows.append({"_day": period.start,
-                     "date": f"{weekday(period.start, r.lang, t)} {fmt_s(period.start)}",
+                     "date": (t("wk.mail.week_range", start=fmt_s(period.start), end=fmt_s(period.end))
+                              if is_week else f"{weekday(period.start, r.lang, t)} {fmt_s(period.start)}"),
                      "subject": "", "stage": C.tr(sd.stage.name, r.lang),
-                     "project": C.campaign_name(project, r.lang), "until": fmt_s(period.end)})
+                     "project": C.campaign_name(project, r.lang), "until": fmt_s(available_until)})
     for item in expected:
         subject = lists.label(db.get(ListItem, item.subject_id), r.lang) if item.subject_id is not None else ""
         rows.append({"_day": item.day, "date": f"{weekday(item.day, r.lang, t)} {fmt_s(item.day)}",
@@ -574,38 +534,6 @@ def build_daily_reminder(db, env, r: Recipient, ordinary: list[tuple], expected:
     m.small(escape(t("r7.mail.no_lesson")), t("r7.mail.no_lesson"))
     m.small(escape(t("r7.mail.one_daily")), t("r7.mail.one_daily"))
     m.button(t("r7.mail.fill"), env.settings.base_url.rstrip("/") + "/fill")
-    return m
-
-
-def build_missed(db, env, r: Recipient, c: Campaign, sd: C.StageDates, p: P.Period, today: date) -> MailModel:
-    t = env.translations.translator(r.lang)
-    st = sd.stage
-    per = st.periodicity
-    name = C.tr(st.name, r.lang)
-    subj = {P.WEEKLY: t("m5.missed_subject_weekly", stage=name, start=fmt_s(p.start), end=fmt_s(p.end)),
-            P.DAILY: t("m5.missed_subject_daily", stage=name, date=fmt_s(p.start)),
-            P.ONCE: t("m5.missed_subject_once", stage=name)}[per]
-    m = _base_model(MISSED, r.lang, t, env, subj, _kicker(db, t, c, r.lang, env),
-                    t(f"m5.missed_title_{per}"), _reason(r))
-    _hello(m, t, r)
-    key = f"m5.missed_body_{per}" + ("_tu" if r.tu else "")
-    m.p(*_rich(t, key, strong=("stage", "period"), stage=name, period=_period_words(t, r.lang, st, p)))
-    cur = C.period_at(sd, today) if c.status == C.RUNNING and sd.state(today) == C.CURRENT else None
-    if cur is not None and per in (P.WEEKLY, P.DAILY) \
-            and (r.user_id is None or period_entry(db, st.id, r.user_id, cur.key) is None):
-        key = f"m5.missed_now_{per}" + ("_tu" if r.tu else "")
-        m.p(*_rich(t, key, period=_period_words(t, r.lang, st, cur)))
-        m.button(t("m5.btn_current_week") if per == P.WEEKLY else t("m5.btn_daily"), _fill_url(env, st))
-    unit = _unit(st)
-    if unit:
-        cal = calendar_for(db, c)
-        closed = [q for q in C.stage_periods(sd) if q.end < today and not period_optional(cal, st, q.start, q.end)]
-        done = 0
-        if r.user_id is not None:
-            done = sum(1 for q in closed if period_entry(db, st.id, r.user_id, q.key) is not None)
-        key = "m5.missed_stats_tu" if r.tu else "m5.missed_stats"
-        txt = t(key, done=count_text(t, r.lang, unit, done), total=len(closed))
-        m.small(escape(txt), txt)
     return m
 
 
@@ -634,7 +562,7 @@ def build_digest(db, env, r_email: str, r_name: str, lang: str, today: date, tz)
             continue
         if c.status not in (C.RUNNING, C.FINISHED):
             continue
-        sch = C.schedule(c)
+        sch = C.collecting_schedule(c)
         project_cards = []
         for sd in sch:
             # A free journal has no expected questionnaire and therefore does
@@ -645,7 +573,7 @@ def build_digest(db, env, r_email: str, r_name: str, lang: str, today: date, tz)
                 continue
             card = _digest_card(db, env, t, lang, c, sd, len(sch), ws, we, today, tz)
             if card is not None:
-                card["url"] = f"{base}/admin/campaigns/{c.id}/fill?stage={sd.stage.id}"
+                card["url"] = f"{base}/admin/projects/{c.id}/fill?stage={sd.stage.id}"
                 card["link"] = t("m5.digest_link")
                 cards.append(card)
                 project_cards.append(card)
@@ -730,6 +658,37 @@ def _digest_card(db, env, t, lang, c: Campaign, sd: C.StageDates, n_stages: int,
         if not rows:
             return None
         return {"name": name, "sub": t("r7.mail.digest_custom_sub", done=done_all, total=due_all), "rows": rows}
+    if per == P.WEEKLY and st.due_weekday is not None:
+        # One digest covers the previous ISO week: the same lines as before, plus "filled late".
+        mondays = [monday for monday in weekly.expected_weeks(st)
+                   if monday <= we and monday + timedelta(days=6) >= ws]
+        if not mondays:
+            return None
+        monday = mondays[-1]
+        done = late = 0
+        for nm, u in people:
+            state = weekly.week_state(db, st, u.id if u is not None else None, monday, today)
+            if state.entries:
+                done += 1
+                when = fmt_s(to_local(state.entries[0].created_at, tz).date())
+                if state.on_time or state.off:
+                    rows.append((nm, "ok", t("m5.digest_filled", date=when)))
+                else:
+                    late += 1
+                    rows.append((nm, "ok", t("wk.mail.digest_filled_late", date=when)))
+            elif state.off:
+                rows.append((nm, "n", t("m5.digest_optional")))
+            elif state.state == "missed":
+                rows.append((nm, "miss", t("m5.digest_missed")))
+            else:
+                rows.append((nm, "n", t("m5.digest_open")))
+        first, last = max(monday, ws), min(monday + timedelta(days=6), we)
+        if sd.end is not None:
+            last = min(last, sd.end)
+        sub = t("m5.digest_sub_weekly", start=fmt_s(first), end=fmt_s(last), done=done, total=len(people))
+        if late:
+            sub += t("wk.mail.digest_sub_late", n=late)
+        return {"name": name, "sub": sub, "rows": rows}
     ps = [p for p in C.stage_periods(sd) if p.start <= we and p.end >= ws]
     if not ps:
         return None
@@ -799,13 +758,6 @@ def _needs(state: dict[Marker, SentMail], key: Marker, now: datetime) -> bool:
     return now - row.sent_at >= RETRY_AFTER
 
 
-def _added_on(stage: Stage, email: str, tz) -> date | None:
-    for r in stage.respondents:
-        if r.email == email:
-            return to_local(r.added_at, tz).date() if r.added_at else None
-    return None
-
-
 def plan(db: Session, now: datetime, env: SchedEnv) -> list[PlannedMail]:
     """Every mail due at ``now`` (naive UTC) that has not been sent yet (status transitions applied first)."""
     tz = env.settings.tz
@@ -823,7 +775,7 @@ def plan(db: Session, now: datetime, env: SchedEnv) -> list[PlannedMail]:
                                 .order_by(Campaign.id)).all())
     for c in campaigns:
         try:
-            sch = C.schedule(c)
+            sch = C.collecting_schedule(c)
             n = len(sch)
             cal = calendar_for(db, c)
             for i, sd in enumerate(sch):
@@ -867,6 +819,39 @@ def plan(db: Session, now: datetime, env: SchedEnv) -> list[PlannedMail]:
                     continue
                 if st.periodicity == P.FREE:
                     continue
+                if st.periodicity == P.WEEKLY and st.due_weekday is not None:
+                    # A weekly questionnaire remains reminder-eligible through
+                    # its participant-school-day catch-up, including when a new
+                    # ISO week has started.  Each date gets its own marker so
+                    # ``max_reminders`` caps successful sends, not attempts.
+                    if (c.status != C.RUNNING or not st.reminders_on
+                            or not S.participant_school_day(db, cal, st, "", None, today)):
+                        continue
+                    for monday in weekly.expected_weeks(st, today):
+                        if weekly.off_kind(db, st, monday, cal):
+                            continue          # a week with no school day is optional: no reminder
+                        due = weekly.effective_due(db, st, monday, None, cal)
+                        until = weekly.catchup_end(db, st, monday)
+                        if not (due <= today <= until):
+                            continue
+                        pkey = weekly.week_key(monday)
+                        prefix = f"wk:{pkey}@"
+                        for e in emails:
+                            u = user_for_email(db, e)
+                            if u is not None and weekly.week_entries(db, st, u.id, monday):
+                                continue
+                            sent = sum(1 for marker, row in state.items()
+                                       if marker[0] == REMINDER and marker[2] == st.id and marker[3] == e
+                                       and marker[4].startswith(prefix) and row.ok)
+                            if sent >= st.max_reminders:
+                                continue
+                            key = (REMINDER, c.id, st.id, e, prefix + today.isoformat())
+                            if not _needs(state, key, now):
+                                continue
+                            due_at = P.at_local(today, P.effective_reminder_time(st), tz)
+                            period = P.Period(pkey, monday, monday + timedelta(days=6))
+                            ordinary_due.setdefault(e, []).append((key, c, sd, period, due_at, until))
+                    continue
                 # reminders
                 if c.status == C.RUNNING and st.reminders_on and sd.state(today) == C.CURRENT:
                     p = C.period_at(sd, today)
@@ -886,8 +871,8 @@ def plan(db: Session, now: datetime, env: SchedEnv) -> list[PlannedMail]:
                                 u = user_for_email(db, e)
                                 if u is not None and period_entry(db, st.id, u.id, p.key) is not None:
                                     continue
-                                due_at = P.at_local(rday, P.REMINDER_TIME, tz)
-                                ordinary_due.setdefault(e, []).append((key, c, sd, p, due_at))
+                                due_at = P.at_local(rday, P.effective_reminder_time(st), tz)
+                                ordinary_due.setdefault(e, []).append((key, c, sd, p, due_at, p.end))
             # final thanks
             end = C.campaign_end(c)
             if not c.is_legacy and c.status == C.FINISHED and end is not None and 0 < (today - end).days <= CATCHUP_FINAL_DAYS:

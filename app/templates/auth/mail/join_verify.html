@@ -1,0 +1,7 @@
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{{ t('r11.mail.verify.subject', project=project) }}{% endblock %}
+{% block preheader %}{{ t('r11.mail.verify.heading') }}{% endblock %}
+{% block heading %}{{ t('r11.mail.verify.heading') }}{% endblock %}
+{% block body %}{{ t('r11.mail.verify.body', project=project, role=role) }}{% endblock %}
+{% block button %}{{ t('r11.mail.verify.button') }}{% endblock %}
+{% block footnote %}{{ t('r11.mail.verify.footnote') }}{% endblock %}

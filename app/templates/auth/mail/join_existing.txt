@@ -1,0 +1,9 @@
+{{ t('auth.mail.hello_noname') }}
+
+{{ t('r11.mail.existing.body', project=project) }}
+
+{{ t('auth.mail.text_link', label=t('r11.mail.existing.button'), link=join_url) }}
+
+{{ t('r11.mail.existing.footnote') }}
+
+{% include "auth/mail/_text_footer.txt" %}

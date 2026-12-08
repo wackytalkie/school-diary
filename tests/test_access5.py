@@ -7,13 +7,14 @@ from sqlalchemy import select
 
 from app import campaigns as C
 from app import entryviews as EV
-from app import lists, mailer, qstore
+from app import access, lists, mailer, qstore
 from app.anonymity import ADMIN_VIEW, MAIL_VIEW, OWNER_VIEW, READER_VIEW, author_view, respondent_label
 from app.auth import CurrentUser
 from app.db import NotifyRecipient, User
-from app.roles import (can_read_campaign, can_view_entry, get_role, set_prefs, set_role, visible_campaign_ids)
+from app.roles import get_role, read_campaign_ids, set_prefs, set_role
 from tests.conftest import ADMIN
 from tests.helpers5 import account, campaign, entry
+from tests.reader_grants import grant_reader
 
 TZ = ZoneInfo("Europe/Vilnius")
 
@@ -40,9 +41,9 @@ def world(db, settings):
     d, (sd,) = campaign(db, "Brouillon", date(2027, 3, 1), [
         {"end": date(2027, 3, 31), "per": "weekly", "resp": ["sam@school.demo.edu"], "questions": [{"key": "x"}]}],
         status="draft")
-    C.grant_reader(db, a, "morgan@school.demo.edu", settings)
-    C.grant_reader(db, k, "morgan@school.demo.edu", settings)
-    C.grant_reader(db, d, "morgan@school.demo.edu", settings)          # draft: granted but not visible yet
+    grant_reader(db, a, "morgan@school.demo.edu", settings)
+    grant_reader(db, k, "morgan@school.demo.edu", settings)
+    grant_reader(db, d, "morgan@school.demo.edu", settings)          # draft: granted but not visible yet
     db.commit()
     e_sam = entry(db, "sam@school.demo.edu", sa, "2027-W02", {"hum": 4}, created=datetime(2027, 1, 12, 15))
     e_jordan = entry(db, "jordan@school.demo.edu", sa, "2027-W01", {"hum": 2}, created=datetime(2027, 1, 8, 12))
@@ -73,32 +74,17 @@ def test_roles(db, settings):
     assert get_role(db, "t@school.demo.edu", settings) == "student"
 
 
-def test_visible_campaigns_matrix(db, world):
+def test_reader_campaigns_matrix(db, world):
+    """Live rules: reader tabs list granted, non-draft campaigns (roles.read_campaign_ids, used by the reader
+    pages and require_reading); only the owner reads every legacy campaign (access.can_read_project)."""
     a, k, d = world["a"].id, world["k"].id, world["d"].id
-    assert visible_campaign_ids(db, ADMIN, "admin") >= {a, k, d}
-    assert visible_campaign_ids(db, "morgan@school.demo.edu", "reader") == {a, k}
-    assert visible_campaign_ids(db, "other@school.demo.edu", "reader") == set()
-    assert visible_campaign_ids(db, "sam@school.demo.edu", "teacher") == {a}          # draft not visible
-    assert visible_campaign_ids(db, "kid@school.demo.edu", "student") == {k}
-    assert can_read_campaign(db, a, "morgan@school.demo.edu", "reader") is True
-    assert can_read_campaign(db, d, "morgan@school.demo.edu", "reader") is False
-    assert can_read_campaign(db, a, "other@school.demo.edu", "reader") is False
-    assert can_read_campaign(db, a, "sam@school.demo.edu", "teacher") is False       # teachers: no campaign pages
-    assert can_read_campaign(db, a, "kid@school.demo.edu", "student") is False
-    assert can_read_campaign(db, d, ADMIN, "admin") is True
-
-
-def test_can_view_entry_matrix(db, world):
-    sam_u = db.scalar(select(User).where(User.email == "sam@school.demo.edu"))
-    kid_u = db.scalar(select(User).where(User.email == "kid@school.demo.edu"))
-    m, kid = world["sam"], world["kid"]
-    assert can_view_entry(db, m, ADMIN, "admin", None)
-    assert can_view_entry(db, m, "sam@school.demo.edu", "teacher", sam_u.id)
-    assert not can_view_entry(db, kid, "sam@school.demo.edu", "teacher", sam_u.id)    # teachers never see students
-    assert can_view_entry(db, kid, "kid@school.demo.edu", "student", kid_u.id)
-    assert not can_view_entry(db, m, "kid@school.demo.edu", "student", kid_u.id)
-    assert can_view_entry(db, kid, "morgan@school.demo.edu", "reader", None)
-    assert not can_view_entry(db, kid, "other@school.demo.edu", "reader", None)
+    assert read_campaign_ids(db, "morgan@school.demo.edu") == {a, k}                  # draft not visible yet
+    assert read_campaign_ids(db, "other@school.demo.edu") == set()
+    assert read_campaign_ids(db, "sam@school.demo.edu") == set()                     # teachers: no reader tabs
+    assert read_campaign_ids(db, "kid@school.demo.edu") == set()
+    assert all(access.can_read_project(db, cid, ADMIN) for cid in (a, k, d))
+    assert not any(access.can_read_project(db, a, email) for email in (
+        "sam@school.demo.edu", "kid@school.demo.edu", "other@school.demo.edu"))
 
 
 def test_author_views(db, world, settings):
@@ -200,9 +186,11 @@ def test_role_homes_and_forbidden_pages(app, db, new_client, login):
     assert r.get("/").headers["location"] == "/reader"
     assert s.get("/").headers["location"] == "/student"
     for c in (r, s):
-        for path in ("/admin", "/admin/teachers", "/admin/settings", "/admin/questions", "/entries", "/entries/new",
+        for path in ("/admin", "/admin/teachers", "/admin/settings", "/admin/questions", "/entries/new",
                      "/admin/export.csv"):
             assert c.get(path).status_code == 403, path
+    assert r.get("/entries").status_code == 403
+    assert s.get("/entries").status_code == 200
     # a reader / student signing in for the first time does not join the legacy journal
     db.expire_all()
     assert {"morgan@school.demo.edu", "kid@school.demo.edu"}.isdisjoint({x.email for x in C.legacy_stage(db).respondents})

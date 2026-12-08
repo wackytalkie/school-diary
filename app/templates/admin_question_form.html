@@ -39,7 +39,7 @@
 {% endmacro %}
 {% block title %}{% if mode == 'edit' %}{{ t('qform.title_edit') }}{% else %}{{ t('qform.title_new') }}{% endif %}{% endblock %}
 {% block content %}
-<nav class="crumbs"><a href="/admin/questions">{{ t('questions.title') }}</a><span aria-hidden="true">/</span><span>{% if mode == 'edit' %}{{ v('key') }}{% else %}{{ t(type_key) }}{% endif %}</span></nav>
+<nav class="crumbs"><a href="/admin/questions">{{ t('questions.title') }}</a><span aria-hidden="true">/</span><span>{{ v('label_fr') if mode == 'edit' else t(type_key) }}</span></nav>
 <div class="page-head stacked">
   <h1>{% if mode == 'edit' %}{{ t('qform.title_edit') }}{% else %}{{ t('qform.title_new') }}{% endif %}</h1>
   <p class="page-sub">{{ t('form.required_note') }}</p>
@@ -58,17 +58,7 @@
     {% endif %}
   </div>
 
-  <div class="form-section{% if errs.get('key') %} has-error{% endif %}">
-    {% if mode == 'new' %}
-    <label for="key" class="section-label">{{ t('questions.key') }}</label>
-    <input type="text" id="key" name="key" value="{{ v('key') }}" maxlength="64" pattern="[a-z0-9_]+" aria-describedby="key-hint{% if errs.get('key') %} err-key{% endif %}"{% if errs.get('key') %} aria-invalid="true"{% endif %}>
-    <p class="hint" id="key-hint">{{ t('qform.key_hint') }}</p>
-    {{ err('key') }}
-    {% else %}
-    <p class="readonly"><span class="ro-label">{{ t('questions.key') }}</span> <code>{{ v('key') }}</code></p>
-    <p class="hint">{{ t('qform.key_fixed') }}</p>
-    {% endif %}
-  </div>
+  <input type="hidden" name="key" value="{{ v('key') }}">
 
   {{ labels('label', t('qform.question_label')) }}
 

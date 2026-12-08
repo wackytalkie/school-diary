@@ -122,6 +122,8 @@ def migrate(db: Session, settings, now_utc=None) -> dict[str, int]:
     stats.update(migrate7.migrate(db))
     from . import migrate7b
     stats.update({f"r7b_{k}": v for k, v in migrate7b.migrate(db, settings).items()})
+    from . import migrate8
+    stats.update({f"r8_{k}": v for k, v in migrate8.migrate(db).items()})
     db.commit()
     if stats["campaign_created"] or stats["questions_moved"] or stats["entries_moved"]:
         log.info("round-5 migration: %s", stats)

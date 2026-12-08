@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 
 from . import periods as P
 from . import qstore
-from .db import (Campaign, CampaignReader, Entry, ProjectMember, Question, Stage,
+from .db import (Campaign, Entry, Question, Stage,
                  StageRespondent, utcnow)
 from .questions import CHART_TYPES, LANGS
-from .roles import eligible_respondents, get_role, norm
+from .roles import eligible_respondents, norm
 
 DRAFT, SCHEDULED, RUNNING, FINISHED, CANCELLED = "draft", "scheduled", "running", "finished", "cancelled"
 STATUSES = (DRAFT, SCHEDULED, RUNNING, FINISHED, CANCELLED)
@@ -36,9 +36,16 @@ LEGACY_STAGE_KEY = "legacy_stage_id"
 # --------------------------------------------------------------------------- labels
 
 def tr(labels: dict | None, lang: str) -> str:
-    """{fr, lt, en} -> text in ``lang``; empty LT/EN fall back to FR."""
+    """Return the requested label, then the first available translation.
+
+    Round 9 creates content in the current UI language, so French is no
+    longer guaranteed to exist on a new draft.  Keeping French first in the
+    fallback order preserves the historical behaviour for existing rows.
+    """
     labels = labels or {}
-    return (labels.get(lang) or "").strip() or (labels.get("fr") or "").strip()
+    return ((labels.get(lang) or "").strip() or
+            next(((labels.get(code) or "").strip() for code in ("fr", "lt", "en")
+                  if (labels.get(code) or "").strip()), ""))
 
 
 def labels_in(form: dict, prefix: str) -> dict[str, str]:
@@ -81,7 +88,8 @@ def stage_state(start: date, end: date | None, today: date) -> str:
 
 def ordered_stages(campaign: Campaign) -> list[Stage]:
     # NULL exists only transiently in direct test/legacy construction; the migration materialises it at startup.
-    return sorted(campaign.stages, key=lambda s: (s.start_date or campaign.start_date, s.position, s.id))
+    return sorted(campaign.stages, key=lambda s: (s.start_date or campaign.start_date or date.max,
+                                                   s.position, s.id))
 
 
 def schedule(campaign: Campaign) -> list[StageDates]:
@@ -89,9 +97,44 @@ def schedule(campaign: Campaign) -> list[StageDates]:
     out, cursor = [], campaign.start_date
     for st in sorted(campaign.stages, key=lambda s: (s.position, s.id)):
         start = st.start_date or cursor
+        # A dateless Project can contain a draft Questionnaire.  It has no
+        # calendar position until either the Project or Questionnaire is
+        # dated, so calendar consumers simply omit it.
+        if start is None:
+            continue
         out.append(StageDates(st, start, st.end_date))
         cursor = (st.end_date or start) + timedelta(days=1)
     return sorted(out, key=lambda sd: (sd.start, sd.stage.position, sd.stage.id))
+
+
+def name_sort_key(name: str) -> str:
+    """Project lists sort by name ignoring case, punctuation and dashes ("Demo — term" < "Demo well-being")."""
+    return "".join(ch for ch in (name or "").casefold() if ch.isalnum())
+
+
+def live_stage_ids(db, stages) -> set[int]:
+    """Questionnaires in use: launched (``setup_state == "ready"``) or already holding submissions. Drafts still
+    being written in the guided/manual editor and archived questionnaires stay out of current counts,
+    completion views and the timeline. Their entries remain available to history/trend/export queries."""
+    from .db import Entry
+    from sqlalchemy import select as _select
+    stages = list(stages)
+    ids = [st.id for st in stages]
+    answered = set(db.scalars(_select(Entry.stage_id).where(Entry.stage_id.in_(ids)).distinct()).all()) if ids else set()
+    return {st.id for st in stages if getattr(st, "archived_at", None) is None and
+            (getattr(st, "setup_state", "ready") == "ready" or st.id in answered)}
+
+
+def live_schedule(db, campaign: Campaign) -> list[StageDates]:
+    """:func:`schedule` without draft questionnaires (see :func:`live_stage_ids`)."""
+    live = live_stage_ids(db, campaign.stages)
+    return [sd for sd in schedule(campaign) if sd.stage.id in live]
+
+
+def collecting_schedule(campaign: Campaign) -> list[StageDates]:
+    """Dated questionnaires still collecting. Unlike ``live_schedule``, this preserves the historical
+    scheduler behavior for an active questionnaire whose settings were saved back to draft state."""
+    return [sd for sd in schedule(campaign) if sd.stage.archived_at is None]
 
 
 def stage_dates(stage: Stage) -> StageDates:
@@ -109,18 +152,29 @@ def current_stage(campaign: Campaign, today: date) -> StageDates | None:
     """First running stage in display order (compatibility helper); use :func:`current_stages` for all."""
     if campaign.status in (DRAFT,):
         return None
-    return next((sd for sd in schedule(campaign) if sd.state(today) == CURRENT), None)
+    return next((sd for sd in schedule(campaign)
+                 if sd.stage.archived_at is None and sd.state(today) == CURRENT), None)
 
 
 def current_stages(campaign: Campaign, today: date) -> list[StageDates]:
     """All simultaneously running stages, in start/position order."""
     if campaign.status == DRAFT:
         return []
-    return [sd for sd in schedule(campaign) if sd.state(today) == CURRENT]
+    return [sd for sd in schedule(campaign)
+            if sd.stage.archived_at is None and sd.state(today) == CURRENT]
 
 
 def stage_periods(sd: StageDates, today: date | None = None) -> list[P.Period]:
     """All periods of a stage; open-ended stages are generated up to ``today``."""
+    if sd.stage.periodicity == P.WEEKLY:
+        from . import weekly
+        return [P.Period(weekly.week_key(monday), max(monday, sd.start),
+                         min(monday + timedelta(days=6), sd.end) if sd.end is not None
+                         else monday + timedelta(days=6))
+                # Preserve the historical contract: ``today`` only bounds an
+                # open-ended questionnaire; a dated questionnaire returns its
+                # complete schedule (fill grids and charts include future weeks).
+                for monday in weekly.expected_weeks(sd.stage, None if sd.end is not None else today)]
     return P.stage_periods(sd.start, sd.end, sd.stage.periodicity, sd.stage.school_days_only, until=today)
 
 
@@ -163,10 +217,6 @@ def refresh_statuses(db: Session, today: date) -> list[tuple[Campaign, str, str]
     return changed
 
 
-def is_running_stage(sd: StageDates, today: date) -> bool:
-    return sd.stage.campaign.status == RUNNING and sd.state(today) == CURRENT
-
-
 # --------------------------------------------------------------------------- campaign CRUD
 
 def parse_date(raw: str | None) -> date | None:
@@ -192,7 +242,7 @@ def validate_campaign_form(form: dict, campaign: Campaign | None, today: date, d
     started = campaign is not None and campaign.status in (RUNNING, FINISHED)
     if started:
         start = campaign.start_date
-        values["start_date"] = start.isoformat()
+        values["start_date"] = start.isoformat() if start else ""
     elif start is None:
         errors["start_date"] = "error.required" if not raw else "error.invalid"
     elif campaign is None or start != campaign.start_date:
@@ -312,15 +362,17 @@ def schedule_problems(db: Session, c: Campaign, today: date) -> list[dict]:
     if c.status != DRAFT:
         return [{"code": "not_draft", "stage_id": None}]
     sch = schedule(c)
+    if c.start_date is None:
+        probs.append({"code": "dates_required", "stage_id": None})
     if not sch:
         probs.append({"code": "no_stages", "stage_id": None})
-    if c.start_date < today:
+    if c.start_date is not None and c.start_date < today:
         probs.append({"code": "past_start", "stage_id": None})
     for sd in sch:
         st = sd.stage
         if sd.end is None:
             probs.append({"code": "no_end", "stage_id": st.id})
-        if sd.start < c.start_date:
+        if c.start_date is not None and sd.start < c.start_date:
             probs.append({"code": "start_before_campaign", "stage_id": st.id})
         if sd.end is not None and sd.end < sd.start:
             probs.append({"code": "end_before_start", "stage_id": st.id})
@@ -372,24 +424,41 @@ def schedule_campaign(db: Session, c: Campaign, today: date) -> list[dict]:
 PER_CHOICES = P.PERIODICITIES
 
 
-def stage_editable_fields(sd: StageDates, today: date) -> dict[str, bool]:
-    """What the stage editor may change: dates and periodicity are frozen once the stage has started (entries
-    carry period keys); a finished stage keeps its end (the next one already started)."""
+def stage_has_entries(db: Session, stage: Stage) -> bool:
+    """Whether the questionnaire has its first answer, using an existence query rather than loading entries."""
+    return db.scalar(select(Entry.id).where(Entry.stage_id == stage.id).limit(1)) is not None
+
+
+def frequency_locked(db: Session, sd: StageDates, today: date, *, has_entries: bool | None = None) -> bool:
+    """Frequency-derived fields lock on the first answer; finished questionnaires remain locked as before."""
     st = sd.state(today) if sd.stage.campaign.status != DRAFT else UPCOMING
+    if sd.stage.campaign.status in (FINISHED, CANCELLED) or sd.stage.campaign.archived_at is not None:
+        return True
+    answered = stage_has_entries(db, sd.stage) if has_entries is None else has_entries
+    return st == DONE or (st != UPCOMING and answered)
+
+
+def stage_editable_fields(db: Session, sd: StageDates, today: date,
+                          *, has_entries: bool | None = None) -> dict[str, bool]:
+    """What the stage editor may change; deletion/end-date rules are independent of answer-based locking."""
+    st = sd.state(today) if sd.stage.campaign.status != DRAFT else UPCOMING
+    schedule_locked = frequency_locked(db, sd, today, has_entries=has_entries)
     return {
-        "start_date": st == UPCOMING,
+        "start_date": not schedule_locked,
         "end_date": st != DONE,
-        "periodicity": st == UPCOMING,
-        "school_days_only": st == UPCOMING,
-        "delete": st == UPCOMING,
+        "periodicity": not schedule_locked,
+        "school_days_only": not schedule_locked,
+        "delete": not (stage_has_entries(db, sd.stage) if has_entries is None else has_entries),
         "move": False,
     }
 
 
-def new_stage_values(c: Campaign) -> dict[str, Any]:
-    """Defaults of the add form. Start remains a normal editable field and overlap is allowed."""
+def new_stage_values(c: Campaign, today: date) -> dict[str, Any]:
+    """Defaults of the add form. Start remains a normal editable field and overlap is allowed. ``today`` is the
+    app clock's local (Vilnius) day — never the server's wall clock."""
     sch = schedule(c)
-    start = (sch[-1].end + timedelta(days=1)) if sch and sch[-1].end else c.start_date
+    start = ((sch[-1].end + timedelta(days=1)) if sch and sch[-1].end
+             else c.start_date or today)
     values: dict[str, Any] = {f"name_{l}": "" for l in LANGS}
     values.update({f"instruction_{l}": "" for l in LANGS})
     values.update({f"thanks_{l}": "" for l in LANGS})
@@ -420,7 +489,7 @@ def stage_form_vm(db: Session, campaign: Campaign, sd: StageDates | None, today:
     ones follow ``stage_editable_fields``.  The respondent list contains only
     members of this project whose project role can answer questionnaires.
     """
-    editable = (stage_editable_fields(sd, today) if sd is not None else {
+    editable = (stage_editable_fields(db, sd, today) if sd is not None else {
         "start_date": True, "end_date": True, "periodicity": True,
         "school_days_only": True, "delete": False, "move": False,
     })
@@ -431,7 +500,7 @@ def stage_form_vm(db: Session, campaign: Campaign, sd: StageDates | None, today:
 
 def validate_stage_form(db: Session, form: dict, campaign: Campaign, sd: StageDates | None, today: date,
                         settings) -> tuple[dict, dict, dict]:
-    """Questionnaire editor values/errors/data. Start is explicit, overlap is allowed, and a running start is frozen."""
+    """Questionnaire editor values/errors/data. Frequency-derived fields lock on the first answer."""
     def first(name):
         v = (form.get(name) or [""])[0]
         return v.strip() if isinstance(v, str) else ""
@@ -449,14 +518,15 @@ def validate_stage_form(db: Session, form: dict, campaign: Campaign, sd: StageDa
     if campaign.status == CANCELLED:
         errors["form"] = "error.cancelled"
     if sd is None:
-        start = parse_date(first("start_date")) or new_stage_values(campaign)["start"]
+        start = parse_date(first("start_date")) or new_stage_values(campaign, today)["start"]
         state = UPCOMING
+        editable_per = True
     else:
         proposed_start = parse_date(first("start_date"))
         state = sd.state(today) if campaign.status != DRAFT else UPCOMING
-        start = proposed_start if state == UPCOMING and proposed_start is not None else sd.start
+        editable_per = not frequency_locked(db, sd, today)
+        start = proposed_start if editable_per and proposed_start is not None else sd.start
     editable_dates = state != DONE
-    editable_per = state == UPCOMING
 
     raw_start = first("start_date") or start.isoformat()
     raw_end = first("end_date")
@@ -483,10 +553,10 @@ def validate_stage_form(db: Session, form: dict, campaign: Campaign, sd: StageDa
     if per not in PER_CHOICES:
         errors["periodicity"] = "error.invalid"
     parsed_start = parse_date(raw_start)
-    if state == UPCOMING:
+    if editable_per:
         if parsed_start is None:
             errors["start_date"] = "error.required" if not raw_start else "error.invalid"
-        elif parsed_start < campaign.start_date:
+        elif campaign.start_date is not None and parsed_start < campaign.start_date:
             errors["start_date"] = "error.start_before_campaign"
         else:
             start = parsed_start
@@ -523,7 +593,8 @@ def validate_stage_form(db: Session, form: dict, campaign: Campaign, sd: StageDa
 
 def create_stage(db: Session, campaign: Campaign, data: dict) -> Stage:
     pos = (max((s.position for s in campaign.stages), default=0)) + 1
-    st = Stage(position=pos, created_at=utcnow())
+    # Created complete through the legacy form/API: live, not a wizard draft.
+    st = Stage(position=pos, created_at=utcnow(), setup_state="ready", wizard_step=5)
     campaign.stages.append(st)
     db.flush()
     apply_stage(db, st, data)
@@ -563,14 +634,15 @@ def set_respondents(db: Session, st: Stage, emails: list[str]) -> None:
 
 
 def delete_stage(db: Session, st: Stage, today: date) -> str | None:
-    """Supprimer l'étape: only upcoming stages (or any stage of a draft campaign) without entries.
+    """Delete a questionnaire with no entries, regardless of dates/project lifecycle.
+
+    Cancelled or archived projects are read-only and archived questionnaires must be restored first.
     Returns an error key or None (deleted; positions renumbered). Caller commits."""
     c = st.campaign
-    sd = stage_dates(st)
-    if c.status == CANCELLED:
+    if c.status == CANCELLED or c.archived_at is not None:
         return "error.cancelled"
-    if c.status != DRAFT and sd.state(today) != UPCOMING:
-        return "error.stage_started"
+    if st.archived_at is not None:
+        return "error.archived"
     if db.scalar(select(func.count(Entry.id)).where(Entry.stage_id == st.id)):
         return "error.stage_has_entries"
     for q in db.scalars(select(Question).where(Question.stage_id == st.id)).all():
@@ -580,6 +652,8 @@ def delete_stage(db: Session, st: Stage, today: date) -> str | None:
     # during the flush itself ("Failed to add object to the flush context").
     st.respondents.clear()  # delete-orphan removes the rows once; the stage's cascade then finds nothing left
     db.flush()
+    from .lifecycle10 import delete_stage_settings
+    delete_stage_settings(db, [st.id])
     c.stages.remove(st)
     db.delete(st)
     db.flush()
@@ -587,11 +661,6 @@ def delete_stage(db: Session, st: Stage, today: date) -> str | None:
         s.position = i
     db.flush()
     return None
-
-
-def move_stage(db: Session, st: Stage, direction: str, today: date) -> bool:
-    """Round 7 removed manual ordering; questionnaires are sorted by start date then stable position."""
-    return False
 
 
 def stage_rows(db: Session, c: Campaign, today: date) -> list[dict]:
@@ -613,64 +682,10 @@ def stage_rows(db: Session, c: Campaign, today: date) -> list[dict]:
             "periodicity": sd.stage.periodicity, "school_days_only": bool(sd.stage.school_days_only),
             "reminders_on": bool(sd.stage.reminders_on), "n_respondents": len(sd.stage.respondents),
             "n_questions": counts.get(sd.stage.id, 0), "state": state,
-            "can_up": False, "can_down": False, "overlaps": overlaps,
+            "overlaps": overlaps,
             "overlap_position": overlaps[0] if overlaps else None,
         })
     return rows
-
-
-# --------------------------------------------------------------------------- readers
-
-def readers(db: Session, c: Campaign) -> list[CampaignReader]:
-    """Legacy editor rows; access itself is always backed by ``ProjectMember``."""
-    return list(db.scalars(select(CampaignReader).where(CampaignReader.campaign_id == c.id)
-                           .order_by(CampaignReader.granted_at, CampaignReader.email)).all())
-
-
-def grant_reader(db: Session, c: Campaign, email: str, settings) -> str | None:
-    """Donner l'accès: accounts with role Lecteur or Parent (R6.3, assumption 58). Returns an error key or None.
-    Caller commits."""
-    from baltcore_auth import Account
-    from .roles import READ_ROLES
-    email = norm(email)
-    acc = db.scalar(select(Account).where(Account.email == email))
-    if acc is None or get_role(db, email, settings) not in READ_ROLES:
-        return "error.invalid"
-    modern = db.scalar(select(ProjectMember.project_id).where(
-        ProjectMember.project_id == c.id).limit(1)) is not None
-    member = db.get(ProjectMember, (c.id, email))
-    legacy = db.get(CampaignReader, (c.id, email))
-    if (not modern or member is not None and member.read_access) and legacy is not None:
-        return "error.duplicate"
-    if modern and member is None:
-        owner = settings.admin_emails[0] if settings.admin_emails else email
-        member = ProjectMember(project_id=c.id, email=email,
-                               role=get_role(db, email, settings), read_access=True,
-                               added_by=owner, added_at=utcnow())
-        db.add(member)
-    elif member is not None:
-        member.read_access = True
-    if legacy is None:
-        db.add(CampaignReader(campaign_id=c.id, email=email, granted_at=utcnow()))
-    db.flush()
-    return None
-
-
-def revoke_reader(db: Session, c: Campaign, email: str) -> bool:
-    email = norm(email)
-    legacy = db.get(CampaignReader, (c.id, email))
-    row = db.get(ProjectMember, (c.id, email))
-    if row is None and legacy is None:
-        return False
-    if row is not None:
-        if row.role == "reader" and not row.is_admin:
-            db.delete(row)
-        else:
-            row.read_access = False
-    if legacy is not None:
-        db.delete(legacy)
-    db.flush()
-    return True
 
 
 # --------------------------------------------------------------------------- questions per stage
@@ -725,189 +740,31 @@ def create_question(db: Session, stage: Stage, qtype: str, data: dict) -> Questi
     return q
 
 
-def copy_questions(db: Session, src: Stage, dst: Stage) -> int:
-    """"Copier les questions d'une autre étape": appends copies (new unique keys, same labels/options/settings,
-    hidden state kept, no indicator link). A second date question is skipped. Returns the number copied."""
-    taken = set(db.scalars(select(Question.key)).all())
-    pos = db.scalar(select(func.max(Question.position)).where(Question.stage_id == dst.id)) or 0
-    has_date = has_date_question(db, dst.id)
-    n = 0
-    for q in qstore.ordered(db, src.id):
-        if q.type == "date" and has_date:
-            continue
-        key = qstore.unique_slug(q.key, taken)
-        taken.add(key)
-        pos += 1
-        db.add(Question(key=key, type=q.type, required=q.required, position=pos, hidden=q.hidden,
-                        labels=dict(q.labels or {}), min=q.min, max=q.max,
-                        min_label=dict(q.min_label) if q.min_label else None,
-                        max_label=dict(q.max_label) if q.max_label else None, max_length=q.max_length,
-                        options=[dict(o, label=dict(o.get("label") or {})) for o in (q.options or [])]
-                        if q.options is not None else None,
-                        stage_id=dst.id, max_days_back=q.max_days_back, created_at=utcnow(),
-                        roles=list(question_roles(q))))
-        has_date = has_date or q.type == "date"
-        n += 1
-    db.flush()
-    return n
-
-
 # --------------------------------------------------------------------------- "Même indicateur"
 
-def incompatibility(q: Question, other: Question, db: Session) -> str | None:
-    """Why ``q`` cannot share an indicator with ``other`` (None = compatible). Rules (assumptions 8, 21, 32):
-    chartable type, same type, same scale range, different stage, and the target's group must not already
-    contain a question of ``q``'s stage."""
-    if q.id == other.id:
-        return "self"
-    if q.type not in CHART_TYPES:
-        return "not_chartable"
-    if other.type != q.type:
-        return "type"
-    if q.type == "scale" and (q.min, q.max) != (other.min, other.max):
-        return "scale"
-    if q.type == "choice" and _option_signature(q.options) != _option_signature(other.options):
-        return "options"
-    if q.stage_id is not None and other.stage_id == q.stage_id:
-        return "same_stage"
-    if other.indicator_id is not None:
-        same_stage = db.scalar(select(func.count(Question.id)).where(
-            Question.indicator_id == other.indicator_id, Question.stage_id == q.stage_id, Question.id != q.id))
-        if same_stage:
-            return "same_stage"
-    return None
-
-
 def _option_signature(options) -> tuple:
-    return tuple((o.get("id"), tuple((lang, (o.get("label") or {}).get(lang, "")) for lang in LANGS))
-                 for o in (options or []))
-
-
-def indicator_reason_code(reason: str | None) -> str | None:
-    return {"type": "other_type", "scale": "other_scale", "options": "other_options"}.get(reason, reason)
+    from .links import _option_signature as signature
+    return signature(options)
 
 
 def proposed_incompatibility(qtype: str, data: dict, other: Question) -> str | None:
     """Compatibility of unsaved editor values with a candidate question."""
-    if qtype not in CHART_TYPES or other.type != qtype:
+    if qtype not in CHART_TYPES or qtype == "matrix" or other.type != qtype:
         return "other_type"
     if qtype == "scale" and (data.get("min"), data.get("max")) != (other.min, other.max):
         return "other_scale"
-    if qtype == "choice" and _option_signature(data.get("options")) != _option_signature(other.options):
+    if qtype == "number" and data.get("unit_key") != other.unit_key:
+        return "other_unit"
+    if qtype in ("choice", "checks") and (_option_signature(data.get("options"))
+                                          != _option_signature(other.options)):
         return "other_options"
     return None
 
 
-def indicator_candidates(db: Session, q: Question, lang: str) -> list[dict]:
-    """Picker of screen 80 (assumption 32): questions of the same type (and same scale) grouped by campaign (other stages of this campaign and of
-    other campaigns, e.g. the student's self-assessment). Each item: {question, stage, title, compatible, reason,
-    linked (already in q's group), student (stage answered by students only)}."""
-    from .roles import roles_map, STUDENT
-    rmap = roles_map(db)
-    groups: dict[int, dict] = {}
-    rows = db.execute(select(Question, Stage).join(Stage, Question.stage_id == Stage.id)
-                      .where(Question.id != q.id, Question.stage_id != q.stage_id,
-                             Question.type.in_(CHART_TYPES))
-                      .order_by(Stage.campaign_id, Stage.position, Question.position)).all()
-    for other, st in rows:
-        c = st.campaign
-        own_project = bool(q.stage_id and c.id == q.stage.campaign_id)
-        g = groups.setdefault(c.id, {"campaign": c, "title": campaign_name(c, lang),
-                                     "scope": "this_project" if own_project else "other_projects", "items": []})
-        resp = [r.email for r in st.respondents]
-        student = bool(resp) and all(rmap.get(e) == STUDENT for e in resp)
-        reason = incompatibility(q, other, db)
-        ui_reason = indicator_reason_code(reason)
-        g["items"].append({"question": other, "stage": st, "label": tr(other.labels, lang),
-                           "stage_title": stage_title(st, lang), "compatible": reason is None, "reason": reason,
-                           "reason_code": ui_reason, "number": other.position + 1,
-                           "scale_label": question_scale_label(other, lang),
-                           "linked": q.indicator_id is not None and other.indicator_id == q.indicator_id,
-                           "student": student})
-    own = groups.pop(q.stage.campaign_id, None) if q.stage_id else None
-    return ([own] if own else []) + list(groups.values())
-
-
-def indicator_candidates_for(db: Session, stage: Stage, qtype: str, lang: str, *,
-                             min_value: int | None = None, max_value: int | None = None,
-                             options: list | None = None) -> list[dict]:
-    """The same picker for an add form, before the question has a database id."""
-    probe = Question(type=qtype, stage_id=stage.id, stage=stage, min=min_value, max=max_value,
-                     options=options, labels={}, key="", position=0, required=False, hidden=False)
-    return indicator_candidates(db, probe, lang)
-
-
-def question_scale_label(q: Question, lang: str = "fr") -> str:
-    if q.type == "scale":
-        return f"{q.min}–{q.max}"
-    if q.type == "yesno":
-        return "yes/no"
-    if q.type == "choice":
-        return " / ".join((o.get("label") or {}).get(lang) or (o.get("label") or {}).get("fr", "")
-                          for o in (q.options or []))
-    return q.type
-
-
-def validate_indicator_save(db: Session, q: Question, data: dict, target_id: int | None,
-                            unlink: bool = False) -> dict[str, str]:
-    """Validate the question editor's proposed shape/link before applying either mutation.
-
-    Error codes: ``other_type`` / ``other_scale`` / ``other_options`` / ``same_questionnaire`` / ``invalid``.
-    """
-    if unlink:
-        return {}
-    targets: list[Question] = []
-    if target_id is not None:
-        target = db.get(Question, target_id)
-        if target is None:
-            return {"indicator_id": "invalid"}
-        if target.stage_id == q.stage_id:
-            return {"indicator_id": "same_questionnaire"}
-        targets.append(target)
-    elif q.indicator_id is not None:
-        targets.extend(x for x in indicator_members(db, q) if x.id != q.id)
-    for target in targets:
-        reason = proposed_incompatibility(q.type, {**{"min": q.min, "max": q.max, "options": q.options}, **data},
-                                          target)
-        if reason:
-            field = "max" if reason == "other_scale" else "options" if reason == "other_options" else "indicator_id"
-            return {field: reason, "indicator_id": reason}
-    return {}
-
-
-def link_indicator(db: Session, q: Question, target: Question) -> str | None:
-    """Join ``target``'s series (creating it on ``target`` when needed). Returns an error reason or None.
-    Caller commits."""
-    reason = incompatibility(q, target, db)
-    if reason:
-        return reason
-    unlink_indicator(db, q)
-    if target.indicator_id is None:
-        target.indicator_id = target.id
-    q.indicator_id = target.indicator_id
-    db.flush()
-    return None
-
-
 def unlink_indicator(db: Session, q: Question) -> None:
-    """Leave the series; a series left with a single question is dissolved."""
-    gid = q.indicator_id
-    if gid is None:
-        return
-    q.indicator_id = None
-    db.flush()
-    rest = list(db.scalars(select(Question).where(Question.indicator_id == gid)).all())
-    if len(rest) <= 1:
-        for r in rest:
-            r.indicator_id = None
-    db.flush()
-
-
-def indicator_members(db: Session, q: Question) -> list[Question]:
-    if q.indicator_id is None:
-        return [q]
-    return list(db.scalars(select(Question).where(Question.indicator_id == q.indicator_id)
-                           .order_by(Question.id)).all())
+    """Leave the link group; a group left with a single question is dissolved."""
+    from . import links
+    links.unlink(db, q)
 
 
 # --------------------------------------------------------------------------- lists
@@ -924,8 +781,9 @@ def all_campaigns(db: Session) -> list[Campaign]:
     cs = list(db.scalars(select(Campaign)).all())
     # running and finished: newest start first; scheduled and drafts: soonest first
     cs.sort(key=lambda c: (order.get(c.status, 9),
-                           -c.start_date.toordinal() if c.status in (RUNNING, FINISHED, CANCELLED)
-                           else c.start_date.toordinal(),
+                           -c.start_date.toordinal() if c.start_date is not None and
+                           c.status in (RUNNING, FINISHED, CANCELLED)
+                           else c.start_date.toordinal() if c.start_date is not None else date.max.toordinal(),
                            c.id))
     return cs
 

@@ -81,7 +81,8 @@ def modern(db, world):
 def test_csp_safe_templates_have_no_inline_styles_and_use_buckets():
     sources = [
         open("app/templates/dyn/_charts.html", encoding="utf-8").read(),
-        open("app/templates/dyn/_panel.html", encoding="utf-8").read(),
+        open("app/templates/trends9/page.html", encoding="utf-8").read(),     # admin + reader trends page
+        open("app/templates/trends10/_cards.html", encoding="utf-8").read(),
     ]
     assert all("style=" not in source for source in sources)
     assert "dyn-cell {{ cell.css_class }} {{ cell.state }}" in sources[0]
@@ -213,16 +214,7 @@ def test_fix4_subject_zero_survives_default_filter_submit():
     assert D._filter_records(rows, submitted) == D._filter_records(rows, D.DynamicsQuery())
 
 
-def test_completion_is_scoped_to_the_chart_records():
-    slots = [D.Slot("a", date(2027, 1, 2), date(2027, 1, 2), "a", expected=True),
-             D.Slot("b", date(2027, 1, 9), date(2027, 1, 9), "b", expected=True)]
-    maths = [record(date(2027, 1, 2), 4, series="A")]
-    maths_and_french = maths + [replace(record(date(2027, 1, 2), 3, series="B"),
-                                       subject_id=2, subject_label="French"),
-                                 replace(record(date(2027, 1, 9), 4, series="B"),
-                                       subject_id=2, subject_label="French")]
-    assert D.completion_for_records(maths, slots, (0, 0)) == (1, 2)
-    assert D.completion_for_records(maths_and_french, slots, (0, 0)) == (3, 4)
+def test_completion_total_keeps_ordinary_rows_when_filtering_subjects():
     units = [D.CompletionUnit(1, "teacher", None, 2, 3),
              D.CompletionUnit(2, "teacher", 10, 4, 5),
              D.CompletionUnit(2, "teacher", 20, 6, 7)]
@@ -258,7 +250,7 @@ def test_profile_anonymity_protects_reader_page_filters_and_csv(admin, role_clie
     assert "Alex Martin" not in page.text
     export = reader.get(f"/projects/{cid}/dynamics.csv?compare=teacher")
     assert export.status_code == 200 and "Jordan Kim" not in export.text
-    admin_page = admin.get(f"/admin/campaigns/{cid}/charts?compare=teacher")
+    admin_page = admin.get(f"/admin/projects/{cid}/charts?compare=teacher")
     assert "Jordan Kim" in admin_page.text and "anonyme" in admin_page.text
 
 
@@ -285,19 +277,22 @@ def test_rendered_views_have_svg_axes_heatmap_table_and_no_inline_style(role_cli
     cid = modern["c"].id
     reader = role_clients["reader"]
     over = reader.get(f"/reader/charts?project={cid}&period=this_week")
-    assert over.status_code == 200 and "dyn-grid" in over.text and 'style="' not in over.text
-    assert 'select name="type[' in over.text
+    assert over.status_code == 200 and "trends9-reader-signals" in over.text and 'style="' not in over.text
+    assert 'class="card trends9-reader-included"' in over.text
     heat = reader.get(f"/reader/charts?project={cid}&view_as=heatmap&period=4_weeks")
-    assert heat.status_code == 200 and "dyn-heat-table" in heat.text and "dyn-cell" in heat.text
+    assert heat.status_code == 200 and "dyn-event-table" in heat.text and "dyn-event-tile" in heat.text
+    assert "dyn-heat-table" not in heat.text
 
 
 def test_legacy_chart_page_keeps_the_fill_counter(role_clients, db, world):
     db.get(Role, MORGAN).role = "parent"
     db.add(StageRespondent(stage_id=world["s2"].id, email=MORGAN))
+    from tests.admin5_fixtures import NOW
+    world["s2"].due_weekday = NOW.weekday()          # R12: the weekly questionnaire is due today
     db.commit()
     page = role_clients["reader"].get(f"/reader/charts?campaign={world['c'].id}")
     assert page.status_code == 200
-    assert re.search(r"Remplir \([1-9][0-9]*\)", page.text)
+    assert re.search(r"Aujourd’hui \([1-9][0-9]*\)", page.text)
 
 
 def test_per_chart_type_override_round_trips_and_rejects_invalid_type(db, modern):
@@ -315,18 +310,20 @@ def test_per_chart_type_override_round_trips_and_rejects_invalid_type(db, modern
     assert D.parse_query(parsed.params(), project).chart_types == parsed.chart_types
 
 
-def test_per_chart_override_survives_a_later_filter_submit(role_clients, db, modern):
+def test_per_chart_override_survives_a_later_filter_submit(admin, role_clients, db, modern):
     project = modern["c"]
     scale = db.scalar(select(D.Question).where(
         D.Question.stage_id.in_([stage.id for stage in project.stages]), D.Question.type == "scale"))
-    reader = role_clients["reader"]
+    # The reader is now a curated signal summary; exercise the same persisted
+    # chart override through the admin explorer that owns per-chart controls.
+    reader = admin
     page = reader.get(
-        f"/reader/charts?project={project.id}&compare=role&type[{scale.id}]=heatmap")
+        f"/admin/projects/{project.id}/charts?lens=roles&type[{scale.id}]=heatmap")
     parser = _DynamicsForm()
     parser.feed(page.text)
     assert parser.hidden[f"type[{scale.id}]"] == "heatmap"
-    submitted = reader.get("/reader/charts", params={
-        "project": project.id, "compare": "subject", **parser.hidden,
+    submitted = reader.get(f"/admin/projects/{project.id}/charts", params={
+        "lens": "roles", "compare": "subject", **parser.hidden,
     })
     assert submitted.status_code == 200
     assert f'name="type[{scale.id}]" value="heatmap"' in submitted.text
@@ -441,10 +438,10 @@ def test_empty_view_models_never_render_an_empty_chart_svg():
     assert "{{ t('dyn.no_data_view') }}" in template
 
 
-def test_every_rendered_series_has_css_toggle_and_full_width_small_multiples(role_clients, modern):
+def test_every_rendered_series_has_css_toggle_and_full_width_small_multiples(admin, role_clients, modern):
     cid = modern["c"].id
-    page = role_clients["reader"].get(
-        f"/reader/charts?project={cid}&view_as=weekday&compare=subject&period=all")
+    page = admin.get(
+        f"/admin/projects/{cid}/charts?lens=time&view_as=weekday&compare=subject&period=all")
     assert page.status_code == 200
     assert 'class="dyn-series-toggle toggle-s1"' in page.text
     assert 'class="dyn-series-toggle toggle-s1" type="checkbox"' in page.text
@@ -543,20 +540,20 @@ def test_fix4_recurring_charts_precede_axis_free_snapshots(db, modern, role_clie
     assert [chart["snapshot"] for chart in model["charts"]] == [False, True]
     assert model["snapshot_charts"][0]["kind"] == "snapshot"
     assert len(model["snapshot_charts"][0]["series"]) == 1
-    assert model["snapshot_charts"][0]["series"][0]["date"] == "23.11.2026"
+    # Fix10 D30: the snapshot date uses the shared date family (app/datefmt.py).
+    from app import datefmt
+    assert model["snapshot_charts"][0]["series"][0]["date"] == datefmt.day(date(2026, 11, 23), tr, year=True)
 
     template = open("app/templates/dyn/_charts.html", encoding="utf-8").read()
-    admin_page = open("app/templates/admin5/charts.html", encoding="utf-8").read()
-    reader_page = open("app/templates/user5/reader_charts.html", encoding="utf-8").read()
+    trends_page = open("app/templates/trends9/page.html", encoding="utf-8").read()   # admin and reader trends
     assert 'class="dyn-snapshot-row"' in template
     assert "dyn-data-plot" not in template[template.index("macro snapshot_card"):]
-    assert all("dyn.snapshot" in page and "snapshot_charts" in page
-               for page in (admin_page, reader_page))
+    assert "{% for chart in dyn.snapshot_charts %}" in trends_page and "dc.snapshot_card(chart)" in trends_page
     rendered = role_clients["reader"].get(
         f"/reader/charts?project={project.id}&period=all")
     assert rendered.status_code == 200
-    assert 'class="dyn-snapshots"' in rendered.text
-    assert rendered.text.index('class="card dyn-chart-card"') < rendered.text.index('class="dyn-snapshots"')
+    assert 'class="trends9-reader-signals"' in rendered.text
+    assert 'class="card trends9-reader-included"' in rendered.text
 
 
 def test_fix4_admin_tables_have_no_desktop_min_width_and_remove_is_accessible_icon():
@@ -668,6 +665,16 @@ def test_saved_view_overwrite_save_as_new_and_modified_marker(
     overwritten = post(
         reader,
         f"/projects/{project.id}/dynamics/views/{view.id}/overwrite?compare=subject&period=all")
+    assert overwritten.status_code == 303
+    assert f"confirm_overwrite={view.id}" in overwritten.headers["location"]
+    assert "compare=subject" in overwritten.headers["location"]
+    assert "period=all" in overwritten.headers["location"]
+    confirmation = reader.get(overwritten.headers["location"])
+    assert "Confirmer l’écrasement" in confirmation.text
+    overwritten = post(
+        reader,
+        f"/projects/{project.id}/dynamics/views/{view.id}/overwrite?compare=subject&period=all",
+        {"confirm": "1"})
     assert overwritten.status_code == 303
     db.expire_all()
     assert db.get(SavedChartView, view.id).params["compare"] == "subject"

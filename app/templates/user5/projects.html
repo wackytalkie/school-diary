@@ -1,15 +1,19 @@
 {% extends "user5/_layout.html" %}
 {% import "_icons.html" as ic %}
 {% block title %}{{ t('r7b.projects.title') }}{% endblock %}
-{% block content %}
-<div class="page-head projects7-head"><div><h1>{{ t('r7b.projects.title') }}</h1>{% if cards %}<p class="page-sub">{{ t('r7b.projects.intro') }}</p>{% endif %}</div>{% if can_create %}<a class="btn primary" href="/admin/campaigns/new">{{ ic.icon('plus') }}{{ t('r7b.projects.new') }}</a>{% endif %}</div>
-{% if open_count %}<div class="alert ok projects7-fill">{{ ic.icon('edit') }}<p><a class="projects7-fill-link" href="/fill">{{ t('r7e.projects.fill_summary', entries=open_count, projects=open_projects) }}</a></p><a class="btn primary" href="/fill">{{ t('nav.fill') }}</a></div>{% endif %}
-{% if cards %}<div class="projects7-grid">
-{% for c in cards %}<article class="card project7-card">
+{% macro project_card(c) %}<article class="card project7-card">
   <p class="project7-student">{{ c.student_label }}</p><h2>{{ c.name }}</h2>
-  <p class="project7-badges">{% if c.owner_label %}<span class="badge neutral">{{ c.owner_label }}</span>{% endif %}{% if c.role_label %}<span class="badge neutral">{{ c.role_label }}</span>{% endif %}{% if c.is_admin and not c.owner %}<span class="badge accent">{{ t('r7b.role.project_admin') }}</span>{% endif %}<span class="badge {{ 'ok' if c.project.status == 'running' else 'neutral' }}">{{ c.status_label }}</span></p>
+  <p class="project7-badges">{% if c.owner_label %}<span class="badge neutral">{{ c.owner_label }}</span>{% endif %}{% if c.role_label %}<span class="badge neutral">{{ c.role_label }}</span>{% endif %}{% if c.is_admin and not c.owner %}<span class="badge accent">{{ t('r7b.role.project_admin') }}</span>{% endif %}<span class="badge {{ 'ok' if c.project.status == 'running' else 'neutral' }}">{{ c.status_label }}</span>{% if c.archived %}<span class="badge neutral">{{ t('r9a.status.archived') }}</span>{% endif %}</p>
   <p class="muted tnum">{{ c.start_text }}{% if c.end_text %} → {{ c.end_text }}{% endif %}</p>
   <footer><span class="{{ 'project7-open' if c.open_count else 'muted' }}">{% if c.open_count %}{{ ic.icon('edit') }}{{ t('r7b.projects.card_to_fill', n=c.open_count) }}{% else %}{{ t('r7b.projects.nothing') }}{% endif %}</span><a class="btn secondary" href="{{ c.url }}">{{ ic.icon('arrow-right') }}{{ t('r7b.projects.action_' ~ c.action) }}</a></footer>
-</article>{% endfor %}
-</div>{% else %}<div class="card empty-state projects7-empty">{{ ic.icon('users', 'empty-mark') }}<h2>{{ t('r7b.empty.no_projects') }}</h2><p>{{ t('r7e.projects.empty_hint') }}</p></div>{% endif %}
+</article>{% endmacro %}
+{% block content %}
+<div class="page-head projects7-head"><div><h1>{{ t('r7b.projects.title') }}</h1>{% if cards %}<p class="page-sub">{{ t('r7b.projects.intro') }}</p>{% endif %}</div>{% if can_create %}<a class="btn primary" href="/admin/projects/new">{{ ic.icon('plus') }}{{ t('r7b.projects.new') }}</a>{% endif %}</div>
+{% if open_count %}<div class="alert ok projects7-fill">{{ ic.icon('edit') }}<p><a class="projects7-fill-link" href="/fill">{{ t('r7e.projects.fill_summary', entries=open_count, projects=open_projects) }}</a></p><a class="btn primary" href="/fill">{{ t('nav.fill') }}</a></div>{% endif %}
+{% if cards %}<div class="projects7-grid">
+{% for c in cards %}{{ project_card(c) }}{% endfor %}
+</div>{% elif not archived_cards %}<div class="card empty-state projects7-empty">{{ ic.icon('users', 'empty-mark') }}<h2>{{ t('r7b.empty.no_projects') }}</h2><p>{{ t('r7e.projects.empty_hint') }}</p></div>{% endif %}
+{% if archived_cards %}<section class="projects7-archived" aria-labelledby="archived-projects"><div class="section-head9"><div><h2 id="archived-projects">{{ t('r9a.arch.tab_archived') }}</h2><p>{{ t('r9a.arch.note') }}</p></div></div><div class="projects7-grid">
+{% for c in archived_cards %}{{ project_card(c) }}{% endfor %}
+</div></section>{% endif %}
 {% endblock %}

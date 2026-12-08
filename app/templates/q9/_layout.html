@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% set rq = 'r9q.' %}
+{% block head_extra %}<link rel="stylesheet" href="/static/q9.css"><script src="/static/js/q9.js" defer></script>{% endblock %}
+{% block main_class %}q9-main{% endblock %}
+{% macro crumbs(project, project_name, stage=None, current=None, questionnaire=True) -%}
+<nav class="q9-crumbs" aria-label="{{ t(rq ~ 'a11y.breadcrumb') }}">
+  <a href="/admin/projects/{{ project.id }}">{{ t(rq ~ 'project') }}</a><span aria-hidden="true">›</span>
+  <a href="/admin/projects/{{ project.id }}">{{ project_name }}</a>{% if questionnaire %}<span aria-hidden="true">›</span>{% endif %}
+  {% if questionnaire %}<a href="/admin/projects/{{ project.id }}/questionnaires">{{ t('r9q.r10.questionnaires') }}</a>{% endif %}
+  {% if stage %}<span aria-hidden="true">›</span>{% if current %}<a href="/admin/stages/{{ stage.id }}">{{ stage_name }}</a>{% else %}<strong aria-current="page">{{ stage_name }}</strong>{% endif %}{% endif %}
+  {% if current %}<span aria-hidden="true">›</span><strong aria-current="page">{{ current }}</strong>{% endif %}
+</nav>
+{%- endmacro %}
+{% macro csrf() -%}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{%- endmacro %}
+{% macro initials(name) -%}{% set words=name.split() %}{{ (words[0][0] if words else '') ~ (words[-1][0] if words|length > 1 else '') }}{%- endmacro %}

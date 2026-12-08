@@ -16,25 +16,57 @@ def _model(settings, t, *, kind: str, lang: str, subject: str, kicker: str,
 
 def project_member(settings, t, *, to: str, name: str, project: str, role: str,
                    student: str, dates: str, actor: str, url: str,
-                   subjects: list[str] | None = None, lang: str = "fr") -> EmailMessage:
-    subject = t("r7b.mail.project_member_subject", project=project, role=role)
+                   subjects: list[str] | None = None, lang: str = "fr",
+                   admin_granted: bool = False, respondent: bool = True) -> EmailMessage:
+    """An existing account was added to a project, or (admin_granted) made its administrator."""
+    if admin_granted:
+        subject = t("r12.mail.admin_granted_subject", project=project)
+        title = subject
+        reason = t("r12.mail.admin_granted_footer", project=project)
+        body = t("r12.mail.admin_granted_body", actor=actor, project=project)
+    else:
+        subject = t("r7b.mail.project_member_subject", project=project, role=role)
+        title = t("r7.mail.project_added_title", project=project)
+        reason = t("r7.mail.project_added_footer", project=project)
+        body = t("r7.mail.project_added_body", actor=actor, project=project)
     m = _model(settings, t, kind="project_member", lang=lang, subject=subject,
-               kicker=t("r7.mail.project_added_kicker"),
-               title=t("r7.mail.project_added_title", project=project),
-               reason=t("r7.mail.project_added_footer", project=project))
+               kicker=t("r7b.role.project_admin") if admin_granted else t("r7.mail.project_added_kicker"),
+               title=title, reason=reason)
     first = "" if "@" in name else name.split()[0]
     hello = t("m5.hello", name=first) if first else t("m5.hello_noname")
     m.p(escape(hello), hello)
-    body = t("r7.mail.project_added_body", actor=actor, project=project)
     m.p(escape(body), body)
     role_value = role + ((" · " + ", ".join(subjects)) if subjects else "")
-    m.facts([(t("r7b.mail.student"), student), (t("r7.mail.role"), role_value),
-             (t("r7.mail.dates"), dates)])
+    facts = [(t("r7b.mail.student"), student)] if student else []
+    facts += [(t("r7.mail.role"), role_value)]
+    if dates:
+        facts.append((t("r7.mail.dates"), dates))
+    m.facts(facts)
     m.button(t("r7b.mail.open_project"), url)
-    notice = t("r7.mail.project_added_notice")
-    m.small(escape(notice), notice, gap=True)
+    if respondent and not admin_granted:
+        notice = t("r7.mail.project_added_notice")
+        m.small(escape(notice), notice, gap=True)
     note = t("r7.mail.usual_login")
     m.small(escape(note), note, gap=True)
+    return render_mail(m, settings, to)
+
+
+def link_joined(settings, t, *, to: str, name: str, email: str, project: str,
+                role: str, subjects: list[str], valid_until: str, url: str,
+                lang: str = "fr") -> EmailMessage:
+    """Notify one project administrator that a link produced a member."""
+    subject = t("r11.mail.admin.subject", project=project, name=name)
+    m = _model(settings, t, kind="link_joined", lang=lang, subject=subject,
+               kicker=t("r11.mail.admin.kicker"), title=t("r11.mail.admin.title"),
+               reason=t("r11.mail.admin.reason"))
+    body = t("r11.mail.admin.body", name=name, email=email, project=project, role=role)
+    m.p(escape(body), body)
+    facts = []
+    if subjects:
+        facts.append((t("r11.mail.admin.subjects"), ", ".join(subjects)))
+    facts.append((t("r11.mail.admin.link"), valid_until))
+    m.facts(facts)
+    m.button(t("r11.mail.admin.open"), url)
     return render_mail(m, settings, to)
 
 

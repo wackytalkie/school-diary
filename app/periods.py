@@ -27,9 +27,22 @@ FREE_KEY = "free"
 ONCE_KEY = "once"
 
 REMINDER_TIME = time(16, 0)      # R5.5: reminders at 16:00 local
-MISSED_TIME = time(8, 0)         # missed-period mail: the day after, 08:00 local
 DIGEST_TIME = time(8, 0)         # admin digest: Monday 08:00 local
 ONCE_REMINDER_DAYS_BEFORE = 2
+
+
+def effective_reminder_time(questionnaire) -> time:
+    """Questionnaire-local reminder time, falling back to the product default."""
+    raw = getattr(questionnaire, "reminder_time", None)
+    if raw is None:
+        return REMINDER_TIME
+    try:
+        parsed = time.fromisoformat(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid_reminder_time") from exc
+    if raw != parsed.strftime("%H:%M"):
+        raise ValueError("invalid_reminder_time")
+    return parsed
 
 
 @dataclass(frozen=True)

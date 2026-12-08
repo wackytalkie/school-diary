@@ -25,11 +25,14 @@ from sqlalchemy.orm import Session
 from . import campaigns as C
 from . import periods as P
 from . import qstore
+from . import weekly as W
 from .anonymity import AnonCache, opaque_key, respondent_label
 from .db import Campaign, Entry, Question, Stage, User
+from .links import group_key
 from .fill import campaign_fills, entry_day, respondent_users
 from .questions import CHART_TYPES
 from .roles import ADMIN, PARENT, READ_ROLES, STUDENT, TEACHER, norm, reader_campaign_ids, roles_map
+from .views import to_local
 
 LINE, BAR, STACK, MULTI = "line", "bar", "stack", "multi"
 MAX_SLOTS = 400          # x-axis cap (most recent slots kept) — query-param DoS guard
@@ -63,14 +66,16 @@ def pct(c: int, n: int) -> int:
 
 def timeline(sch: list[C.StageDates], today: date, rows: list[dict], fills: dict, t, lang: str,
              width: int = 1072, label_w: int = 176, with_time: bool = True, cal=None, show_category: bool = False,
-             cancel_day: date | None = None, custom_days: dict | None = None) -> dict[str, Any]:
+             cancel_day: date | None = None, custom_days: dict | None = None,
+             weekly: dict | None = None) -> dict[str, Any]:
     """Gantt of a campaign: month row, week ticks (Mondays), one bar per stage, one row per respondent with a
     cell per period. ``rows`` = [{key (e-mail), label, stage_ids (set of stage ids he answers)}];
     ``fills`` = {(e-mail, stage_id, period_key): aware local datetime}. Open-ended stages are drawn up to today
-    (at least one week)."""
+    (at least one week). ``weekly`` = {(e-mail, stage_id, week key): (state, sent)} from :func:`weekly_cells`."""
     if not sch:
         return {}
     custom_days = custom_days or {}
+    weekly = weekly or {}
     pad_r = 8
     start = sch[0].start
     ends = [sd.end or max(today, sd.start + timedelta(days=6)) for sd in sch]
@@ -94,9 +99,17 @@ def timeline(sch: list[C.StageDates], today: date, rows: list[dict], fills: dict
         months.append({"x": x(s), "w": mw, "label": label})
         d = nxt
     weeks, d = [], P.monday_of(start)
+    month_xs = [m["x"] for m in months[1:]]
+    from . import datefmt
+    label_px = 42                      # "28 Sep" at 11px + the 3px offset
     while d <= end:
         if d >= start:
-            weeks.append({"x": x(d), "label": fmt_s(d), "wk": t("viz.week_short", n=d.isocalendar()[1])})
+            wx = x(d)
+            # A month divider inside the label (e.g. Mon 28.09 with 1 October 3 days later) would cross the
+            # date: keep the week grid line, drop that one label.
+            crossed = any(wx < mx < wx + label_px for mx in month_xs)
+            weeks.append({"x": wx, "label": "" if crossed else datefmt.day(d, t),
+                          "wk": t("viz.week_short", n=d.isocalendar()[1])})
         d += timedelta(days=7)
     stages, y = [], y_stages
     for sd, s_end in zip(sch, ends):
@@ -131,20 +144,25 @@ def timeline(sch: list[C.StageDates], today: date, rows: list[dict], fills: dict
             if st.periodicity == P.FREE:
                 continue
             if st.periodicity == P.CUSTOM:
-                # Personnalisé is one readable bar per respondent, not one
-                # tiny oval per expected day. Detailed per-day state lives in
-                # fill_grid.
-                state = custom_days.get((r["key"], st.id), "upcoming")
-                title = t("tl.cell", who=r["label"], stage=sname, start=fmt_s(sd.start),
-                          end=fmt_s(s_end), state=state)
-                cells.append({"x": round(x(sd.start) + 1.5, 1),
-                              "w": round(max(x(s_end) + dw - x(sd.start) - 3, 2), 1),
-                              "y": ry + 4, "h": row_h - 8, "state": state, "title": title,
-                              "custom": True})
+                # Per-lesson questionnaires: one cell per lesson day, like the daily rows (a single outline
+                # over the whole term hid every missed lesson).  "No lesson" days are not expected.
+                for day, state in custom_days.get((r["key"], st.id), []):
+                    if state == "no_lesson" or day < start or day > end:
+                        continue
+                    shown = "cancel" if cancel_day is not None and day >= cancel_day and state != "filled" else state
+                    title = t("tl.cell", who=r["label"], stage=sname, start=fmt_s(day), end=fmt_s(day),
+                              state=state_txt.get(state, state) if shown != "cancel" else t("tl.cancel"))
+                    cells.append({"x": round(x(day) + 1.5, 1), "w": round(max(dw - 3, 2), 1),
+                                  "y": ry + 4, "h": row_h - 8, "state": shown, "title": title, "custom": True})
                 continue
             for p in P.stage_periods(sd.start, s_end, st.periodicity, st.school_days_only):
                 f = fills.get((r["key"], st.id, p.key))
                 state = "filled" if f else "missed" if p.end < today else "open" if p.start <= today else "upcoming"
+                late = False
+                if (r["key"], st.id, p.key) in weekly:
+                    state, f = weekly[(r["key"], st.id, p.key)]
+                    if state == "late":               # Round 12: kept as data, the week stays missed
+                        state, late = "missed", True
                 off = cal.period_kind(p.start, p.end, bool(st.school_days_only)) if cal is not None else None
                 if not f and cancel_day is not None and p.end >= cancel_day:
                     state = "cancel"                  # R6.5: nothing after the cancellation (assumption 49)
@@ -157,7 +175,7 @@ def timeline(sch: list[C.StageDates], today: date, rows: list[dict], fills: dict
                                                      bool(st.school_days_only)))
                 else:
                     title = t("tl.cell", who=r["label"], stage=sname, start=fmt_s(p.start), end=fmt_s(p.end),
-                              state=state_txt[state])
+                              state=t("wk.trends.late") if late else state_txt[state])
                 if f:
                     title += " " + t("tl.filled_on", when=f.strftime("%d.%m.%Y %H:%M" if with_time else "%d.%m.%Y"))
                 cells.append({"x": round(x(p.start) + 1.5, 1), "w": round(x(p.end) + dw - x(p.start) - 3, 1),
@@ -183,15 +201,44 @@ def timeline(sch: list[C.StageDates], today: date, rows: list[dict], fills: dict
     return {"width": width, "height": height, "label_w": label_w, "months": months, "weeks": weeks,
             "stages": stages, "rows": out_rows, "y_month": y_month, "y_week": y_week, "y_people": y_people,
             "y_stage_end": y_stages + len(sch) * (stage_h + stage_gap), "today_x": tx,
-            "y_flag": y_people + len(rows) * row_h + 8, "today_label": t("tl.today", date=fmt_s(today)),
+            "y_flag": y_people + len(rows) * row_h + 8, "today_label": t("tl.today", date=__import__("app.datefmt", fromlist=["day"]).day(today, t)),
             "right": width - pad_r, "holidays": holidays, "cancel": cancel}
+
+
+def weekly_cells(db: Session, stage: Stage, people: dict[str, User | None], today: date, tz
+                 ) -> dict[tuple[str, int, str], tuple[str, Any]]:
+    """State of every begun week of a weekly questionnaire: ``filled`` when any questionnaire of the week
+    (days or summary) was sent in time, ``late`` when all came after the catch-up, else ``open`` until the
+    end of the catch-up and then ``missed``. The second value is when the deciding questionnaire was sent."""
+    ids = {u.id: email for email, u in people.items() if u is not None}
+    sent: dict[tuple[str, date], list] = {}
+    for e in db.scalars(select(Entry).where(Entry.stage_id == stage.id, Entry.user_id.in_(list(ids)))
+                        .order_by(Entry.created_at, Entry.id)).all():
+        parsed = W.parse_key(e.period_key or "")
+        if parsed is not None:
+            sent.setdefault((ids[e.user_id], W.monday_of(parsed[1])), []).append(e)
+    # Older weeks cannot be open any more (the engine looks back equally far), so they need no calendar work.
+    oldest_open = W.monday_of(today) - timedelta(days=7 * W._CATCHUP_WEEKS_BACK)
+    out = {}
+    for monday in W.expected_weeks(stage, today):
+        for email, u in people.items():
+            entries = sent.get((email, monday))
+            if entries:
+                in_time = (W.week_state(db, stage, u.id, monday, today, rows=entries).on_time
+                           or W.off_kind(db, stage, monday) is not None)     # an off week has no deadline
+                cell = ("filled" if in_time else "late", to_local(entries[0].created_at, tz))
+            else:
+                is_open = monday >= oldest_open and today <= W.catchup_end(db, stage, monday, email)
+                cell = ("open" if is_open else "missed", None)
+            out[(email, stage.id, W.week_key(monday))] = cell
+    return out
 
 
 def campaign_timeline(db: Session, c: Campaign, today: date, tz, viewer_role: str, t, lang: str,
                       width: int = 1072, label_w: int = 176) -> dict[str, Any]:
     """Timeline of a campaign with one row per respondent (union of all stages), labels per viewer
     (readers: anonymity rules — assumption 28)."""
-    sch = C.schedule(c)
+    sch = C.live_schedule(db, c)          # drafts are still being written: not on the calendar
     rmap = roles_map(db)
     by_email: dict[str, set[int]] = {}
     for sd in sch:
@@ -222,7 +269,7 @@ def campaign_timeline(db: Session, c: Campaign, today: date, tz, viewer_role: st
         if sd.stage.periodicity != P.CUSTOM:
             continue
         end = sd.end or today
-        states_by_email: dict[str, list[str]] = {}
+        states_by_email: dict[str, list[tuple[date, str]]] = {}
         for email, subject_id in S.participant_rows(db, sd.stage):
             for item in S.expected_days(db, sd.stage, email, sd.start, end, subject_id):
                 if S.no_lesson_for(db, item) is not None:
@@ -235,20 +282,26 @@ def campaign_timeline(db: Session, c: Campaign, today: date, tz, viewer_role: st
                     state = "open"
                 else:
                     state = "missed"
-                states_by_email.setdefault(email, []).append(state)
-        for email, states in states_by_email.items():
-            if "open" in states:
-                state = "open"
-            elif "missed" in states:
-                state = "missed"
-            elif "upcoming" in states:
-                state = "upcoming"
-            else:
-                state = "filled"
-            custom_days[(email, sd.stage.id)] = state
+                states_by_email.setdefault(email, []).append((item.day, state))
+        for email, items in states_by_email.items():
+            # One cell per lesson day (several lessons on one day: the state that needs attention wins).
+            rank = {"open": 0, "missed": 1, "upcoming": 2, "filled": 3, "no_lesson": 4}
+            per_day: dict[date, str] = {}
+            for day, state in items:
+                if day not in per_day or rank[state] < rank[per_day[day]]:
+                    per_day[day] = state
+            custom_days[(email, sd.stage.id)] = sorted(per_day.items())
+    weekly = {}
+    for sd in sch:
+        if W.is_weekly(sd.stage):
+            weekly.update(weekly_cells(db, sd.stage, {r.email: users.get(r.email) for r in sd.stage.respondents},
+                                       today, tz))
     out = timeline(sch, today, rows, campaign_fills(db, c, tz), t, lang, width=width, label_w=label_w,
                    with_time=not reader, cal=calendar_for(db, c), show_category=viewer_role in (ADMIN, PARENT),
-                   cancel_day=C.cancelled_on(c, tz), custom_days=custom_days)
+                   cancel_day=C.cancelled_on(c, tz), custom_days=custom_days, weekly=weekly)
+    if not out:
+        # No live questionnaire yet (only wizard drafts): there is nothing to draw; callers show their empty state.
+        return {}
     # Phone layouts consume a concise list: each questionnaire title appears
     # once, and calendar exceptions keep their real kind.
     out["mobile_stages"] = [
@@ -777,7 +830,7 @@ def indicator_charts(db: Session, c: Campaign, today: date, tz, t, lang: str, *,
     questions.sort(key=lambda q: (pos[q.stage_id], q.position, q.id))
     groups: dict[Any, list[Question]] = {}
     for q in questions:
-        groups.setdefault(("i", q.indicator_id) if q.indicator_id else ("q", q.id), []).append(q)
+        groups.setdefault(("i", group_key(q)) if group_key(q) else ("q", q.id), []).append(q)
     list_opts = qstore.list_options(db)
     entries = list(db.scalars(select(Entry).where(Entry.stage_id.in_(sid_set))).all())
     users = {u.id: u for u in db.scalars(select(User).where(User.id.in_({e.user_id for e in entries}))).all()} \
@@ -895,7 +948,7 @@ def indicator_charts(db: Session, c: Campaign, today: date, tz, t, lang: str, *,
             if main_role != STUDENT and STUDENT in shown_roles and who is None:
                 for k_, v_ in data_by_role[STUDENT].items():
                     s2.setdefault(k_, []).extend(v_)
-                if q0.indicator_id is not None:
+                if group_key(q0) is not None:
                     for k_, v_ in _self_series(db, q0, sid_set, slots, rmap, tz, s2_campaigns).items():
                         s2.setdefault(k_, []).extend(v_)
             camps = []
@@ -962,7 +1015,7 @@ def indicator_charts(db: Session, c: Campaign, today: date, tz, t, lang: str, *,
                      "question_ids": [q.id for q in members], "open": False, "type": t("qtype.yesno")}
             meta = list(base_meta)
             self_labels = []
-            if who is None and STUDENT in shown_roles and main_role != STUDENT and q0.indicator_id is not None:
+            if who is None and STUDENT in shown_roles and main_role != STUDENT and group_key(q0) is not None:
                 sb = _self_series(db, q0, sid_set, slots, rmap, tz, s2_campaigns, kind=BAR)
                 if sb:           # the student's linked yes/no question joins the grouped bars (mockup 102)
                     stud = dict(data_by_role[STUDENT])
@@ -1105,9 +1158,10 @@ def _mean(data: dict, sl: dict, lang: str) -> str:
 
 
 def _linked_other(db: Session, q0: Question, sid_set: set[int]) -> list[Question]:
-    if q0.indicator_id is None:
+    key = group_key(q0)
+    if key is None:
         return []
-    return [q for q in db.scalars(select(Question).where(Question.indicator_id == q0.indicator_id)).all()
+    return [q for q in db.scalars(select(Question).where(Question.link_key == key)).all()
             if q.stage_id not in sid_set and q.stage_id is not None]
 
 
@@ -1139,42 +1193,3 @@ def _self_series(db: Session, q0: Question, sid_set: set[int], slots: list[dict]
         elif isinstance(v, int) and not isinstance(v, bool):
             out.setdefault((sl["stage"], sl["key"]), []).append(v)
     return out
-
-
-def parse_chart_query(qp, c: Campaign, viewer_role: str, t, lang: str) -> dict[str, Any]:
-    """Validated Dynamique filters from query params (``stage`` repeated, ``who``, ``gran``, ``from``, ``to``).
-    Invalid values are dropped (never an error page): stage ids outside the campaign, ``who`` not offered to this
-    viewer (readers: no anonymous teacher), dates outside 2000–2100 or unparsable. Returns kwargs for
-    :func:`indicator_charts` (``stage_ids``, ``who``, ``gran``, ``date_from``, ``date_to``)."""
-    def values(name):
-        return qp.getlist(name) if hasattr(qp, "getlist") else list(qp.get(name) or [])
-
-    def one(name):
-        v = values(name)
-        return (v[0] if v else "") or ""
-
-    ids = {s.id for s in c.stages}
-    picked = set()
-    for raw in values("stage"):
-        if isinstance(raw, str) and raw.strip().isdigit() and int(raw) in ids:
-            picked.add(int(raw))
-    who = None
-    raw_who = one("who").strip()
-    if raw_who.isdigit() and len(raw_who) < 19:
-        allowed = {w["user_id"] for w in chart_filters(db_of(c), c, viewer_role, t, lang)["who"]}
-        who = int(raw_who) if int(raw_who) in allowed else None
-
-    def day(name):
-        try:
-            d = date.fromisoformat(one(name).strip())
-        except ValueError:
-            return None
-        return d if 2000 <= d.year <= 2100 else None
-    gran = one("gran").strip()
-    return {"stage_ids": picked or None, "who": who, "gran": gran if gran in (WEEK, DAY) else WEEK,
-            "date_from": day("from"), "date_to": day("to")}
-
-
-def db_of(obj) -> Session:
-    from sqlalchemy.orm import object_session
-    return object_session(obj)

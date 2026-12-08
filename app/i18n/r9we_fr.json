@@ -1,0 +1,5 @@
+{
+  "wk.mail.week_range": "Semaine du {start} au {end}",
+  "wk.mail.digest_filled_late": "Rempli en retard · {date}",
+  "wk.mail.digest_sub_late": " · dont {n} en retard"
+}

@@ -11,18 +11,18 @@ from app.db import CampaignReader, ListItem, Role, StageRespondent
 from tests.admin5_fixtures import JAMIE, KID, JORDAN, SAM, MORGAN, post, role_clients, world  # noqa: F401
 from tests.conftest import ADMIN, account_by_email
 
-GETS = ["/admin/campaigns", "/admin/campaigns/new", "/admin/campaigns/{c}", "/admin/campaigns/{c}/edit",
-        "/admin/campaigns/{c}/fill", "/admin/campaigns/{c}/charts", "/admin/campaigns/{c}/stages/new",
+GETS = ["/admin/projects", "/admin/projects/new", "/admin/projects/{c}", "/admin/projects/{c}/edit",
+        "/admin/projects/{c}/fill", "/admin/projects/{c}/charts", "/admin/projects/{c}/stages/new",
         "/admin/stages/{s}", "/admin/stages/{s}/questions/new", "/admin/stages/{s}/questions/new?type=date",
         "/admin/stages/{s}/preview", "/admin/stages/{s}/preview/frame", "/admin/questions/{q}/edit",
         "/admin/questions", "/admin/questions/new", "/admin/questions/preview",
         "/admin", "/admin/export.csv", "/admin/export.xlsx", "/admin/teachers", "/admin/teachers/{a}/role",
         "/admin/settings"]
-POSTS = ["/admin/campaigns", "/admin/campaigns/{c}", "/admin/campaigns/{c}/schedule",
-         "/admin/campaigns/{c}/final-thanks",
-         "/admin/campaigns/{c}/stages", "/admin/stages/{s}", "/admin/stages/{s}/delete", "/admin/stages/{s}/move",
-         "/admin/stages/{s}/copy-questions", "/admin/stages/{s}/questions", "/admin/stages/{s}/preview/frame",
-         "/admin/questions/{q}", "/admin/questions/{q}/move", "/admin/questions/{q}/visibility",
+POSTS = ["/admin/projects", "/admin/projects/{c}", "/admin/projects/{c}/schedule",
+         "/admin/projects/{c}/final-thanks",
+         "/admin/projects/{c}/stages", "/admin/stages/{s}", "/admin/stages/{s}/delete",
+         "/admin/stages/{s}/questions", "/admin/stages/{s}/preview/frame",
+         "/admin/questions/{q}", "/admin/questions/{q}/visibility",
          "/admin/teachers/invite", "/admin/teachers/{a}/role",
          "/admin/settings/lists/subject", "/admin/settings/lists/subject/{i}/move",
          "/admin/settings/lists/subject/{i}/visibility", "/admin/settings/label", "/admin/settings/recipients",
@@ -63,15 +63,15 @@ def test_admin_posts_need_csrf(admin, world, db):
 
 
 def test_admin_tabs(admin, world):
-    page = admin.get("/admin/campaigns").text
+    page = admin.get("/admin/projects").text
     nav = page[page.index('class="tabs"'):page.index("</nav>", page.index('class="tabs"'))]
-    tabs = ("Projets", "Synthèse", "Utilisateurs", "Absences", "Paramètres")
+    tabs = ("Projets", "Réponses", "Utilisateurs", "Absences", "Paramètres")
     assert [t for t in tabs if t in nav] == list(tabs)
     assert [nav.index(t) for t in tabs] == sorted(nav.index(t) for t in tabs)   # round-7 order
     assert "Questionnaire" not in nav and 'href="/admin/questions"' not in nav
     assert 'aria-current="page">Projets' in nav
     stage_nav = admin.get(f"/admin/stages/{world['s2'].id}").text
-    assert 'aria-current="page">Projets' in stage_nav
+    assert 'aria-current="page">Questionnaire' in stage_nav
 
 
 # --------------------------------------------------------------------------- Entrées (63)
@@ -125,8 +125,8 @@ def test_admin_entries_anonymous_only_filter(admin, world, db):
     assert 'href="/admin?anonymous=1"' in r.text
     r = admin.get("/admin?anonymous=1")
     assert r.context["total"] == 1 and {g["author"].email for g in r.context["groups"]} == {JORDAN}
-    assert r.context["export_query"] == "anonymous=1" and "Entrées anonymes seulement" in r.text
-    assert 'name="anonymous" value="1"' in r.text and 'href="/admin">Afficher synthèse' in r.text
+    assert r.context["export_query"] == "anonymous=1" and "Réponses anonymes seulement" in r.text
+    assert 'name="anonymous" value="1"' in r.text and 'href="/admin">Afficher les réponses' in r.text
     r = admin.get(f"/admin?anonymous=1&stage={world['s1'].id}")
     assert r.context["total"] == 0
     assert f'href="/admin?stage={world["s1"].id}">' in r.text
@@ -334,13 +334,14 @@ def test_settings_existing_forms_still_work(admin, world, db):
 def test_admin_pages_render_in_lt_en(admin, world, lang):
     admin.cookies.set("lang", lang)
     c, s2 = world["c"], world["s2"]
-    for path in ("/admin/campaigns", f"/admin/campaigns/{c.id}", f"/admin/campaigns/{c.id}/fill",
-                 f"/admin/campaigns/{c.id}/charts", f"/admin/stages/{s2.id}", f"/admin/stages/{s2.id}/questions/new",
-                 "/admin/teachers", "/admin/settings", "/admin", "/admin/campaigns/new"):
+    for path in ("/admin/projects", f"/admin/projects/{c.id}", f"/admin/projects/{c.id}/fill",
+                 f"/admin/projects/{c.id}/charts", f"/admin/stages/{s2.id}", f"/admin/stages/{s2.id}/questions/new",
+                 "/admin/teachers", "/admin/settings", "/admin", "/admin/projects/new"):
         r = admin.get(path)
         assert r.status_code == 200, path
         assert "c5a." not in r.text, path        # no raw key leaks
-    assert "Projektai" in admin.get("/admin/campaigns").text if lang == "lt" else True
+    projects = admin.get("/admin/projects").text
+    assert {"lt": "Projektai", "en": "Projects"}[lang] in projects and "Projets" not in projects
 
 
 def test_invite_uses_role_specific_mail(admin, world, app, monkeypatch):

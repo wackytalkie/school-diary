@@ -1,0 +1,7 @@
+{# Round-9 respondent icons: the shared set plus the mockup's list and home icons. #}
+{% import "_icons.html" as base %}
+{% macro icon(name, cls='icon') -%}
+{%- if name == 'list' -%}<svg class="{{ cls }}" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1"/></svg>
+{%- elif name == 'home' -%}<svg class="{{ cls }}" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m2 8 6-5 6 5v5H9v-3H7v3H2z"/></svg>
+{%- else -%}{{ base.icon(name, cls) }}{%- endif -%}
+{%- endmacro %}

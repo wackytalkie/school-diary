@@ -1,37 +1,285 @@
-"""Round-7c route-inventory and cross-project isolation regression."""
+"""Round-7c route-inventory and cross-project isolation regression.
+
+The inventory comes from ``tests.routes_inventory``: it expands the routers
+FastAPI 0.165 keeps as ``_IncludedRouter`` entries (Round-9/10 routers) and keeps
+only the handler that actually serves each method + path (first match wins),
+so shadowed legacy handlers neither need a rule nor get probed.
+"""
 from datetime import date, datetime
-import hashlib
+import json
+import re
 from urllib.parse import quote
 
 from baltcore_auth import Account
-from fastapi.routing import APIRoute
 
-from app.db import (Absence, Campaign, Entry, ProjectMember, ProjectNotifyRecipient,
-                    Question, Stage, Student, User)
+from sqlalchemy import inspect as sa_inspect, text
+
+from app.db import (Absence, AccountSubject, Campaign, Entry, HolidayPeriod, HolidaySeries, ListItem,
+                    NotifyRecipient, ProjectMember, ProjectNotifyRecipient, ProjectTeacherSubject,
+                    Question, QuestionCategory, SavedChartView, Setting, Stage, Student, User)
 from app import access
 from tests.conftest import ADMIN
 from tests.conftest import csrf
 from tests.helpers5 import account
 from tests.helpers_user5 import client_for
+from tests.routes_inventory import format_shadowed, route_inventory
 
 
-ROUTE_INVENTORY_SHA256 = "2e3d2f0f2513bac618cd8c67a9d1039b7bafc3f83951f2e72d62018758aace4f"
+# Reviewed isolation rule of every served (method, path). Adding, removing or
+# renaming a served route makes the inventory test fail until its rule is
+# reviewed here; the probe below derives what to attack from these rules.
+PUBLIC = "public"    # no session needed; no personal data; path params are tokens/static names only
+SELF = "self"        # signed-in caller; no identifier in the path; works on the caller's own account or
+                     # own projects, any ?project= is re-checked (probed by the ?project= list below)
+MANAGED = "managed"  # admin page without identifier; lists only projects the caller manages
+PROJECT = "project"  # every path identifier resolves to one project (cid, stage, question, entry, absence,
+                     # student, member e-mail, recipient, saved view, structure item, reuse batch); the
+                     # caller's role on THAT project is checked and nested ids must belong to {cid}
+OWNER = "owner"      # global data (accounts, settings, holidays, lists): owner only; the legacy /admin/teachers
+                     # pages also admit owner-added global administrators of the pre-project model, never a
+                     # project admin
+
+ISOLATION_RULES = {
+    # ---- app.routes_admin9
+    "GET /admin/stages/{sid}/questions/new": PROJECT,
+    "POST /admin/stages/{sid}/questions": PROJECT,
+    "GET /admin/questions/{qid}/edit": PROJECT,
+    "POST /admin/questions/{qid}": PROJECT,
+    "GET /reader/calendar": SELF,
+    "GET /admin/projects/{cid}/fill": PROJECT,
+    "GET /admin/projects": MANAGED,
+    "GET /admin/projects/new": MANAGED,
+    "POST /admin/projects": MANAGED,
+    "GET /admin/projects/{cid}": PROJECT,
+    "GET /admin/projects/{cid}/members": PROJECT,
+    "GET /admin/projects/{cid}/members/invite": PROJECT,
+    "POST /admin/projects/{cid}/members/invite": PROJECT,
+    "POST /admin/projects/{cid}/invitation-links/{link_id}/revoke": PROJECT,
+    "GET /admin/projects/{cid}/members/{email}/access": PROJECT,
+    "POST /admin/projects/{cid}/members/{email}/access": PROJECT,
+    "GET /admin/projects/{cid}/absences": PROJECT,
+    "POST /admin/projects/{cid}/absences": PROJECT,
+    "POST /admin/projects/{cid}/absences/{aid}/edit": PROJECT,
+    "POST /admin/projects/{cid}/absences/{aid}/delete": PROJECT,
+    "GET /admin/projects/{cid}/settings": PROJECT,
+    "POST /admin/projects/{cid}/settings": PROJECT,
+    "GET /admin/projects/{cid}/delete": PROJECT,
+    "POST /admin/projects/{cid}/delete": PROJECT,
+    "POST /admin/projects/{cid}/archive": PROJECT,
+    "POST /admin/projects/{cid}/restore": PROJECT,
+    "GET /admin": MANAGED,
+    # ---- app.routes_q9
+    "GET /admin/projects/{cid}/questionnaires": PROJECT,
+    "GET /admin/stages/{sid}/delete": PROJECT,
+    "GET /admin/stages/{sid}/archive": PROJECT,
+    "POST /admin/stages/{sid}/archive": PROJECT,
+    "POST /admin/stages/{sid}/restore": PROJECT,
+    "GET /admin/stages/{sid}/duplicate/check": PROJECT,
+    "POST /admin/stages/{sid}/duplicate": PROJECT,
+    "GET /admin/projects/{cid}/questionnaires/new": PROJECT,
+    "POST /admin/projects/{cid}/questionnaires": PROJECT,
+    "POST /admin/projects/{cid}/questionnaires/new": PROJECT,
+    "GET /admin/stages/{sid}/wizard/{step}": PROJECT,
+    "GET /admin/stages/{sid}/setup/{step}": PROJECT,
+    "POST /admin/stages/{sid}/wizard/{step}": PROJECT,
+    "POST /admin/stages/{sid}/setup/{step}": PROJECT,
+    "GET /admin/stages/{sid}": PROJECT,
+    "POST /admin/stages/{sid}/heading": PROJECT,
+    "POST /admin/stages/{sid}/manual": PROJECT,
+    "POST /admin/stages/{sid}/structure": PROJECT,
+    "POST /admin/stages/{sid}/structure/delete": PROJECT,
+    "POST /admin/questions/{qid}/move-to": PROJECT,
+    "GET /admin/stages/{sid}/reuse": PROJECT,
+    "POST /admin/stages/{sid}/reuse": PROJECT,
+    "POST /admin/stages/{sid}/reuse/{batch}/undo": PROJECT,
+    "GET /admin/projects/{cid}/questionnaires/structure": PROJECT,
+    "GET /admin/projects/{cid}/questionnaire-structure": PROJECT,
+    "GET /admin/projects/{cid}/questionnaire-structure/{kind}/{item_id}": PROJECT,
+    "POST /admin/projects/{cid}/questionnaire-structure/{kind}/{item_id}": PROJECT,
+    # ---- app.routes_trends9
+    "GET /admin/projects/{cid}/charts": PROJECT,
+    "GET /reader/charts": SELF,
+    "GET /projects/{cid}/dynamics.csv": PROJECT,
+    "POST /projects/{cid}/dynamics/views": PROJECT,
+    "POST /projects/{cid}/dynamics/views/{vid}/overwrite": PROJECT,
+    "POST /projects/{cid}/dynamics/views/{vid}/rename": PROJECT,
+    "POST /projects/{cid}/dynamics/views/{vid}/delete": PROJECT,
+    "POST /projects/{cid}/dynamics/views/{vid}/default": PROJECT,
+    "POST /projects/{cid}/dynamics/views/{vid}/pin": PROJECT,
+    # ---- app.routes_user9
+    "GET /": SELF,
+    "GET /projects": SELF,
+    "GET /fill": SELF,
+    "GET /student": SELF,
+    "GET /parent": SELF,
+    "POST /fill/{sid}/no-lesson": PROJECT,
+    "POST /fill/{sid}/no-lesson/undo": PROJECT,
+    "GET /fill/{sid}": PROJECT,
+    "POST /fill/{sid}": PROJECT,
+    "GET /entries": SELF,
+    "GET /entries/{entry_id}/saved": PROJECT,
+    "GET /entries/{entry_id}/view": PROJECT,
+    "GET /entries/{entry_id}/edit": PROJECT,
+    "POST /entries/{entry_id}": PROJECT,
+    "GET /absences": SELF,
+    "POST /absences": SELF,
+    "GET /absences/{aid}/edit": PROJECT,
+    "POST /absences/{aid}": PROJECT,
+    "POST /absences/{aid}/delete": PROJECT,
+    "GET /reader": SELF,
+    "GET /reader/entries": SELF,
+    "GET /reader/entries.csv": SELF,
+    # ---- app.join_links (unguessable project-scoped token; public pages expose no student data)
+    "GET /join/{token}": PUBLIC,
+    "POST /join/{token}": PUBLIC,
+    "POST /join/{token}/google": PUBLIC,
+    # ---- baltcore_auth.routes
+    "GET /auth/login": PUBLIC,
+    "POST /auth/login": PUBLIC,
+    "POST /auth/logout": SELF,
+    "GET /auth/google": PUBLIC,
+    "GET /auth/callback": PUBLIC,
+    "GET /auth/invite/{token}": PUBLIC,
+    "GET /auth/invite": PUBLIC,
+    "POST /auth/invite": PUBLIC,
+    "GET /auth/reset/{token}": PUBLIC,
+    "GET /auth/reset": PUBLIC,
+    "POST /auth/reset": PUBLIC,
+    "GET /auth/forgot": PUBLIC,
+    "POST /auth/forgot": PUBLIC,
+    "GET /auth/signup": PUBLIC,
+    "POST /auth/signup": PUBLIC,
+    "GET /auth/verify/{token}": PUBLIC,
+    "GET /auth/verify": PUBLIC,
+    "POST /auth/verify": PUBLIC,
+    "GET /auth/account": SELF,
+    "POST /auth/account": SELF,
+    "GET /auth/altcha/challenge": PUBLIC,
+    "GET /auth/static/{path:path}": PUBLIC,
+    "HEAD /auth/static/{path:path}": PUBLIC,
+    # ---- app.routes_admin7
+    "GET /admin/students": MANAGED,
+    "GET /admin/students/new": MANAGED,
+    "POST /admin/students/new": MANAGED,
+    "GET /admin/students/{student_id}": PROJECT,
+    "POST /admin/students/{student_id}": PROJECT,
+    "GET /admin/projects/{cid}/members/{email}/role": PROJECT,
+    "POST /admin/projects/{cid}/members/{email}/role": PROJECT,
+    "POST /admin/projects/{cid}/members/access": PROJECT,
+    "POST /admin/projects/{cid}/members/{email}/subjects": PROJECT,
+    "POST /admin/projects/{cid}/members/{email}/resend": PROJECT,
+    "POST /admin/projects/{cid}/members/{email}/remove": PROJECT,
+    "POST /admin/projects/{cid}/members/recipients": PROJECT,
+    "POST /admin/projects/{cid}/members/recipients/{rid}/delete": PROJECT,
+    "POST /admin/projects/{cid}/settings/test-mail": PROJECT,
+    "GET /admin/projects/{cid}/copy": PROJECT,
+    "POST /admin/projects/{cid}/copy": PROJECT,
+    "GET /admin/users": OWNER,
+    "POST /admin/users/{account_id}": OWNER,
+    "POST /admin/users/{account_id}/block": OWNER,
+    "POST /admin/users/{account_id}/unblock": OWNER,
+    "POST /admin/users/{account_id}/resend": OWNER,
+    "POST /admin/settings/domains": OWNER,
+    "GET /admin/owner/transfer": OWNER,
+    "POST /admin/owner/transfer": OWNER,
+    # ---- app.routes_admin5
+    "GET /admin/projects/{cid}/edit": PROJECT,
+    "POST /admin/projects/{cid}": PROJECT,
+    "GET /admin/projects/{cid}/cancel": PROJECT,
+    "POST /admin/projects/{cid}/cancel": PROJECT,
+    "POST /admin/projects/{cid}/schedule": PROJECT,
+    "POST /admin/projects/{cid}/final-thanks": PROJECT,
+    "GET /admin/projects/{cid}/stages/new": PROJECT,
+    "POST /admin/projects/{cid}/stages": PROJECT,
+    "POST /admin/stages/{sid}": PROJECT,
+    "POST /admin/stages/{sid}/schedule": PROJECT,
+    "POST /admin/stages/{sid}/delete": PROJECT,
+    "POST /admin/questions/{qid}/visibility": PROJECT,
+    "GET /admin/stages/{sid}/preview": PROJECT,
+    "GET /admin/stages/{sid}/preview/frame": PROJECT,
+    "POST /admin/stages/{sid}/preview/frame": PROJECT,
+    "GET /admin/questions": MANAGED,
+    "GET /admin/questions/new": MANAGED,
+    "GET /admin/questions/preview": MANAGED,
+    "GET /admin/export.csv": MANAGED,
+    "GET /admin/export.xlsx": MANAGED,
+    "GET /admin/teachers": OWNER,
+    "POST /admin/teachers/{email}/subjects": OWNER,
+    "POST /admin/teachers/invite": OWNER,
+    "GET /admin/teachers/{account_id}/role": OWNER,
+    "POST /admin/teachers/{account_id}/role": OWNER,
+    "GET /admin/teachers/{account_id}/admin": OWNER,
+    "POST /admin/teachers/{account_id}/admin": OWNER,
+    "GET /admin/teachers/{account_id}/admin/remove": OWNER,
+    "POST /admin/teachers/{account_id}/admin/remove": OWNER,
+    "POST /admin/teachers/{account_id}/resend": OWNER,
+    "POST /admin/teachers/{account_id}/link": OWNER,
+    "GET /admin/settings": OWNER,
+    "POST /admin/settings/holidays": OWNER,
+    "POST /admin/settings/holidays/{sid}/rename": OWNER,
+    "POST /admin/settings/holidays/{sid}/delete": OWNER,
+    "POST /admin/settings/holidays/{sid}/periods": OWNER,
+    "POST /admin/settings/holidays/{sid}/periods/{pid}": OWNER,
+    "POST /admin/settings/holidays/{sid}/periods/{pid}/delete": OWNER,
+    "GET /admin/absences": MANAGED,
+    "POST /admin/absences": MANAGED,
+    "POST /admin/absences/{aid}/delete": PROJECT,
+    "POST /admin/settings/label": OWNER,
+    "POST /admin/settings/recipients": OWNER,
+    "POST /admin/settings/test-mail": OWNER,
+    "POST /admin/settings/lists/{kind}": OWNER,
+    "POST /admin/settings/lists/{kind}/{item_id}/move": OWNER,
+    "POST /admin/settings/lists/{kind}/{item_id}/visibility": OWNER,
+    # ---- app.routes_user7
+    "POST /account/backup-password": SELF,
+    # ---- app.routes_user5
+    "GET /entries/new": SELF,
+    "POST /account/preferences": SELF,
+    # ---- app.main
+    "GET /healthz": PUBLIC,
+    "HEAD /healthz": PUBLIC,
+    "GET /privacy": PUBLIC,
+    "GET /lang/{code}": PUBLIC,
+    "GET /login": PUBLIC,
+    "GET /entries/{entry_id}/delete": PROJECT,
+    "POST /entries/{entry_id}/delete": PROJECT,
+    "POST /admin/teachers/{account_id}/block": OWNER,
+    "POST /admin/teachers/{account_id}/unblock": OWNER,
+    "GET /admin/questions/preview/frame": MANAGED,
+    "POST /admin/questions/preview/frame": MANAGED,
+    "POST /admin/questions": MANAGED,
+    "POST /admin/settings/login": OWNER,
+    "POST /admin/settings/recipients/{recipient_id}/delete": OWNER,
+}
+
+PUBLIC_PARAMS = {"token", "code", "path"}
 
 
-def _route_inventory(app) -> list[str]:
-    return sorted(f"{','.join(sorted(route.methods))} {route.path}"
-                  for route in app.routes if isinstance(route, APIRoute))
+def _params(path: str) -> set[str]:
+    return set(re.findall(r"\{([^}:]+)", path))
 
 
 def test_every_registered_route_has_a_reviewed_round7c_isolation_rule(app):
-    """The digest is the explicit reviewed table boundary.
-
-    Adding, removing, or changing any route makes this test fail until its
-    isolation rule and the digest are deliberately reviewed together.
-    """
-    rows = _route_inventory(app)
-    assert len(rows) == 161
-    assert hashlib.sha256("\n".join(rows).encode()).hexdigest() == ROUTE_INVENTORY_SHA256
+    """Every served route, including those inside included routers, has a reviewed rule."""
+    inventory = route_inventory(app)
+    served = set(inventory.rows())
+    assert len(served) == len(inventory.served), "one handler per served method + path"
+    missing = sorted(served - set(ISOLATION_RULES))
+    stale = sorted(set(ISOLATION_RULES) - served)
+    assert not missing and not stale, {"served without a reviewed rule": missing,
+                                       "rule for a route that is not served": stale}
+    for row, rule in ISOLATION_RULES.items():
+        params = _params(row.split(" ", 1)[1])
+        if rule == PUBLIC:
+            assert params <= PUBLIC_PARAMS, row
+        elif rule in (SELF, MANAGED):
+            assert not params, f"{row}: an identifier in the path needs the PROJECT or OWNER rule"
+        elif rule == PROJECT:
+            assert params, row
+        else:
+            assert rule == OWNER, row
+    # Information for clean-up work, never a pass/fail condition: shadowed handlers are dead code.
+    print("shadowed handlers:\n" + format_shadowed(inventory))
 
 
 def test_project_admin_student_scope_contains_only_managed_projects(db):
@@ -98,14 +346,15 @@ def test_project_admin_student_page_and_project_landing_use_only_managed_scope(
     assert "Visible Only Secret" not in table
     assert "Other Student" not in table and "Other Student Secret" not in table
 
-    old_management_list = client.get("/admin/campaigns")
+    old_management_list = client.get("/admin/projects")
     assert old_management_list.status_code == 303
     assert old_management_list.headers["location"] == "/projects"
     cards = client.get("/projects")
     assert cards.status_code == 200 and "Gestion :" not in cards.text
 
 
-def test_every_b_scoped_identifier_route_rejects_all_nonowners(app, new_client, login, db):
+def _b_scoped_world(db):
+    """Project A (callers) and project B (owner of every identifier the probe uses)."""
     marker = "B-SECRET-9f31"
     student_a = Student(name="Student A", class_label="5e")
     student_b = Student(name=marker, class_label="6e")
@@ -149,47 +398,123 @@ def test_every_b_scoped_identifier_route_rejects_all_nonowners(app, new_client, 
                         created_by=emails["b_member"], created_by_role="parent",
                         student_id=student_b.id)
     recipient_b = ProjectNotifyRecipient(project_id=project_b.id, email="notify.b@school.demo.edu", lang="fr")
-    db.add_all([entry_b, absence_b, recipient_b])
+    category_b = QuestionCategory(project_id=project_b.id, labels={"fr": marker})
+    view_b = SavedChartView(project_id=project_b.id, owner_email=emails["b_member"], name=marker,
+                            shared=True, params={})
+    # Global (owner-only) rows: real ids, so a 404 cannot hide a missing guard.
+    series = HolidaySeries(name="Probe holidays")
+    subject = ListItem(kind="subject", labels={"fr": "Probe subject"}, position=99)
+    legacy_recipient = NotifyRecipient(email="legacy.notify@school.demo.edu", lang="fr")
+    db.add_all([entry_b, absence_b, recipient_b, category_b, view_b, series, subject, legacy_recipient])
+    db.flush()
+    period = HolidayPeriod(series_id=series.id, name={"fr": "Probe"}, start=date(2027, 2, 1),
+                           end=date(2027, 2, 5))
+    # Subjects of B's teacher (global and in B), so a write through a foreign route is visible.
+    db.add_all([AccountSubject(email=emails["b_member"], subject_id=subject.id, position=1),
+                ProjectTeacherSubject(project_id=project_b.id, email=emails["b_member"],
+                                      subject_id=subject.id, position=1)])
+    batch_b = Setting(key=f"reuse10.batch.{stage_b.id}",
+                      value=json.dumps({"stage": stage_b.id, "copies": []}))
+    db.add_all([period, batch_b])
     db.commit()
     b_account = db.query(Account).filter(Account.email == emails["b_member"]).one()
-
     values = {
         "cid": project_b.id, "student_id": student_b.id, "sid": stage_b.id,
         "qid": question_b.id, "question_id": question_b.id, "entry_id": entry_b.id,
         "aid": absence_b.id, "rid": recipient_b.id, "account_id": b_account.id,
-        "email": quote(emails["b_member"], safe=""),
+        "email": quote(emails["b_member"], safe=""), "vid": view_b.id, "batch": stage_b.id,
+        "kind": "category", "item_id": category_b.id, "step": "1",
+        "recipient_id": legacy_recipient.id, "link_id": 1,
     }
+    # Same parameter name, other meaning under the global settings pages.
+    overrides = {
+        "/admin/settings/holidays/": {"sid": series.id, "pid": period.id},
+        "/admin/settings/lists/": {"kind": "subject", "item_id": subject.id},
+    }
+    return marker, emails, project_a, project_b, values, overrides
 
-    def scoped(route: APIRoute) -> bool:
-        path = route.path
-        if any(f"{{{key}}}" in path for key in (
-                "cid", "student_id", "qid", "question_id", "entry_id", "aid", "rid", "account_id", "email")):
-            return True
-        return "{sid}" in path and (path.startswith("/admin/stages/") or path.startswith("/fill/"))
 
-    scoped_routes = [route for route in app.routes if isinstance(route, APIRoute) and scoped(route)]
-    assert scoped_routes
-    clients = [client_for(new_client, login, emails[key])
-               for key in ("admin", "teacher", "reader", "parent", "none")]
-    for client in clients:
+def _concrete(path: str, values: dict, overrides: dict) -> str:
+    chosen = dict(values)
+    for prefix, extra in overrides.items():
+        if path.startswith(prefix):
+            chosen.update(extra)
+    for key, value in chosen.items():
+        path = path.replace(f"{{{key}}}", str(value))
+    assert "{" not in path, f"no probe value for a parameter of {path}: add one to the probe"
+    return path
+
+
+def _fingerprint(app) -> dict[str, list]:
+    """Every row of every table, to tell a refusal-by-redirect from a write."""
+    engine = app.state.sessionmaker.kw["bind"]
+    with engine.connect() as conn:
+        return {table: sorted(map(repr, conn.execute(text(f'SELECT * FROM "{table}"')).all()))
+                for table in sa_inspect(conn).get_table_names()}
+
+
+def _send(client, method: str, path: str, token: str):
+    if method == "GET":
+        return client.get(path, follow_redirects=False)
+    assert method == "POST", (method, path)
+    # A valid CSRF token, so the request reaches the route's own access check.
+    return client.post(path, data={"csrf_token": token}, follow_redirects=False)
+
+
+def _probe(app, client, who, route, path, token, marker) -> list[tuple]:
+    """Refused = 403/404, or a redirect that changed nothing (a form error sent back to the
+    caller's own page); never B's data in the body or in the redirect target."""
+    before = _fingerprint(app) if route.method == "POST" else None
+    response = _send(client, route.method, path, token)
+    location = response.headers.get("location") or ""
+    leaked = marker in response.text or marker in location
+    changed = []
+    if before is not None:
+        after = _fingerprint(app)
+        changed = sorted(table for table in after if after[table] != before.get(table))
+    refused = response.status_code in (403, 404) or (response.status_code == 303 and not changed)
+    if refused and not leaked and not changed:
+        return []
+    return [(who, route.row, route.handler, response.status_code, location,
+             "B data in response" if leaked else "", f"tables written: {changed}" if changed else "")]
+
+
+def test_every_b_scoped_identifier_route_rejects_all_nonowners(app, new_client, login, db):
+    marker, emails, project_a, project_b, values, overrides = _b_scoped_world(db)
+    inventory = route_inventory(app)
+    scoped_routes = [route for route in inventory.served
+                     if ISOLATION_RULES.get(route.row) in (PROJECT, OWNER) and _params(route.path)
+                     and route.method != "HEAD"]
+    assert len(scoped_routes) >= 100, len(scoped_routes)
+    # Nested identifiers under the caller's own project must still belong to that project.
+    nested = [route for route in scoped_routes
+              if "{cid}" in route.path and _params(route.path) - {"cid"}]
+    assert nested
+    failures = []
+    for key in ("admin", "teacher", "reader", "parent", "none"):
+        client = client_for(new_client, login, emails[key])
+        token = csrf(client)
         for route in scoped_routes:
-            path = route.path
-            for key, value in values.items():
-                path = path.replace(f"{{{key}}}", str(value))
-            method = "GET" if "GET" in route.methods else "POST"
-            response = client.request(method, path)
-            assert response.status_code in (303, 403, 404, 422), (method, route.path, response.status_code)
-            assert marker not in response.text, (method, route.path)
+            path = _concrete(route.path, values, overrides)
+            failures += _probe(app, client, key, route, path, token, marker)
+        if key == "admin":
+            for route in nested:
+                path = _concrete(route.path, {**values, "cid": project_a.id}, overrides)
+                failures += _probe(app, client, key + "@own-project", route, path, token, marker)
 
         for path in (f"/admin?project={project_b.id}",
                      f"/fill?project={project_b.id}",
                      f"/entries?project={project_b.id}",
                      f"/reader/entries?project={project_b.id}",
+                     f"/reader/entries.csv?project={project_b.id}",
                      f"/reader/calendar?project={project_b.id}",
-                     f"/reader/charts?project={project_b.id}"):
-            response = client.get(path)
-            assert response.status_code in (303, 403, 404), (path, response.status_code)
-            assert marker not in response.text, path
+                     f"/reader/charts?project={project_b.id}",
+                     f"/absences?project={project_b.id}"):
+            response = client.get(path, follow_redirects=False)
+            if response.status_code not in (303, 403, 404) or marker in response.text:
+                failures.append((key, path, "", response.status_code,
+                                 response.headers.get("location"), marker in response.text))
+    assert not failures, "\n".join(map(str, failures))
 
 
 def test_parent_absence_routes_never_fall_back_to_all_students(app, new_client, login, db):
@@ -215,15 +540,15 @@ def test_parent_absence_routes_never_fall_back_to_all_students(app, new_client, 
     client = client_for(new_client, login, parent)
 
     assert client.get("/absences?project=not-a-number").status_code == 404
-    assert client.get(f"/absences?project={foreign.id}").status_code == 404
+    assert client.get(f"/absences?project={foreign.id}").status_code == 403
     before = db.query(Absence).count()
     response = client.post("/absences", data={
         "csrf_token": csrf(client), "project": str(foreign.id),
         "start": "2027-01-15", "end": "2027-01-15", "category": "maladie",
     })
-    assert response.status_code == 404 and db.query(Absence).count() == before
+    assert response.status_code == 403 and db.query(Absence).count() == before
     response = client.post(f"/absences/{hidden.id}/delete", data={"csrf_token": csrf(client)})
-    assert response.status_code == 404 and db.get(Absence, hidden.id) is not None
+    assert response.status_code == 403 and db.get(Absence, hidden.id) is not None
 
     # The migrated legacy admin endpoint must not let even the owner create a
     # NULL-student absence by omitting the project from a crafted request.
@@ -274,10 +599,10 @@ def test_copy_student_selector_and_crafted_post_are_management_scoped(new_client
                 ProjectMember(project_id=visible.id, email=email, role="teacher")])
     db.commit()
     client = client_for(new_client, login, email)
-    page = client.get(f"/admin/campaigns/{source.id}/copy")
+    page = client.get(f"/admin/projects/{source.id}/copy")
     selector = page.text.split('id="copy-student"', 1)[1].split("</select>", 1)[0]
     assert page.status_code == 200 and "Managed C." in selector and "Forbidden C." not in selector
-    response = client.post(f"/admin/campaigns/{source.id}/copy", data={
+    response = client.post(f"/admin/projects/{source.id}/copy", data={
         "csrf_token": csrf(client), "name_fr": "Crafted Copy", "student_id": str(visible_student.id),
     })
     assert response.status_code == 422
@@ -308,7 +633,7 @@ def test_removed_member_cannot_see_retained_own_answers(new_client, login, db):
     db.add(entry); db.commit()
     client = client_for(new_client, login, email)
     listing = client.get("/entries", follow_redirects=False)
-    assert listing.status_code == 303 and marker not in listing.text
-    assert client.get(f"/fill/{stage.id}").status_code == 404
-    assert client.get(f"/entries/{entry.id}/edit").status_code == 404
+    assert listing.status_code == 403 and marker not in listing.text
+    assert client.get(f"/fill/{stage.id}").status_code == 403
+    assert client.get(f"/entries/{entry.id}/edit").status_code == 403
 

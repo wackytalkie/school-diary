@@ -3,7 +3,7 @@ reader Entrées / Calendrier / Dynamique (40–47, 64, 82–85), Mon compte Pré
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 from sqlalchemy import select
@@ -25,7 +25,7 @@ def fr(key, **kw):
 
 def test_smoke_all_pages(w, new_client, login):
     t = client_for(new_client, login, SAM)
-    for p in ("/entries", "/entries/new", f"/fill/{w['s2'].id}", f"/fill/{w['s1'].id}",
+    for p in ("/entries", "/entries/new", f"/fill/{w['s2'].id}", f"/entries/{w['e']['sam_s1'].id}/view",
               f"/entries/{w['e']['sam_w02'].id}/edit", "/auth/account"):
         r = t.get(p)
         assert r.status_code == 200, (p, r.text[:2000])
@@ -33,7 +33,7 @@ def test_smoke_all_pages(w, new_client, login):
     for p in ("/student", f"/fill/{w['sk'].id}"):
         assert s.get(p).status_code == 200, p
     rd = client_for(new_client, login, MORGAN)
-    for p in ("/reader/entries", "/reader/calendar", "/reader/charts", f"/reader/calendar?campaign={w['auto'].id}",
+    for p in (f"/reader/entries?project={w['camp'].id}", f"/reader/calendar?campaign={w['camp'].id}", f"/reader/charts?campaign={w['camp'].id}", f"/reader/calendar?campaign={w['auto'].id}",
               f"/reader/charts?campaign={w['auto'].id}&gran=day"):
         r = rd.get(p)
         assert r.status_code == 200, (p, r.text[:3000])
@@ -43,30 +43,18 @@ def test_smoke_all_pages(w, new_client, login):
 
 def test_teacher_home_due_and_filled(w, new_client, login):
     jordan = client_for(new_client, login, JORDAN)
-    r = jordan.get("/entries")
-    cards = {c["title"]: c for c in r.context["cards"]}
+    r = jordan.get(f"/fill?project={w['camp'].id}")
+    cards = {c["title"]: c for group in r.context["groups"] for c in group["cards"]}
     sh = cards["Suivi hebdomadaire"]
-    assert sh["state"] == "due" and sh["pill"] == fr("c5u.pill_due_week")
-    assert sh["due"] == "Semaine du 11.01 au 17.01 · avant le dimanche 17.01 à 23:59"
-    assert sh["kicker"] == "Suivi 2e trimestre · questionnaire 2 sur 3" and sh["btn"]["cls"] == "primary"
+    assert sh["state"] == "due" and sh["total"] == 4
     assert sh["href"] == f"/fill/{w['s2'].id}"
-    assert sh["excerpt"] == "Chaque semaine, notez l'humeur."           # first paragraph of the instruction
-    jr = cards["Journal de suivi"]
-    assert jr["kicker"] == fr("c5u.kicker_open") and jr["btn"]["cls"] == "secondary"   # a due card exists
-    assert "Aujourd&#39;hui : jeudi 14.01.2027" not in r.text  # active questionnaires moved to /fill
-    # the Bilan stage (upcoming) is not shown; once-stage done is in "Questionnaires terminées"
-    assert "Bilan" not in cards
-    (past,) = r.context["past"]
-    assert past["title"] == "1. Observation initiale" and past["sub"] == "Suivi 2e trimestre · non rempli"
     sam = client_for(new_client, login, SAM)
-    r = sam.get("/entries")
-    sh = {c["title"]: c for c in r.context["cards"]}["Suivi hebdomadaire"]
-    assert sh["state"] == "filled" and sh["pill"] == "Rempli ✓ — prochain à partir du lundi 18.01"
-    assert sh["due"] == "Modifiable jusqu'au dimanche 17.01 à 23:59" and sh["btn"]["label"] == fr("c5u.see_answers")
-    (past,) = r.context["past"]
-    assert past["sub"] == "Suivi 2e trimestre · rempli le 02.12.2026" and past["viewable"]
-    jr = {c["title"]: c for c in r.context["cards"]}["Journal de suivi"]
-    assert jr["btn"]["cls"] == "primary"
+    r = sam.get(f"/fill?project={w['camp'].id}")
+    sh = {c["title"]: c for group in r.context["groups"] for c in group["cards"]}["Suivi hebdomadaire"]
+    assert sh["state"] == "filled" and sh["entry_id"] == w["e"]["sam_w02"].id
+    history = sam.get("/entries")
+    assert {v.id for _, rows in history.context["days"] for v in rows} >= {
+        w["e"]["sam_s1"].id, w["e"]["sam_w02"].id}
 
 
 def test_teacher_history_editable_and_closed(w, new_client, login):
@@ -74,12 +62,10 @@ def test_teacher_history_editable_and_closed(w, new_client, login):
     r = sam.get("/entries")
     views = {v.id: v for _, vs in r.context["days"] for v in vs}
     assert views[w["e"]["sam_w02"].id].editable and not views[w["e"]["sam_w01"].id].editable
-    assert fr("c5u.closed_week") in r.text and fr("c5u.closed_stage") in r.text
-    assert f'/entries/{w["e"]["sam_w02"].id}/edit' in r.text
-    assert f'/entries/{w["e"]["sam_w01"].id}/edit' not in r.text
+    assert sam.get(f'/entries/{w["e"]["sam_w02"].id}/edit').status_code == 200
+    assert sam.get(f'/entries/{w["e"]["sam_w01"].id}/edit').status_code == 403
     assert views[w["e"]["sam_w02"].id].badge == "Suivi hebdomadaire · S2"
-    # closed period: edit and update refused
-    assert sam.get(f"/entries/{w['e']['sam_w01'].id}/edit").status_code == 403
+    # closed period: the update is refused too
     r = sam.post(f"/entries/{w['e']['sam_w01'].id}", data={"csrf_token": csrf(sam), "humeur": "1",
                                                                "devoirs": "no"})
     assert r.status_code == 403
@@ -89,11 +75,12 @@ def test_tabs_teacher(w, new_client, login):
     sam = client_for(new_client, login, SAM)
     r = sam.get("/entries/new")
     assert r.status_code == 200 and r.context["nav_active"] == "fill"
-    assert 'href="/fill" class="tab nav7-fill" aria-current="page"' in r.text
+    assert 'href="/fill" class="tab" aria-current="page">Aujourd’hui' in r.text
     assert '/entries/new" class="tab"' not in r.text
     assert r.context["action"] == f"/fill/{w['legacy'].id}"
     r = sam.get(f"/fill/{w['s2'].id}")
-    assert 'href="/fill" class="tab nav7-fill" aria-current="page"' in r.text
+    assert (f'href="/fill?project={w["camp"].id}" class="tab" '
+            'aria-current="page">Aujourd’hui') in r.text
 
 
 # --------------------------------------------------------------------------- stage form (36–37, 58–60)
@@ -109,37 +96,39 @@ def test_fill_weekly_new_then_filled_then_edit(w, new_client, login, db, app):
     url = f"/fill/{w['s2'].id}"
     r = jordan.get(url)
     assert r.status_code == 200 and r.context["mode"] == "new"
-    assert r.context["period_text"] == "Semaine du lundi 11.01 au dimanche 17.01.2027"
-    # anonymity is a PROFILE setting (assumption 41): read-only note with a link to Mon compte, no checkbox
-    assert r.context["profile_anon"] == "Enseignant(e)"
-    assert "Vos entrées sont affichées comme « Enseignant(e) »" in r.text
-    assert 'href="/auth/account">— modifiable dans Mon compte</a>' in r.text
-    assert 'name="anonymous' not in r.text and "Masquer mon nom" not in r.text
-    assert "Une seule réponse par semaine." in r.text          # instruction paragraphs
+    assert r.context["title"] == "Suivi hebdomadaire"
+    assert {q["id"] for section in r.context["sections"] for q in section["raw"]} == {
+        "humeur", "devoirs", "ambiance", "commentaire"}
     # validation → 422, submitted values kept
     r = jordan.post(url, data={"csrf_token": csrf(jordan), "commentaire": "x"})
-    assert r.status_code == 422 and r.context["errors"]["humeur"] == "required"
-    assert r.context["values"]["commentaire"] == "x"
+    assert r.status_code == 422 and r.context["review_errors"]
+    assert r.context["stored"]["commentaire"] == "x"
     r = jordan.post(url, data={"csrf_token": csrf(jordan), **answers_w(), "anonymous": "1", "anonymous_shown": "1"})
-    assert r.status_code == 303 and r.headers["location"] == url
+    assert r.status_code == 303 and r.headers["location"] == "/fill"
     db.expire_all()
     from tests.conftest import user_by_email
-    e = db.scalar(select(Entry).where(Entry.stage_id == w["s2"].id, Entry.period_key == "2027-W02",
+    # no explicit choice → a day questionnaire for today (round 12)
+    e = db.scalar(select(Entry).where(Entry.stage_id == w["s2"].id, Entry.period_key == "2027-01-14",
                                       Entry.user_id == user_by_email(db, JORDAN).id))
     assert e.answers["humeur"] == 3                    # per-entry anonymity removed (profile setting only)
+    assert e.observed_on == date(2027, 1, 14)
+    r = jordan.get(f"{url}?period=2027-01-14")
+    assert r.status_code == 200 and r.context["entry"].id == e.id
+    # the plain link offers another day or the summary of the week
     r = jordan.get(url)
-    assert r.context["view_state"] == "filled"
-    assert r.context["alert_title"] == "Vous avez rempli cette semaine le jeudi 14.01 à 11:30."
-    assert "La prochaine semaine s&#39;ouvre le lundi 18.01." in r.text
-    assert f"/entries/{e.id}/edit" in r.text
-    # second answer in the same week → edit form
-    r = jordan.post(url, data={"csrf_token": csrf(jordan), **answers_w()})
-    assert r.status_code == 303 and r.headers["location"] == f"/entries/{e.id}/edit"
+    assert r.status_code == 200 and r.context["mode"] == "new" and r.context["period_key"] == "2027-W02"
+    # second answer for the same day → the one already sent, nothing new stored
+    r = jordan.post(url, data={"csrf_token": csrf(jordan), **answers_w(), "period": "2027-01-14"})
+    assert r.status_code == 303 and r.headers["location"] == f"/entries/{e.id}/view"
+    db.expire_all()
+    assert db.scalars(select(Entry.period_key).where(
+        Entry.stage_id == w["s2"].id, Entry.user_id == user_by_email(db, JORDAN).id,
+        Entry.period_key.in_(["2027-01-14", "2027-W02"]))).all() == ["2027-01-14"]
     r = jordan.get(f"/entries/{e.id}/edit")
     assert r.status_code == 200 and r.context["mode"] == "edit"
     r = jordan.post(f"/entries/{e.id}", data={"csrf_token": csrf(jordan), **answers_w(humeur="5"),
-                                             "anonymous_shown": "1"})
-    assert r.status_code == 303 and r.headers["location"] == url
+                                             "anonymous_shown": "1", "action": "save", "section": "1"})
+    assert r.status_code == 303 and r.headers["location"].startswith(f"/entries/{e.id}/saved")
     db.expire_all()
     e = db.get(Entry, e.id)
     assert e.answers["humeur"] == 5
@@ -147,9 +136,9 @@ def test_fill_weekly_new_then_filled_then_edit(w, new_client, login, db, app):
 
 def test_fill_not_assigned_and_draft_are_404(w, new_client, login):
     robin = client_for(new_client, login, ROBIN)
-    assert robin.get(f"/fill/{w['s2'].id}").status_code == 404           # not a respondent of stage 2
+    assert robin.get(f"/fill/{w['s2'].id}").status_code == 403
     r = robin.post(f"/fill/{w['s2'].id}", data={"csrf_token": csrf(robin), **answers_w()})
-    assert r.status_code == 404
+    assert r.status_code == 403
     sam = client_for(new_client, login, SAM)
     assert sam.get(f"/fill/{w['sd'].id}").status_code == 404          # draft campaign
     assert sam.get("/fill/999999").status_code == 404
@@ -159,16 +148,15 @@ def test_fill_not_assigned_and_draft_are_404(w, new_client, login):
 def test_fill_upcoming_and_closed_views(w, new_client, login):
     sam = client_for(new_client, login, SAM)
     r = sam.get(f"/fill/{w['s3'].id}")
-    assert r.status_code == 200 and r.context["view_state"] == "upcoming"
-    assert "Ce questionnaire commence le 01.02.2027." in r.text and "<form method=\"post\" action=\"/fill" not in r.text
+    assert r.status_code == 403
     r = sam.post(f"/fill/{w['s3'].id}", data={"csrf_token": csrf(sam), "bilan": "x"})
     assert r.status_code == 403
-    r = sam.get(f"/fill/{w['s1'].id}")
-    assert r.context["view_state"] == "closed" and len(r.context["answers"]) == 1
-    assert not r.context["answers"][0]["editable"] and "/edit" not in r.text
+    r = sam.get(f"/entries/{w['e']['sam_s1'].id}/view")
+    assert r.status_code == 200 and len(r.context["answers"]) == 1
+    assert not r.context["editable"] and "/edit" not in r.text
     jordan = client_for(new_client, login, JORDAN)
     r = jordan.get(f"/fill/{w['s1'].id}")
-    assert r.context["view_state"] == "closed" and fr("c5u.closed_none").replace("'", "&#39;") in r.text
+    assert r.status_code == 403
 
 
 def test_journal_new_fields(w, new_client, login, db):
@@ -206,7 +194,7 @@ def test_journal_new_fields(w, new_client, login, db):
     r = jordan.post(f"/fill/{leg.id}", data={**data, "obs_d": "2027-01-15"})
     assert r.status_code == 422 and r.context["errors"]["obs_d"] == "future"
     assert r.context["values"]["obs_c"] == ["bav", "aide"]
-    assert 'value="bav" id="q-obs_c-o1" class="choice-input" checked' in r.text
+    assert 'name="obs_c" value="bav" checked' in r.text
 
 
 # --------------------------------------------------------------------------- student (71–76)
@@ -215,27 +203,22 @@ def test_student_home_and_form(w, new_client, login, db):
     kid = client_for(new_client, login, KID)
     r = kid.get("/student")
     assert r.status_code == 200
-    assert "Bonjour Alex !" in r.text and fr("c5u.st_intro_one").replace("'", "&#39;") in r.text
-    (card,) = r.context["cards"]
-    assert card["btn"]["label"] == "Remplir · ~1 min" and card["pill"] == "Aujourd'hui : à remplir"  # 2 questions
-    assert card["due"] == "jeudi 14.01 · avant 23:59"
-    assert [d["st"] for d in card["week"]] == ["done", "missed", "done", "today", "up"]
-    assert r.context["week_note"] == ("Cette semaine : 2 jours sur 4 remplis. "
-                                      "Tu peux modifier ta réponse du jour jusqu'à 23:59.")
-    assert 'class="tab nav7-fill" aria-current="page"' in r.text and "/entries/new" not in r.text
+    assert "Bonjour Alex" in r.text
+    (card,) = [card for group in r.context["groups"] for card in group["cards"]]
+    assert card["total"] == 2 and card["minutes"] == 1
+    assert [d["done"] for d in r.context["week"]] == [True, False, True, False, False]
+    assert 'href="/fill" class="tab" aria-current="page">Aujourd’hui' in r.text and "/entries/new" not in r.text
     r = kid.get(f"/fill/{w['sk'].id}")
-    assert r.status_code == 200 and fr("c5u.st_how") in r.text and "Jeudi 14.01.2027" in r.text
-    assert r.context["profile_anon"] is None and "anon-note" not in r.text
+    assert r.status_code == 200 and r.context["title"] == "Mon auto-évaluation"
     r = kid.post(f"/fill/{w['sk'].id}", data={"csrf_token": csrf(kid), "feel": "4", "anonymous": "1"})
     assert r.status_code == 303
     db.expire_all()
     e = db.scalar(select(Entry).where(Entry.stage_id == w["sk"].id, Entry.period_key == "2027-01-14"))
     assert e is not None and "anonymous" not in e.answers             # stale field ignored, not an answer
     r = kid.get(f"/fill/{w['sk'].id}")
-    assert r.context["alert_title"] == "Tu as rempli ce questionnaire le jeudi 14.01 à 11:30."
-    assert fr("c5u.st_back") in r.text
+    assert r.context["entry"].id == e.id
     r = kid.get("/student")
-    assert r.context["cards"][0]["due"] == fr("c5u.st_editable_today")
+    assert [card for group in r.context["groups"] for card in group["cards"]][0]["entry_id"] == e.id
     # the student can edit his answer of the day (no delete link on his pages)
     assert kid.get(f"/entries/{e.id}/edit").status_code == 200
     assert kid.get(f"/entries/{e.id}/delete").status_code == 403
@@ -245,73 +228,63 @@ def test_student_home_and_form(w, new_client, login, db):
 
 def test_reader_entries(w, new_client, login):
     rd = client_for(new_client, login, MORGAN)
-    assert rd.get("/reader").headers["location"] == "/reader/entries"
-    r = rd.get("/reader/entries")
+    assert rd.get("/reader", follow_redirects=False).headers["location"] == "/projects"
+    r = rd.get(f"/reader/entries?project={w['camp'].id}&range=all")
     assert r.status_code == 200
-    names = [g["author"].name for g in r.context["groups"]]
-    assert names == ["Enseignant(e) · Mathématiques", "Auto-évaluation (élève)", "Sam Lee"]
+    names = [view.author.name for view in r.context["views"]]
+    assert "Enseignant(e) · Mathématiques" in names and "Sam Lee" in names
     assert "Jordan" not in r.text and JORDAN not in r.text and "Alex Martin" not in r.text.replace("Alex Martin, 4ème", "")
     assert "Dispute pendant la récréation." in r.text                 # free text visible to readers
-    assert "Secret" not in r.text and "Brouillon secret" not in r.text  # draft campaign never visible
-    assert fr("c5u.r_all_campaigns", n=2) in r.text and fr("c5u.r_access", n=2) not in r.text
-    assert "export" not in r.text.lower() and "Modifier" not in r.text
-    student = r.context["groups"][1]
-    assert student["sub"] == "Auto-évaluation 2e trimestre"
-    # author filter: anonymous label is selectable but never resolves to the name
-    keys = dict(r.context["authors"])
-    anon_key = next(k for k, v in keys.items() if v.startswith("Enseignant(e)"))
-    r = rd.get("/reader/entries", params={"author": anon_key})
-    assert [g["author"].name for g in r.context["groups"]] == ["Enseignant(e) · Mathématiques"]
-    # campaign + stage + dates
-    r = rd.get("/reader/entries", params={"campaign": w["camp"].id, "stage": w["s2"].id,
-                                          "from": "2027-01-09", "to": "2027-01-14"})
-    assert r.context["total"] == 1
-    assert rd.get("/reader/entries", params={"campaign": w["draft"].id}).status_code == 404
-    assert rd.get("/reader/entries", params={"stage": w["sd"].id}).status_code == 404
-    assert rd.get("/reader/entries", params={"campaign": w["camp"].id, "stage": w["sk"].id}).status_code == 404
+    assert all(view.entry.stage_id != w["sd"].id for view in r.context["views"])
+    assert "/reader/entries.csv?project=" in r.text and "Modifier" not in r.text
+    r = rd.get("/reader/entries", params={"project": w["camp"].id, "stage": w["s2"].id,
+                                          "role": "teacher", "range": "all"})
+    assert r.context["total"] == 3
+    assert rd.get("/reader/entries", params={"project": w["draft"].id}).status_code == 403
+    assert rd.get("/reader/entries", params={"project": w["camp"].id,
+                                              "stage": w["sk"].id}).status_code == 403
 
 
 def test_reader_calendar_and_charts(w, new_client, login):
     rd = client_for(new_client, login, MORGAN)
-    r = rd.get("/reader/calendar")
+    r = rd.get("/reader/calendar", params={"campaign": w["camp"].id})
     assert r.status_code == 200 and r.context["c"].id == w["camp"].id   # running, non-legacy first
     assert r.context["ft"]["stage"].id == w["s2"].id                     # current stage
     rows = [x["name"] for x in r.context["ft"]["rows"]]
     assert "Enseignant(e)" in rows and "Jordan Kim" not in rows
     assert "Jordan" not in r.text
-    assert 'name="campaign"' in r.text and fr("c5u.r_show") in r.text    # switcher (2 campaigns)
-    assert 'id="tl-t"' in r.text and 'class="reader7-mobile-timeline"' in r.text
+    assert r.context["c"].id == w["camp"].id
+    assert "Jordan" not in r.text
     r = rd.get("/reader/calendar", params={"campaign": w["camp"].id, "stage": w["s1"].id})
     assert r.context["ft"]["stage"].id == w["s1"].id
     assert rd.get("/reader/calendar", params={"campaign": w["camp"].id, "stage": w["sk"].id}).status_code == 404
-    assert rd.get("/reader/calendar", params={"campaign": w["draft"].id}).status_code == 404
+    assert rd.get("/reader/calendar", params={"campaign": w["draft"].id}).status_code == 403
     assert rd.get("/reader/calendar", params={"campaign": "abc"}).status_code == 404
     r = rd.get("/reader/charts", params={"campaign": w["camp"].id})
-    assert r.status_code == 200 and r.context["charts"]
-    who = [x["label"] for x in r.context["fl"]["who"]]
-    assert who == ["Robin Taylor", "Sam Lee"]                         # anonymous teacher not selectable
-    r = rd.get("/reader/charts", params={"campaign": w["camp"].id, "who": r.context["fl"]["who"][0]["user_id"]})
-    assert r.status_code == 200 and r.context["note"].startswith(fr("c5u.r_note_one"))
+    assert r.status_code == 200 and r.context["reader_summary"]
+    assert 'class="trends9-reader-signals"' in r.text
+    assert 'class="card trends9-reader-included"' in r.text
+    assert "Jordan Kim" not in r.text                                  # anonymous teacher remains hidden
     r = rd.get("/reader/charts", params={"campaign": w["auto"].id, "gran": "day"})
-    assert r.status_code == 200 and r.context["student_only"] and r.context["note"].startswith(fr("c5u.r_note_day"))
-    assert 'aria-current="page">Dynamique</a>' in r.text
-    assert f'href="/reader/calendar?campaign={w["auto"].id}"' in r.text
+    assert r.status_code == 200 and r.context["reader_summary"]
+    assert 'aria-current="page">Tendances</a>' in r.text
+    assert f'href="/reader/calendar?project={w["auto"].id}"' in r.text
 
 
 def test_reader_charts_refuses_anonymous_teacher(w, new_client, login, db):
     from tests.conftest import user_by_email
     rd = client_for(new_client, login, MORGAN)
     jordan = user_by_email(db, JORDAN)
-    assert rd.get("/reader/charts", params={"campaign": w["camp"].id, "who": jordan.id}).status_code == 404
+    page = rd.get("/reader/charts", params={"campaign": w["camp"].id, "who": jordan.id})
+    assert page.status_code == 200
+    assert jordan.name not in page.text and 'name="who"' not in page.text
 
 
 def test_reader_without_campaigns(w, new_client, login):
     from tests.helpers_user5 import OTHER_READER
     rd = client_for(new_client, login, OTHER_READER)
-    for p in ("/reader/entries", "/reader/calendar", "/reader/charts"):
-        r = rd.get(p)
-        assert r.status_code == 200 and fr("c5u.r_none").replace("'", "&#39;") in r.text, p
-    assert rd.get("/reader/calendar", params={"campaign": w["camp"].id}).status_code == 404
+    assert rd.get("/reader/entries").status_code == 403
+    assert rd.get("/reader/entries", params={"project": w["camp"].id}).status_code == 403
 
 
 # --------------------------------------------------------------------------- Mon compte (61)
@@ -347,21 +320,6 @@ def test_account_preferences(w, new_client, login, db):
         assert c.post("/account/preferences", data={"csrf_token": csrf(c)}).status_code == 403
 
 
-# --------------------------------------------------------------------------- privacy (R5.7)
-
-@pytest.mark.parametrize("code", ["fr", "lt", "en"])
-def test_privacy_round5(client, code):
-    cat = client.app.state.translations.catalogs[code]
-    client.cookies.set("lang", code)
-    text = client.get("/privacy").text
-    from markupsafe import escape
-    for k in ("r7e.privacy.controller", "r7e.privacy.data", "r7e.privacy.access",
-              "r7e.privacy.parent", "r7e.privacy.anon", "r7e.privacy.student",
-              "r7e.privacy.questionnaires", "r7e.privacy.retention"):
-        expected = cat[k].format(contact=client.app.state.settings.contact_email)
-        assert str(escape(expected)) in text, k
-
-
 def test_package_static_answers_head(client):
     """baltcore-auth v0.1.1 (R5.8): HEAD on /auth/static/* (was 405)."""
     get, head = client.get("/auth/static/auth.css"), client.head("/auth/static/auth.css")
@@ -369,11 +327,25 @@ def test_package_static_answers_head(client):
     assert head.headers["content-length"] == str(len(get.content))
 
 
-# --------------------------------------------------------------------------- fill time estimate / final thanks
+# --------------------------------------------------------------------------- fill time estimate / finished projects
 
-def test_fill_minutes_estimate():
-    from app.routes_user5 import fill_minutes
-    assert [fill_minutes(n) for n in (0, 1, 3, 4, 6, 7, 30)] == [1, 1, 1, 2, 2, 3, 10]
+def test_teacher_card_estimate_counts_10_seconds_per_visible_question(w, new_client, login, db):
+    """Today card estimate (routes_user9): ceil(n × 10 s / 60) for adults, 15 s for the student (next test)."""
+    from app.db import Question
+    for i in range(3):
+        db.add(Question(key=f"teacher_extra{i}", type="scale", min=1, max=5, position=20 + i, hidden=i == 2,
+                        labels={"fr": f"T{i}", "lt": "", "en": ""}, stage_id=w["s2"].id))
+    db.commit()
+    jordan = client_for(new_client, login, JORDAN)
+    r = jordan.get(f"/fill?project={w['camp'].id}")
+    card = {c["title"]: c for group in r.context["groups"] for c in group["cards"]}["Suivi hebdomadaire"]
+    assert card["total"] == 6 and card["minutes"] == 1          # 60 s; at the student's 15 s it would be 2
+    db.add(Question(key="teacher_extra3", type="scale", min=1, max=5, position=30,
+                    labels={"fr": "T3", "lt": "", "en": ""}, stage_id=w["s2"].id))
+    db.commit()
+    card = {c["title"]: c for group in jordan.get(f"/fill?project={w['camp'].id}").context["groups"]
+            for c in group["cards"]}["Suivi hebdomadaire"]
+    assert card["total"] == 7 and card["minutes"] == 2          # 70 s rounds up
 
 
 def test_student_button_counts_visible_questions(w, new_client, login, db):
@@ -383,10 +355,10 @@ def test_student_button_counts_visible_questions(w, new_client, login, db):
                         labels={"fr": f"Q{i}", "lt": "", "en": ""}, stage_id=w["sk"].id))
     db.commit()
     kid = client_for(new_client, login, KID)
-    (card,) = kid.get("/student").context["cards"]
-    assert card["btn"]["label"] == "Remplir · ~2 min"            # 6 visible questions × 20 s
+    (card,) = [card for group in kid.get("/student").context["groups"] for card in group["cards"]]
+    assert card["minutes"] == 2
     kid.cookies.set("lang", "en")
-    assert kid.get("/student").context["cards"][0]["btn"]["label"] == "Fill in · ~2 min"
+    assert [card for group in kid.get("/student").context["groups"] for card in group["cards"]][0]["minutes"] == 2
 
 
 def finish(db, c, end_offset_days):
@@ -405,35 +377,18 @@ def finish(db, c, end_offset_days):
     db.commit()
 
 
-def test_final_thanks_on_teacher_and_student_home(w, new_client, login, db):
+def test_finished_projects_leave_no_today_cards_and_keep_history(w, new_client, login, db):
     finish(db, w["camp"], 3)
     finish(db, w["auto"], 30)
     sam = client_for(new_client, login, SAM)
     r = sam.get("/entries")
-    (x,) = r.context["thanks"]
-    assert x["name"] == "Suivi 2e trimestre" and x["end"] == "11.01.2027"
-    assert x["text"] == ["Merci à toutes et à tous.", "Vos observations nous aident beaucoup."]
-    assert "Projet terminé le 11.01.2027" in r.text and "thanks-card" in r.text
-    sam.cookies.set("lang", "lt")
-    assert sam.get("/entries").context["thanks"][0]["text"] == ["Ačiū visiems."]
+    assert w["e"]["sam_w02"].id in {v.id for _, rows in r.context["days"] for v in rows}
+    assert sam.get(f"/fill?project={w['camp'].id}").context["groups"] == []
     kid = client_for(new_client, login, KID)
     r = kid.get("/student")
-    assert [x["name"] for x in r.context["thanks"]] == ["Auto-évaluation 2e trimestre"]   # 30 days: still shown
-    # not a respondent of the student campaign → no thanks for teachers; the student does not see the teachers'
-    assert all(x["name"] != "Auto-évaluation 2e trimestre" for x in sam.get("/entries").context["thanks"])
-    assert all(x["name"] != "Suivi 2e trimestre" for x in r.context["thanks"])
+    assert r.context["groups"] == []
     # readers have no home cards at all
     assert "thanks-card" not in client_for(new_client, login, MORGAN).get("/reader/entries").text
-
-
-def test_final_thanks_hidden_after_30_days_or_without_text(w, new_client, login, db):
-    finish(db, w["camp"], 31)
-    sam = client_for(new_client, login, SAM)
-    assert sam.get("/entries").context["thanks"] == []
-    finish(db, w["camp"], 0)
-    w["camp"].final_thanks = {"fr": "", "lt": "", "en": ""}
-    db.commit()
-    assert sam.get("/entries").context["thanks"] == []
 
 
 def test_mobile_timeline_wide_label_for_anonymous(w, new_client, login):
@@ -447,7 +402,7 @@ def test_mobile_timeline_wide_label_for_anonymous(w, new_client, login):
 def test_no_anon_note_for_named_teacher_and_reader_without_times(w, new_client, login):
     sam = client_for(new_client, login, SAM)
     r = sam.get(f"/fill/{w['legacy'].id}")
-    assert r.context["profile_anon"] is None and "anon-note" not in r.text
+    assert "anon-note" not in r.text
     rd = client_for(new_client, login, MORGAN)
     r = rd.get("/reader/entries")
     assert 'class="entry-time"' not in r.text

@@ -12,12 +12,12 @@ from sqlalchemy import select
 
 from baltcore_auth import Account
 
-from app import campaigns as C
 from app import holidays as H
-from app.db import Question, StageRespondent, Student
+from app.db import ProjectMember, Question, StageRespondent, Student
 from tests.conftest import SECRET
 from tests.helpers5 import account, entry, opts
 from tests.helpers_user5 import KID, JORDAN, SAM, MORGAN, build as build5
+from tests.reader_grants import grant_reader
 
 PARENT = "taylor.l@gmail.com"
 PARENT2 = "pavel.l@gmail.com"
@@ -32,6 +32,7 @@ def build(app, db, settings, grant: bool = True, absence: bool = True) -> dict:
         acc.domain_exempt = True
     s2 = w["s2"]
     s2.respondents.append(StageRespondent(stage_id=s2.id, email=PARENT, added_at=datetime(2026, 11, 20)))
+    db.add(ProjectMember(project_id=w["camp"].id, email=PARENT, role="parent"))
     # Round-7 production migration materialises the student card and current
     # project memberships before these pages run.  Keep the shared fixture at
     # that real data shape rather than relying on the removed global fallback.
@@ -53,7 +54,7 @@ def build(app, db, settings, grant: bool = True, absence: bool = True) -> dict:
     w["auto"].holiday_series_id = ser.id
     db.commit()
     if grant:
-        C.grant_reader(db, w["camp"], PARENT, settings)
+        grant_reader(db, w["camp"], PARENT, settings)
     if absence:
         H.add_absence(db, {"start": date(2027, 1, 11), "end": date(2027, 1, 15), "category": "maladie"},
                       PARENT, "parent", datetime(2027, 1, 11, 6, 42), student_id=student.id)

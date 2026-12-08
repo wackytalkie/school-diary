@@ -1,7 +1,6 @@
 """Round-7b multi-project participant pages and account helpers."""
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
 from baltcore_auth import Account
@@ -9,15 +8,11 @@ from fastapi import Depends, FastAPI, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import access, campaigns as C, fill as F, projects
+from . import access, campaigns as C
 from .db import Campaign
-from .i18n import request_lang
 from .roles import TEACHER
 from .webctx import RouteContext
 
-
-def _dmy(value: date | None) -> str:
-    return value.strftime("%d.%m.%Y") if value else ""
 
 
 def register(app: FastAPI, ctx: RouteContext) -> None:
@@ -29,36 +24,6 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     def project_name(project, lang: str) -> str:
         return C.campaign_name(project, lang)
 
-    @app.get("/projects")
-    def my_projects(request: Request, user=Depends(ctx.require_user), db: Session = Depends(ctx.get_db)):
-        lang = request_lang(request)
-        t = ctx.t_for(request)
-        cards = projects.project_cards(db, user.email, ctx.today())
-        overview = F.fill_overview(db, user.email, user.answer_role, ctx.today(), ctx.settings.tz)
-        counts = {g["project"].id: g["open_count"] for g in overview["groups"]}
-        for card in cards:
-            project = card["project"]
-            role = card.get("role")
-            card.update({
-                "name": project_name(project, lang),
-                "role_label": t(f"r7b.role.{role}") if role and role != "owner" and not card.get("owner") else "",
-                "owner_label": t("r7b.role.owner") if card.get("owner") else "",
-                "status_label": t(f"r7b.status.{project.status}"),
-                "start_text": _dmy(project.start_date),
-                "end_text": _dmy(C.campaign_end(project)),
-                "open_count": counts.get(project.id, 0),
-            })
-            if card["action"] == "manage":
-                card["url"] = f"/admin/campaigns/{project.id}"
-            elif card["action"] == "read":
-                card["url"] = f"/reader/entries?project={project.id}"
-            else:
-                card["url"] = f"/fill?project={project.id}"
-        can_create = projects.can_create_project(db, user.email)
-        return render(request, "user5/projects.html", {
-            "cards": cards, "can_create": can_create, "open_count": overview["open_count"],
-            "open_projects": sum(bool(n) for n in counts.values()), "nav_active": "projects",
-        })
 
     def account_projects(user, lang: str) -> list[dict[str, Any]]:
         if user is None:

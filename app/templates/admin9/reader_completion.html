@@ -1,0 +1,16 @@
+{% extends "user5/_layout.html" %}
+{% import "_camp5.html" as cp with context %}
+{% import "_viz.html" as viz with context %}
+{% set r9c_prefix = 'r9c.' %}
+{% block head_extra %}{{ super() }}<link rel="stylesheet" href="/static/admin9.css">{% endblock %}
+{% block title %}{{ t(r9c_prefix ~ 'nav.completion') }}{% endblock %}
+{% block content %}
+{% if c is none %}<header class="page-head9"><div><h1>{{ t(r9c_prefix ~ 'nav.completion') }}</h1></div></header><p class="empty-inline">{{ t('c5u.r_none') }}</p>{% else %}
+<nav class="a9-crumbs"><a href="/projects?project={{ c.id }}">{{ cm.name }}</a><span>›</span><strong>{{ t(r9c_prefix ~ 'nav.completion') }}</strong></nav>
+<header class="page-head9"><div><div class="title-row"><h1>{{ t(r9c_prefix ~ 'nav.completion') }}</h1>{{ cp.status_badge(cm.status) }}</div><p>{{ cm.name }} · {{ completion_meta.dates if completion_meta else cm.dates }} · {{ completion_meta.count if completion_meta else cm.nstages }} · {{ t('c5u.ro') }}</p></div>{% if campaigns|length > 1 %}<form class="camp-switch" method="get" action="/reader/calendar"><div class="fld"><label for="completion-project">{{ t('c5u.r_campaign') }}</label><select id="completion-project" name="campaign">{% for cid, name in campaigns %}<option value="{{ cid }}"{% if cid == c.id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div><button class="btn secondary" type="submit">{{ t('c5u.r_show') }}</button></form>{% endif %}</header>
+<section class="card card-pad a9-completion-desktop" aria-labelledby="completion-calendar"><div class="section-head9"><div><h2 id="completion-calendar">{{ t('c5u.tl_h') }}</h2></div></div>{{ viz.timeline(tl, id='tl') }}{{ viz.legend_tl() }}</section>
+<section class="card card-pad r5-mob" aria-labelledby="completion-mobile"><div class="section-head9"><div><h2 id="completion-mobile">{{ t('c5u.tl_h') }}</h2><p>{{ t('c5u.tl_mobile') }}</p></div></div><ol class="reader7-mobile-timeline">{% for item in tl.mobile_stages %}<li><span class="tl-mobile-dot {{ item.state }}" aria-hidden="true"></span><div><strong>{{ item.title }}</strong><span>{{ fmt_range(item.start, item.end) if item.end else fmt_day(item.start, year=True) ~ ' – …' }}</span></div><span class="badge neutral">{{ t('per.' ~ item.periodicity) }}</span></li>{% endfor %}</ol>{% if tl.mobile_offdays %}<ul class="reader7-mobile-offdays">{% for item in tl.mobile_offdays %}<li><strong>{{ t(item.label_key) if item.label_key else item.label }}</strong><span>{{ item.dates }}</span></li>{% endfor %}</ul>{% endif %}</section>
+<section class="a9-completion-grid" aria-label="{{ t('c5a.f_stage') }}">
+{% if ft %}{{ cp.fill_table(ft, stage_choices, '/reader/calendar?project=' ~ c.id, true, stage_title) }}{% else %}<p class="empty-inline">{{ t('c5a.stages_empty') }}</p>{% endif %}</section>
+{% endif %}
+{% endblock %}

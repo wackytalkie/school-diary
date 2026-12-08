@@ -7,7 +7,7 @@ not mistaken for interface chrome on the English or Lithuanian render.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.message import EmailMessage
 from html import unescape
 from html.parser import HTMLParser
@@ -42,9 +42,9 @@ PAGES = (
     Page("owner", "account", "/auth/account"),
     Page("owner", "forgot-password", "/auth/forgot"),
     Page("owner", "privacy", "/privacy"),
-    Page("owner", "not-found", "/admin/campaigns/999999", 404),
-    Page("owner", "projects", "/admin/campaigns"),
-    Page("owner", "new-project", "/admin/campaigns/new"),
+    Page("owner", "not-found", "/admin/projects/999999", 404),
+    Page("owner", "projects", "/admin/projects"),
+    Page("owner", "new-project", "/admin/projects/new"),
     Page("owner", "students", "/admin/students"),
     Page("owner", "new-student", "/admin/students/new"),
     Page("owner", "edit-student", "/admin/students/{student}"),
@@ -53,24 +53,24 @@ PAGES = (
     Page("owner", "holiday-series", "/admin/settings?series={series}"),
     Page("owner", "owner-transfer", "/admin/owner/transfer"),
     Page("owner", "summary", "/admin?project={project}"),
-    Page("owner", "project", "/admin/campaigns/{project}"),
-    Page("owner", "edit-project", "/admin/campaigns/{project}/edit"),
-    Page("owner", "cancel-project", "/admin/campaigns/{project}/cancel"),
-    Page("owner", "completion", "/admin/campaigns/{project}/fill"),
-    Page("owner", "dynamics", "/admin/campaigns/{project}/charts"),
-    Page("owner", "new-questionnaire", "/admin/campaigns/{project}/stages/new"),
-    Page("owner", "members", "/admin/campaigns/{project}/members"),
-    Page("owner", "member-role", "/admin/campaigns/{project}/members/{teacher}/role"),
-    Page("owner", "project-absences", "/admin/campaigns/{project}/absences"),
-    Page("owner", "project-settings", "/admin/campaigns/{project}/settings"),
-    Page("owner", "copy-project", "/admin/campaigns/{project}/copy"),
+    Page("owner", "project", "/admin/projects/{project}"),
+    Page("owner", "edit-project", "/admin/projects/{project}/edit"),
+    Page("owner", "cancel-project", "/admin/projects/{project}/cancel"),
+    Page("owner", "completion", "/admin/projects/{project}/fill"),
+    Page("owner", "dynamics", "/admin/projects/{project}/charts"),
+    Page("owner", "new-questionnaire", "/admin/projects/{project}/stages/new"),
+    Page("owner", "members", "/admin/projects/{project}/members"),
+    Page("owner", "member-role", "/admin/projects/{project}/members/{teacher}/role"),
+    Page("owner", "project-absences", "/admin/projects/{project}/absences"),
+    Page("owner", "project-settings", "/admin/projects/{project}/settings"),
+    Page("owner", "copy-project", "/admin/projects/{project}/copy"),
     Page("owner", "questionnaire", "/admin/stages/{course}"),
     Page("owner", "question-type", "/admin/stages/{course}/questions/new"),
     Page("owner", "new-question", "/admin/stages/{course}/questions/new?type=scale"),
     Page("owner", "questionnaire-preview", "/admin/stages/{course}/preview"),
     Page("owner", "questionnaire-preview-frame", "/admin/stages/{course}/preview/frame"),
     Page("owner", "edit-question", "/admin/questions/{question}/edit"),
-    Page("owner", "legacy-preview-frame", "/admin/questions/preview/frame"),
+    Page("owner", "legacy-preview-frame", "/admin/questions/preview/frame", 303),
     Page("owner", "legacy-role", "/admin/teachers/{teacher_account}/role"),
 
     Page("project_admin", "account", "/auth/account"),
@@ -82,17 +82,17 @@ PAGES = (
     Page("project_admin", "edit-entry", "/entries/{project_admin_entry}/edit"),
     Page("project_admin", "delete-entry", "/entries/{project_admin_entry}/delete"),
     Page("project_admin", "summary", "/admin?project={project}"),
-    Page("project_admin", "project", "/admin/campaigns/{project}"),
-    Page("project_admin", "edit-project", "/admin/campaigns/{project}/edit"),
-    Page("project_admin", "cancel-project", "/admin/campaigns/{project}/cancel"),
-    Page("project_admin", "completion", "/admin/campaigns/{project}/fill"),
-    Page("project_admin", "dynamics", "/admin/campaigns/{project}/charts"),
-    Page("project_admin", "new-questionnaire", "/admin/campaigns/{project}/stages/new"),
-    Page("project_admin", "members", "/admin/campaigns/{project}/members"),
-    Page("project_admin", "member-role", "/admin/campaigns/{project}/members/{teacher}/role"),
-    Page("project_admin", "project-absences", "/admin/campaigns/{project}/absences"),
-    Page("project_admin", "project-settings", "/admin/campaigns/{project}/settings"),
-    Page("project_admin", "copy-project", "/admin/campaigns/{project}/copy"),
+    Page("project_admin", "project", "/admin/projects/{project}"),
+    Page("project_admin", "edit-project", "/admin/projects/{project}/edit"),
+    Page("project_admin", "cancel-project", "/admin/projects/{project}/cancel"),
+    Page("project_admin", "completion", "/admin/projects/{project}/fill"),
+    Page("project_admin", "dynamics", "/admin/projects/{project}/charts"),
+    Page("project_admin", "new-questionnaire", "/admin/projects/{project}/stages/new"),
+    Page("project_admin", "members", "/admin/projects/{project}/members"),
+    Page("project_admin", "member-role", "/admin/projects/{project}/members/{teacher}/role"),
+    Page("project_admin", "project-absences", "/admin/projects/{project}/absences"),
+    Page("project_admin", "project-settings", "/admin/projects/{project}/settings"),
+    Page("project_admin", "copy-project", "/admin/projects/{project}/copy"),
     Page("project_admin", "questionnaire", "/admin/stages/{course}"),
     Page("project_admin", "question-type", "/admin/stages/{course}/questions/new"),
     Page("project_admin", "new-question", "/admin/stages/{course}/questions/new?type=choice"),
@@ -131,7 +131,7 @@ PAGES = (
 
     Page("reader", "account", "/auth/account"),
     Page("reader", "forbidden", "/admin/users", 403),
-    Page("reader", "projects", "/projects"),
+    Page("reader", "projects", "/reader?project={project}"),
     Page("reader", "entries", "/reader/entries?project={project}"),
     Page("reader", "calendar", "/reader/calendar?project={project}"),
     Page("reader", "dynamics", "/reader/charts?project={project}"),
@@ -256,6 +256,14 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     return False
 
 
+def _internal_question_key_hits(text: str, keys: set[str], label_prefixes: set[str]) -> list[str]:
+    """Visible question identifiers, excluding approved display codes such as A.1.1."""
+    cleaned = _norm(text)
+    hits = [key for key in keys if _contains_phrase(cleaned, _norm(key))]
+    hits.extend(prefix for prefix in label_prefixes if _norm(prefix) in cleaned)
+    return sorted(set(hits))
+
+
 def _foreign_hits(text: str, phrases, authored: set[str]):
     cleaned = _strip_authored(text, authored)
     hits = []
@@ -274,11 +282,23 @@ def _literal_i18n_keys(text: str, translations, authored: set[str]) -> list[str]
     return sorted(set(re.findall(pattern, cleaned)))
 
 
+# Ids the demo legitimately has no row for at the fixture clock (why: see demo_pages).
+NO_DEMO_ROW = {"student_entry"}
+
+
 @pytest.fixture
 def demo_pages(app, new_client, login):
     # Keep the demo's open/editable page states deterministic as wall-clock
-    # time moves past scripts.seed_demo.TODAY.
-    app.state.clock = lambda: datetime.combine(TODAY, datetime.min.time()).replace(hour=10)
+    # time moves past scripts.seed_demo.TODAY.  The clock is the day after the seed's last day
+    # (Thursday 3 Dec 2026): the course teachers have a lesson that day that is still open, while their
+    # newest submissions are still editable, so both the fill and the edit/delete pages render.
+    # Daily parent/student entries are editable on their own day only, so their edit/delete pages render
+    # at the seed's last day (TODAY), when the parent's last entry is still open.
+    clock_day = TODAY + timedelta(days=1)
+    clock = datetime.combine(clock_day, datetime.min.time()).replace(hour=10)
+    entry_clocks = {key: datetime.combine(TODAY, datetime.min.time()).replace(hour=10)
+                    for key in ("parent_entry", "student_entry")}
+    app.state.clock = lambda: clock
     owner = new_client()
     assert login(owner, ADMIN, name="Owner").status_code == 303
     seeded = create_demo(app)
@@ -300,27 +320,30 @@ def demo_pages(app, new_client, login):
         from app import schedules as S
         project = db.get(Campaign, seeded["project_id"])
         stages = {(row.name or {}).get("fr"): row for row in project.stages}
-        course = stages["Suivi par cours"]
-        weekly = stages["Suivi hebdomadaire des parents"]
-        self_eval = stages["Auto-évaluation"]
+        course = stages["Questionnaire enseignant par cours"]
+        weekly = stages["Questionnaire parent quotidien"]
+        self_eval = stages["Questionnaire élève quotidien"]
         question = db.scalar(select(Question).where(Question.stage_id == course.id).order_by(Question.id))
         ids = {
             "project": project.id, "student": seeded["student_id"], "series": seeded["series_id"],
             "course": course.id, "weekly": weekly.id, "self_eval": self_eval.id,
             "question": question.id, "teacher": ANONYMOUS_TEACHER,
         }
+        today = app.state.ctx.today()
+        assert today == clock_day
         for prefix, email in (("project_admin", PROJECT_ADMIN), ("teacher", ANONYMOUS_TEACHER)):
-            expected = S.open_days(db, course, email, TODAY)
+            expected = [item for row_email, subject_id in S.participant_rows(db, course) if row_email == email
+                        for item in S.open_days(db, course, email, today, subject_id)]
             if not expected:
                 recent = [item for row_email, subject_id in S.participant_rows(db, course)
                           if row_email == email
-                          for item in S.expected_days(db, course, email, course.start_date, TODAY, subject_id)
-                          if TODAY <= item.possible_until and S.entry_for(db, item) is not None
+                          for item in S.expected_days(db, course, email, course.start_date, today, subject_id)
+                          if today <= item.possible_until and S.entry_for(db, item) is not None
                           and S.no_lesson_for(db, item) is None]
                 assert recent, email
                 db.delete(S.entry_for(db, recent[-1]))
                 db.commit()
-                expected = S.open_days(db, course, email, TODAY, recent[-1].subject_id)
+                expected = S.open_days(db, course, email, today, recent[-1].subject_id)
             assert expected, email
             ids[f"{prefix}_day"] = expected[0].day.isoformat()
             ids[f"{prefix}_subject"] = expected[0].subject_id
@@ -328,18 +351,34 @@ def demo_pages(app, new_client, login):
                            ("parent_entry", PARENTS[0]), ("student_entry", STUDENT)):
             # the newest entry that is still editable today (the seed ends on a fixed date)
             from app import fill as _fill
-            from datetime import date as _date
             candidates = db.scalars(select(Entry).join(User).where(User.email == email)
                                     .order_by(Entry.id.desc())).all()
+            entry_day = entry_clocks[key].date() if key in entry_clocks else today
             editable = [e for e in candidates
-                        if (until := _fill.edit_until(e)) is None or until >= _date.today()]
-            # None: no entry of this persona is editable on the real current date; the same
-            # entry form is still covered through the persona's fill pages.
+                        if (until := _fill.edit_until(e)) is None or until >= entry_day]
+            # Only the student has none: a daily student entry is editable on its own day only, and the
+            # seed (deterministically) has no student entry on its last day, so none is editable at any
+            # clock from that day on.  The same entry form is covered through the student's fill pages.
+            if key not in NO_DEMO_ROW:
+                assert editable, f"no editable entry for {email} on {entry_day}"
             ids[key] = editable[0].id if editable else None
         ids["teacher_account"] = db.scalar(select(__import__("baltcore_auth").Account.id)
                                             .where(__import__("baltcore_auth").Account.email == ANONYMOUS_TEACHER))
         authored = _authored_values(db)
-    return {"clients": clients, "ids": ids, "authored": authored}
+        questions = list(db.scalars(select(Question)).all())
+        question_keys = {
+            row.key for row in questions
+            if "_" in row.key
+            if _norm(row.key) not in {_norm(label) for label in (row.labels or {}).values() if label}
+        }
+        internal_prefixes = set()
+        for row in questions:
+            for label in (row.labels or {}).values():
+                prefix, marker, _text = str(label or "").partition(" · ")
+                if marker and not re.fullmatch(r"[A-Z](?:\.\d+)+", prefix):
+                    internal_prefixes.add(prefix + " ·")
+    return {"clients": clients, "ids": ids, "authored": authored, "clock": clock, "entry_clocks": entry_clocks,
+            "question_keys": question_keys, "internal_prefixes": internal_prefixes}
 
 
 def test_language_purity_renders_every_role_page_in_every_locale(app, demo_pages):
@@ -349,22 +388,32 @@ def test_language_purity_renders_every_role_page_in_every_locale(app, demo_pages
         for page in PAGES:
             client = demo_pages["clients"][page.persona]
             client.cookies.set("lang", lang)
-            if "{" in page.path and any(demo_pages["ids"].get(k) is None
-                                        for k in re.findall(r"\{(\w+)\}", page.path)):
+            # Only pages whose id legitimately has no demo row may be skipped (see demo_pages).
+            absent = sorted(k for k in re.findall(r"\{(\w+)\}", page.path) if demo_pages["ids"].get(k) is None)
+            unexpected = [k for k in absent if k not in NO_DEMO_ROW]
+            if unexpected:
+                failures.append((lang, page.persona, page.name, page.path, f"no demo id for {unexpected}"))
+            if absent:
                 continue
             path = page.path.format(**demo_pages["ids"])
+            page_clock = next((demo_pages["entry_clocks"][k] for k in re.findall(r"\{(\w+)\}", page.path)
+                               if k in demo_pages["entry_clocks"]), demo_pages["clock"])
+            app.state.clock = lambda page_clock=page_clock: page_clock
             response = client.get(path)
             if response.status_code != page.status:
                 failures.append((lang, page.persona, page.name, path, f"HTTP {response.status_code}"))
                 continue
             parser = _PageText()
             parser.feed(response.text)
+            internal_keys = _internal_question_key_hits(
+                " ".join(parser.parts), demo_pages["question_keys"], demo_pages["internal_prefixes"])
             hits = _foreign_hits(" ".join(parser.parts), phrases, demo_pages["authored"])
             literal_keys = _literal_i18n_keys(" ".join(parser.parts), app.state.translations,
                                               demo_pages["authored"])
-            if hits or literal_keys:
+            if hits or literal_keys or internal_keys:
                 failures.append((lang, page.persona, page.name, path,
-                                 {"foreign": hits[:8], "missing": literal_keys[:8]}))
+                                 {"foreign": hits[:8], "missing": literal_keys[:8],
+                                  "question_keys": internal_keys[:8]}))
     assert not failures, "foreign catalog text in rendered pages:\n" + "\n".join(map(str, failures))
 
 
@@ -404,14 +453,15 @@ def test_all_mail_templates_are_language_pure_in_en_fr_lt(app, settings):
              if path.is_file() and ("/mail" in str(path.relative_to(settings.templates_dir))
                                     or str(path.relative_to(settings.templates_dir)).startswith("mail"))}
     covered = {
-        "mail5/mail.html", "mail5/mail.txt", "mail5/project_member.html", "mail5/project_member.txt",
-        "mail5/owner_transfer.html", "mail5/owner_transfer.txt",
+        "mail5/mail.html", "mail5/mail.txt",
         "auth/mail/_layout.html", "auth/mail/_project_details.html", "auth/mail/_project_heading.html",
         "auth/mail/_project_text.txt", "auth/mail/invite.html", "auth/mail/invite.txt",
         "auth/mail/invite_admin.html", "auth/mail/invite_admin.txt",
         "auth/mail/invite_parent.html", "auth/mail/invite_parent.txt",
         "auth/mail/invite_reader.html", "auth/mail/invite_reader.txt",
         "auth/mail/invite_student.html", "auth/mail/invite_student.txt",
+        "auth/mail/join_verify.html", "auth/mail/join_verify.txt",
+        "auth/mail/join_existing.html", "auth/mail/join_existing.txt",
     }
     assert found == covered
 
@@ -454,17 +504,6 @@ def test_all_mail_templates_are_language_pure_in_en_fr_lt(app, settings):
         )
         rendered = {"mail5/shared": _mail_text(render_mail(model, settings, "person@school.demo.edu"))}
 
-        simple = {
-            "hello": t("m5.hello_noname"), "title": t("r7.mail.project_added_title", project="Authored Project"),
-            "student_label": t("r7b.mail.student"), "student": "Authored Student",
-            "subjects_label": t("r7e.admin.subjects_short"), "subjects": ["Authored Subject"],
-            "body": t("r7.mail.owner_old_body", owner="Authored Person", at="14.09.2026"),
-            "button": t("r7b.mail.open_project"), "url": "https://example.test/action",
-        }
-        for name in ("mail5/project_member.html", "mail5/project_member.txt",
-                     "mail5/owner_transfer.html", "mail5/owner_transfer.txt"):
-            rendered[name] = env.get_template(name).render(**simple)
-
         auth_context = {
             "t": t, "lang": lang, "site_name": t("app.title"), "name": "Authored Person",
             "project": "Authored Project", "project_name": "Authored Project",
@@ -473,8 +512,10 @@ def test_all_mail_templates_are_language_pure_in_en_fr_lt(app, settings):
             "inviter": "Authored Person", "project_dates": "14.09.2026 → 02.12.2026",
             "ttl_text": "AUTHORED", "link": "https://example.test/action",
             "email": "person@school.demo.edu", "base_url": "https://example.test",
+            "join_url": "https://example.test/action",
         }
-        for stem in ("invite", "invite_admin", "invite_parent", "invite_reader", "invite_student"):
+        for stem in ("invite", "invite_admin", "invite_parent", "invite_reader", "invite_student",
+                     "join_verify", "join_existing"):
             for suffix in ("html", "txt"):
                 name = f"auth/mail/{stem}.{suffix}"
                 rendered[name] = env.get_template(name).render(**auth_context)

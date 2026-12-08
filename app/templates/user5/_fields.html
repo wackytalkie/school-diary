@@ -6,7 +6,7 @@
 {% macro req(q) -%}{% if q.required %}<abbr class="req" title="{{ t('form.required_mark') }}">*</abbr>{% endif %}{%- endmacro %}
 
 {% macro err_line(q, err) -%}
-{% if err %}<p class="error" id="q-{{ q.id }}-err">{{ ic.icon('alert') }}{{ t('error.' ~ err) }}</p>{% endif %}
+{% if err %}<p class="error" id="q-{{ q.id }}-err">{{ ic.icon('alert') }}{% if q.type == 'number' and err == 'out_of_range' %}{% if q.min is not none and q.max is not none %}{{ t('r8n.fill.range_both', min=q.min, max=q.max, unit=q.unit_label) }}{% elif q.min is not none %}{{ t('r8n.fill.range_min', min=q.min, unit=q.unit_label) }}{% else %}{{ t('r8n.fill.range_max', max=q.max, unit=q.unit_label) }}{% endif %}{% elif q.type == 'number' and err == 'decimal_places' %}{{ t('r8n.fill.decimals', n=q.decimals) }}{% else %}{{ t('error.' ~ err) }}{% endif %}</p>{% endif %}
 {%- endmacro %}
 
 {% macro no_answer(q, v) -%}
@@ -33,6 +33,15 @@
   <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
   <div class="field-row"><input type="time" id="q-{{ q.id }}" name="{{ q.id }}" value="{{ v or '' }}" aria-describedby="q-{{ q.id }}-h{% if err %} q-{{ q.id }}-err{% endif %}"{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}></div>
   <p class="hint" id="q-{{ q.id }}-h">{{ t('c5u.time_hint') if q.required else t('c5u.time_hint_opt') }}</p>
+{% elif q.type == 'number' %}
+  <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
+  <div class="r8n-number-control"><input type="number" inputmode="decimal" id="q-{{ q.id }}" name="{{ q.id }}" value="{{ '' if v == 'na' or v is none else v }}" step="{{ 1 if q.decimals == 0 else 0.1 if q.decimals == 1 else 0.01 }}"{% if q.min is not none %} min="{{ q.min }}"{% endif %}{% if q.max is not none %} max="{{ q.max }}"{% endif %} aria-describedby="q-{{ q.id }}-h{% if err %} q-{{ q.id }}-err{% endif %}"{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}><span class="r8n-unit">{{ q.unit_label }}</span></div>
+  <p class="hint" id="q-{{ q.id }}-h">{{ t('r8n.fill.hint', decimals=q.decimals, unit=q.unit_label) }}</p>
+  {% if q.allow_na %}<label class="check r8n-na"><input type="checkbox" name="{{ q.id }}" value="na"{% if v == 'na' %} checked{% endif %}><span>{{ q.cant_assess_label }}</span></label>{% endif %}
+{% elif q.type == 'duration' %}
+  {% set total=v|int if v not in (none,'','na') else 0 %}<label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label><div class="r10-duration"><label><input id="q-{{ q.id }}" type="number" name="{{ q.id }}__hours" min="0" max="24" value="{{ total // 60 if v not in (none,'','na') else '' }}"><span>{{ t('r10types.duration.hours') }}</span></label><label><input type="number" name="{{ q.id }}__minutes" min="0" max="59" value="{{ '%02d'|format(total % 60) if v not in (none,'','na') else '' }}"><span>{{ t('r10types.duration.minutes') }}</span></label></div>{% if q.allow_na %}<label class="check r8n-na"><input type="checkbox" name="{{ q.id }}__na" value="na"{% if v == 'na' %} checked{% endif %}><span>{{ q.cant_assess_label }}</span></label>{% endif %}
+{% elif q.type == 'matrix' %}
+  <fieldset class="r10-matrix-field"><legend class="q-label">{{ q.label }}{{ req(q) }}</legend>{% if q.scale_labels.values()|select|list %}<p class="r10-scale-legend">{% for n in range(q.min,q.max+1) %}<span><strong>{{ n }}</strong>{% if q.scale_labels.get(n) %} · {{ q.scale_labels.get(n) }}{% endif %}</span>{% endfor %}</p>{% endif %}<div class="r10-matrix-wrap"><table class="r10-matrix"><thead><tr><th>{{ t('r10types.matrix.indicator') }}</th>{% for col in q.matrix_columns %}<th>{{ col.label }}</th>{% endfor %}</tr></thead><tbody>{% for row in q.matrix_rows %}<tr><th scope="row">{% if row.code %}<small>{{ row.code }}</small>{% endif %}{{ row.label }}</th>{% for col in q.matrix_columns %}{% set cell=row.id ~ '|' ~ col.id %}{% set cv=v.get(cell) if v is mapping else none %}<td><span class="visually-hidden">{{ col.label }}</span><div class="r10-matrix-options">{% for n in range(q.min,q.max+1) %}<label><input type="radio" name="{{ q.id }}__{{ row.id }}__{{ col.id }}" value="{{ n }}"{% if cv|string == n|string %} checked{% endif %}><span>{{ n }}</span></label>{% endfor %}{% if q.allow_na %}<label><input type="radio" name="{{ q.id }}__{{ row.id }}__{{ col.id }}" value="na"{% if cv == 'na' %} checked{% endif %}><span>{{ q.cant_assess_short }}</span></label>{% endif %}</div></td>{% endfor %}</tr>{% endfor %}</tbody></table></div></fieldset>
 {% elif q.type == 'subject' %}
   <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req(q) }}</label>
   <select id="q-{{ q.id }}" name="{{ q.id }}"{% if subject_prefilled %} aria-describedby="q-{{ q.id }}-h"{% endif %}{% if q.required %} aria-required="true"{% endif %}{% if err %} aria-invalid="true"{% endif %}>
@@ -43,15 +52,25 @@
 {% else %}
   <fieldset{% if err %} aria-describedby="q-{{ q.id }}-err"{% endif %}>
     <legend class="q-label">{{ q.label }}{{ req(q) }}</legend>
-    {% if q.type == 'scale' %}
-      <div class="scale">
-        <div class="segmented scale-seg">
+    {% if q.type in ('scale', 'change') %}
+      <div class="scale r8f-scale">
+        <div class="segmented scale-seg r8f-scale-seg">
+        {% if q.type == 'change' %}
+        {% for n in [-2, -1, 0, 1, 2] %}
+          <input type="radio" name="{{ q.id }}" value="{{ n }}" id="q-{{ q.id }}-{{ 'm' ~ (-n) if n < 0 else 'p' ~ n if n > 0 else 'z0' }}" class="seg-input"{% if v is not none and v|string == n|string %} checked{% endif %}>
+          <label class="seg r8f-value-seg" for="q-{{ q.id }}-{{ 'm' ~ (-n) if n < 0 else 'p' ~ n if n > 0 else 'z0' }}"><strong>{{ '+' ~ n if n > 0 else n }}</strong><span>{{ q.change_labels[n] }}</span></label>
+        {% endfor %}
+        {% else %}
         {% for n in range(q.min, q.max + 1) %}
           <input type="radio" name="{{ q.id }}" value="{{ n }}" id="q-{{ q.id }}-{{ n }}" class="seg-input"{% if v is not none and v|string == n|string %} checked{% endif %}>
-          <label class="seg" for="q-{{ q.id }}-{{ n }}">{{ n }}{% if loop.first and q.min_label %}<span class="visually-hidden"> — {{ q.min_label }}</span>{% elif loop.last and q.max_label %}<span class="visually-hidden"> — {{ q.max_label }}</span>{% endif %}</label>
+          <label class="seg r8f-value-seg" for="q-{{ q.id }}-{{ n }}"><strong>{{ n }}</strong><span>{{ q.scale_labels.get(n, '') }}</span></label>
         {% endfor %}
+        {% endif %}
+        {% if q.allow_na %}
+          <input type="radio" name="{{ q.id }}" value="na" id="q-{{ q.id }}-na" class="seg-input"{% if v == 'na' %} checked{% endif %}>
+          <label class="seg r8f-value-seg r8f-na-seg" for="q-{{ q.id }}-na"><strong>{{ q.cant_assess_short }}</strong><span>{{ q.cant_assess_label }}</span></label>
+        {% endif %}
         </div>
-        {% if q.min_label or q.max_label %}<div class="scale-ends" aria-hidden="true"><span>{{ q.min_label }}</span><span>{{ q.max_label }}</span></div>{% endif %}
       </div>
     {% elif q.type == 'yesno' %}
       <div class="segmented yesno-seg">
@@ -80,7 +99,7 @@
     {% if q.type != 'checks' %}{{ no_answer(q, v) }}{% endif %}
   </fieldset>
 {% endif %}
-  {{ err_line(q, err) }}
+  {% if q.type != 'matrix' %}{{ err_line(q, err) }}{% endif %}
 </div>
 {% endmacro %}
 
@@ -89,20 +108,26 @@
 <form method="post" action="{{ action }}" class="entry-form" id="fill7-form" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for q in questions %}
-  {%- set pair_start = q.type == 'date' and loop.nextitem is defined and loop.nextitem.type == 'time' %}
-  {%- set pair_end = q.type == 'time' and loop.previtem is defined and loop.previtem.type == 'date' %}
+  {% if q.type == 'r8_category' %}
+  <h2 class="r8f-heading r8f-category-heading">{{ q.label }}</h2>
+  {% elif q.type == 'r8_group' %}
+  <h3 class="r8f-heading r8f-group-heading">{{ q.label }}</h3>
+  {% else %}
+  {%- set pair_start = (q.type == 'date' and loop.nextitem is defined and loop.nextitem.type == 'time') or (q.type == 'number' and loop.nextitem is defined and loop.nextitem.type == 'number') %}
+  {%- set pair_end = (q.type == 'time' and loop.previtem is defined and loop.previtem.type == 'date') or (q.type == 'number' and loop.previtem is defined and loop.previtem.type == 'number') %}
   {% if pair_start %}<div class="two-fields">{% endif %}
   {{ field(q, vals.get(q.id), errs.get(q.id)) }}
   {% if pair_end %}</div>{% endif %}
+  {% endif %}
   {% endfor %}
   {% if profile_anon %}
   <div class="card anon-card anon-note">
     <p class="anon-note-text">{{ ic.icon('eye-off') }}<span>{{ t('c5u.anon_note', label=profile_anon) }} <a href="/auth/account">{{ t('c5u.anon_note_link') }}</a></span></p>
   </div>
   {% endif %}
-  <div class="form-actions">
-    <button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button>
-    <a class="btn secondary" href="{{ cancel }}">{{ t('form.cancel') }}</a>
+  <div class="form-actions r8f-action-bar">
+    <button type="submit" class="btn primary">{{ t('r8f.save_entry') }}</button>
+    <a class="btn ghost" href="{{ cancel }}">{{ t('form.cancel') }}</a>
   </div>
 </form>
 {% endmacro %}

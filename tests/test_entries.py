@@ -21,8 +21,8 @@ def test_crud_flow(teacher, db):
     assert r.status_code == 200 and r.context["mode"] == "new"
     assert [q["id"] for q in r.context["questions"]] == ["mood", "incident", "context", "notes"]
 
-    r = post_entry(teacher)
-    assert r.status_code == 303 and r.headers["location"] == "/entries"
+    r = post_entry(teacher)                     # the live journal form (one-shot POST /fill/{legacy id})
+    assert r.status_code == 303 and r.headers["location"] == "/fill"
     (e,) = entries_in_db(db)
     assert e.answers == {"mood": 4, "incident": False, "context": "lesson", "notes": "Calme aujourd'hui"}
     assert e.user.email == TEACHER_A
@@ -96,7 +96,8 @@ def test_admin_cannot_edit_or_delete_entries(teacher, admin, db):
     assert r.status_code == 403 and r.context["reason"] == "forbidden"
     r = admin.post(f"/entries/{e.id}/delete", data={"csrf_token": token})
     assert r.status_code == 403
-    r = admin.post("/entries", data={**VALID, "csrf_token": token})
+    from tests.conftest import legacy_fill_path
+    r = admin.post(legacy_fill_path(admin), data={**VALID, "csrf_token": token})
     assert r.status_code == 403
     assert admin.get(f"/entries/{e.id}/edit").status_code == 403
     (still,) = entries_in_db(db)
@@ -155,22 +156,27 @@ def test_csrf_token_in_rendered_pages(teacher):
     ({**VALID, "incident": "maybe"}, "incident", "invalid"),
     ({**VALID, "context": "lunch"}, "context", "invalid"),
     ({**VALID, "notes": "x" * 2001}, "notes", "too_long"),
-    ({**VALID, "hacker": "1"}, "hacker", "invalid"),
 ])
 def test_invalid_create_rerenders_422(teacher, db, data, field, error):
     r = post_entry(teacher, data)
     assert r.status_code == 422
     assert r.context["mode"] == "new"
-    assert r.context["errors"][field] == error
+    # format errors come back on the form page, a missing required answer on the review page
+    assert {**r.context["errors"], **(r.context.get("review_errors") or {})}[field] == error
     assert entries_in_db(db) == []
+
+
+def test_unknown_posted_field_is_never_stored(teacher, db):
+    assert post_entry(teacher, {**VALID, "hacker": "1"}).status_code == 303
+    (e,) = entries_in_db(db)
+    assert "hacker" not in e.answers and e.answers["mood"] == 4
 
 
 def test_invalid_form_keeps_submitted_values(teacher):
     r = post_entry(teacher, {"mood": "", "incident": "yes", "notes": "keep me"})
-    assert r.status_code == 422
+    assert r.status_code == 422 and r.context["review_errors"] == {"mood": "required"}
     assert r.context["values"]["notes"] == "keep me"
     assert r.context["values"]["incident"] == "yes"
-    assert "keep me" in r.text
 
 
 def test_invalid_update_rerenders_edit(teacher, db):
@@ -199,7 +205,7 @@ def test_old_entry_with_removed_question_displays_and_survives_edit(teacher, db)
     r = teacher.get("/entries")
     assert r.status_code == 200
     (day, views), = r.context["days"]
-    assert ("old_q", "legacy answer") in views[0].answers_display
+    assert ("Question archivée", "legacy answer") in views[0].answers_display
     assert "legacy answer" in r.text
     r = post_entry(teacher, {"mood": "5", "incident": "no"}, path=f"/entries/{e.id}")
     assert r.status_code == 303

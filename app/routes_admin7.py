@@ -7,22 +7,19 @@ replaced paths use the multi-project contract without forking those screens.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from urllib.parse import quote
+
 from datetime import date
-import csv
-import io
 from typing import Any
 
 from baltcore_auth import Account
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import Response
+from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import access, campaigns as C, charts7 as D, holidays as H, invites5, lists as L, mailer, roles as R
-from .anonymity import ADMIN_VIEW, author_display
-from . import ownership, project_mails, projects, users
-from .db import (Absence, Campaign, CampaignReader, NotifyLog, ProjectMember,
+from . import access, campaigns as C, charts7 as D, holidays as H, lists as L, mailer
+from . import member_mails, ownership, project_mails, projects, users
+from .db import (Absence, Campaign, NotifyLog, ProjectMember,
                  ProjectNotifyRecipient, Stage, StageRespondent, Student)
 from .i18n import request_lang
 from .views import to_local
@@ -41,12 +38,6 @@ def _checked(form: dict, key: str) -> bool:
     return _first(form, key).lower() in ("1", "on", "true", "yes")
 
 
-def _parse_date(raw: str) -> date | None:
-    try:
-        return date.fromisoformat(raw)
-    except (TypeError, ValueError):
-        return None
-
 
 def _labels(form: dict) -> dict[str, str]:
     return {lang: _first(form, f"name_{lang}") for lang in ("fr", "lt", "en")}
@@ -60,16 +51,13 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     settings, auth_service = ctx.settings, ctx.auth
     get_db, require_user = ctx.get_db, ctx.require_user
 
-    # Keep one-off Jinja compilation out of the first Dynamics request.  The
-    # page is intentionally SVG-heavy, so compiling its layout and imported
-    # macros lazily otherwise dominates an otherwise sub-300 ms first load.
-    for template_name in ("base.html", "admin5/_layout.html", "admin5/charts.html",
-                          "user5/reader_charts.html", "dyn/_panel.html", "dyn/_charts.html"):
+    # Keep one-off Jinja compilation out of the first trends request (routes_trends9 renders the
+    # SVG-heavy dyn/_charts.html macros), so lazy compilation does not dominate the first load.
+    for template_name in ("base.html", "admin5/_layout.html", "dyn/_charts.html"):
         app.state.templates.env.get_template(template_name)
 
     def render(request: Request, template: str, data: dict | None = None, status: int = 200):
         from . import nav
-        lang = request_lang(request)
         user = getattr(request.state, "user", None)
         base: dict[str, Any] = {"r5_css": HEAD, "fmt": _fmt,
                                 "r7key": lambda suffix: "r7b." + suffix,
@@ -79,28 +67,10 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             with request.app.state.sessionmaker() as nav_db:
                 pid = request.path_params.get("cid")
                 project_id = int(pid) if isinstance(pid, (str, int)) and str(pid).isdigit() else None
-                dynamics_page = getattr(request.scope.get("route"), "name", "") == "project_dynamics"
                 model = nav.nav_context(
                     nav_db, account=user, email=user.email, role=respondent.role,
                     is_admin=user.is_admin, is_reader=user.role in ("reader", "parent"),
                     today=ctx.today(), tz=settings.tz, project_id=project_id)
-                if dynamics_page:
-                    tr = ctx.t_for(request)
-                    for item in model.get("projects", []):
-                        item["name"] = C.campaign_name(item["project"], lang)
-                        item["role_label"] = tr(f"r7b.role.{item['role']}")
-                        if access.can_manage_project(nav_db, item["id"], user.email):
-                            item["url"] = f"/admin/campaigns/{item['id']}"
-                        elif access.can_read_project(nav_db, item["id"], user.email):
-                            item["url"] = f"/reader/entries?project={item['id']}"
-                        else:
-                            item["url"] = f"/fill?project={item['id']}"
-                    model["multi_project"] = any(
-                        not item["project"].is_legacy for item in model.get("projects", []))
-                    model["manages_any"] = bool(access.managed_project_ids(nav_db, user.email))
-                    # A context callable overrides the global helper.  Base
-                    # and main-nav blocks therefore reuse this one model.
-                    base["r7_nav_context"] = lambda _request, _user: model
                 base["nav7"] = model
                 acc = nav_db.get(Account, user.account_id)
                 base["owner_password_missing"] = bool(
@@ -120,317 +90,11 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         if not (access.is_owner(db, user.email) or access.managed_project_ids(db, user.email)):
             raise access.AccessError("project_admin_required")
 
-    def dynamics_query(request: Request, db: Session, project: Campaign, email: str):
-        """Apply a selected/default saved view only when no settings override it."""
-        views = D.visible_views(db, project.id, email)
-        query, selected, modified = D.query_from_saved_view(
-            request.query_params, project, views, D.default_view(db, project.id))
-        return query, views, selected, modified
-
-    def dynamics_vm(request: Request, db: Session, project: Campaign, user, *, admin: bool):
-        lang, t = request_lang(request), ctx.t_for(request)
-        query, views, selected, modified = dynamics_query(request, db, project, user.email)
-        owner_emails = {view.owner_email for view in views}
-        owner_accounts = {a.email: a for a in db.scalars(select(Account).where(
-            Account.email.in_(owner_emails))).all()} if owner_emails else {}
-        for view in views:
-            account = owner_accounts.get(view.owner_email)
-            view.owner_label = (ctx.t_for(request)("r7e.you") if view.owner_email == user.email else
-                                (account.name if account is not None and account.name else view.owner_email))
-        member = access.membership(db, project.id, user.email)
-        viewer_role = "admin" if admin else (member.role if member else user.role)
-        if viewer_role == "teacher" and query.view_as == "gap":
-            query = replace(query, view_as="over_time",
-                            chart_types=tuple(item for item in query.chart_types if item[1] != "gap"))
-        if request.query_params.get("manage"):
-            return {"dyn": {"charts": []}, "dq": query, "filter_options": {},
-                    "saved_views": views, "selected_view": selected, "chart_admin": admin,
-                    "view_modified": modified, "viewer_role": viewer_role}
-        # Options are based on the visible data before the user's narrowing filters.
-        broad = replace(query, subjects=(), roles=(), questionnaires=(), authors=(), moments=(), weekdays=())
-        broad_records = D.answer_records(db, project, broad, settings.tz, lang, t,
-                                         viewer_email=user.email, viewer_role=viewer_role,
-                                         viewer_is_admin=admin)
-        records = D._filter_records(broad_records, query)
-        model = D.build_charts(db, project, query, records, ctx.today(), settings.tz, lang, t,
-                               allow_gap=viewer_role != "teacher")
-        options = D.filter_options(broad_records, project, lang, t)
-        options["before_after"] = D.before_after_options(db, project, lang, t)
-        return {"dyn": model, "dq": query, "filter_options": options,
-                "saved_views": views, "selected_view": selected, "chart_admin": admin,
-                "view_modified": modified, "viewer_role": viewer_role}
-
-    @app.get("/admin/campaigns/{cid}/charts")
-    def project_dynamics(request: Request, cid: int, user=Depends(require_user),
-                         db: Session = Depends(get_db)):
-        project = db.get(Campaign, cid)
-        if project is None:
-            raise ctx.NotFound()
-        access.require_manage(db, cid, user.email)
-        if access.is_unmigrated_legacy(db, cid):
-            # Keep the pre-migration page contract until migrate7b has
-            # materialised project membership/student rows.
-            legacy = next((route.endpoint for route in request.app.routes
-                           if getattr(route, "path", None) == "/admin/campaigns/{cid}/charts"
-                           and getattr(route.endpoint, "__name__", "") == "campaign_charts"), None)
-            if legacy is None:
-                raise ctx.NotFound()
-            return legacy(request=request, cid=cid, user=user, db=db)
-        from .routes_admin5 import camp_vm
-        lang, t = request_lang(request), ctx.t_for(request)
-        return render(request, "admin5/charts.html", {
-            "project": project, "cv": camp_vm(db, project, ctx.today(), t, lang, settings.tz),
-            **dynamics_vm(request, db, project, user, admin=True)})
-
-    @app.get("/projects/{cid}/dynamics.csv")
-    def dynamics_csv(request: Request, cid: int, user=Depends(require_user),
-                     db: Session = Depends(get_db)):
-        project = db.get(Campaign, cid)
-        if project is None:
-            raise ctx.NotFound()
-        if not D.has_chart_access(db, cid, user.email):
-            raise access.AccessError("charts_required")
-        admin = access.can_manage_project(db, cid, user.email)
-        model = dynamics_vm(request, db, project, user, admin=admin)["dyn"]
-        stream = io.StringIO(newline="")
-        writer = csv.writer(stream)
-        writer.writerows(D.csv_rows(model))
-        return Response(stream.getvalue(), media_type="text/csv; charset=utf-8",
-                        headers={"Content-Disposition": f'attachment; filename="dynamics-{cid}.csv"'})
-
-    @app.post("/projects/{cid}/dynamics/views")
-    def dynamics_view_save(request: Request, cid: int, user=Depends(require_user),
-                           form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        project = db.get(Campaign, cid)
-        if project is None or not D.has_chart_access(db, cid, user.email):
-            raise access.AccessError("charts_required")
-        query = D.parse_query(request.query_params, project)
-        admin = access.can_manage_project(db, cid, user.email)
-        target = f"/admin/campaigns/{cid}/charts" if admin else f"/reader/charts?project={cid}"
-        try:
-            row = D.save_view(db, cid, user.email, _first(form, "name"), query.params(),
-                              shared=_first(form, "scope") == "shared",
-                              is_default=_checked(form, "is_default"), admin=admin)
-            db.commit()
-        except (ValueError, PermissionError) as exc:
-            db.rollback()
-            sep = "&" if "?" in target else "?"
-            return ctx.redirect(f"{target}{sep}view_error={str(exc)}")
-        sep = "&" if "?" in target else "?"
-        return ctx.redirect(f"{target}{sep}view={row.id}")
-
-    def editable_view(db: Session, cid: int, vid: int) -> D.SavedChartView:
-        row = db.get(D.SavedChartView, vid)
-        if row is None or row.project_id != cid:
-            raise ctx.NotFound()
-        return row
-
-    @app.post("/projects/{cid}/dynamics/views/{vid}/overwrite")
-    def dynamics_view_overwrite(request: Request, cid: int, vid: int, user=Depends(require_user),
-                                form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        project = db.get(Campaign, cid)
-        if project is None or not D.has_chart_access(db, cid, user.email):
-            raise access.AccessError("charts_required")
-        row = editable_view(db, cid, vid)
-        admin = access.can_manage_project(db, cid, user.email)
-        target = f"/admin/campaigns/{cid}/charts" if admin else f"/reader/charts?project={cid}"
-        try:
-            D.overwrite_view(db, row, user.email,
-                             D.parse_query(request.query_params, project).params(), admin=admin)
-            db.commit()
-        except PermissionError as exc:
-            db.rollback()
-            sep = "&" if "?" in target else "?"
-            return ctx.redirect(f"{target}{sep}view_error={str(exc)}")
-        sep = "&" if "?" in target else "?"
-        return ctx.redirect(f"{target}{sep}view={vid}")
-
-    @app.post("/projects/{cid}/dynamics/views/{vid}/rename")
-    def dynamics_view_rename(request: Request, cid: int, vid: int, user=Depends(require_user),
-                             form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        row = editable_view(db, cid, vid)
-        admin = access.can_manage_project(db, cid, user.email)
-        target = f"/admin/campaigns/{cid}/charts?manage=1" if admin else \
-            f"/reader/charts?project={cid}&manage=1"
-        try:
-            D.rename_view(db, row, user.email, _first(form, "name"), admin=admin)
-            db.commit()
-        except (ValueError, PermissionError) as exc:
-            db.rollback()
-            return ctx.redirect(f"{target}&view_error={str(exc)}")
-        return ctx.redirect(target)
-
-    @app.post("/projects/{cid}/dynamics/views/{vid}/delete")
-    def dynamics_view_delete(request: Request, cid: int, vid: int, user=Depends(require_user),
-                             form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        row = editable_view(db, cid, vid)
-        admin = access.can_manage_project(db, cid, user.email)
-        target = f"/admin/campaigns/{cid}/charts" if admin else f"/reader/charts?project={cid}"
-        try:
-            D.delete_view(db, row, user.email, admin=admin)
-            db.commit()
-        except (ValueError, PermissionError) as exc:
-            db.rollback()
-            sep = "&" if "?" in target else "?"
-            return ctx.redirect(f"{target}{sep}view_error={str(exc)}")
-        return ctx.redirect(target)
-
-    @app.post("/projects/{cid}/dynamics/views/{vid}/default")
-    def dynamics_view_default(request: Request, cid: int, vid: int, user=Depends(require_user),
-                              form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        access.require_manage(db, cid, user.email)
-        D.set_default_view(db, editable_view(db, cid, vid), admin=True)
-        db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/charts")
-
     def account_for(db: Session, email: str) -> Account:
         row = db.scalar(select(Account).where(Account.email == access.norm(email)))
         if row is None:
             raise ctx.NotFound()
         return row
-
-    def student_choices(db: Session, user, request: Request | None = None) -> list[Student]:
-        q = select(Student).order_by(Student.name, Student.id)
-        if not access.is_owner(db, user.email):
-            ids = access.visible_student_ids(db, user.email)
-            q = q.where(Student.id.in_(ids))
-        rows = list(db.scalars(q).all())
-        pending = request.session.get("r7b_pending_student") if request is not None else None
-        if not access.is_owner(db, user.email) and isinstance(pending, int):
-            card = db.get(Student, pending)
-            if card is not None and card not in rows and not access.student_project_ids(db, card.id):
-                rows.append(card)
-        return rows
-
-    def modern_ui(db: Session) -> bool:
-        """Production migration gives every existing project a membership.
-
-        A campaign without one is therefore an old test/API shape; keep the
-        old form contract until all projects have crossed the boundary.
-        """
-        ids = list(db.scalars(select(Campaign.id)).all())
-        if not ids:
-            return True
-        if not any(not access.project_has_members(db, pid) for pid in ids):
-            return True
-        owner = __import__("app.migrate7b", fromlist=["owner_email"]).owner_email(db)
-        return db.scalar(select(ProjectMember.project_id).where(ProjectMember.email != owner).limit(1)) is not None
-
-    # ---------------------------------------------------------------- projects
-    @app.get("/admin/campaigns")
-    def project_list(request: Request, user=Depends(require_user), db: Session = Depends(get_db)):
-        require_any_project_admin(user, db)
-        # The owner has the cross-project management table.  Project admins
-        # use the participant-style project cards so there is no second,
-        # competing "Projects" management surface.
-        if not access.is_owner(db, user.email):
-            return ctx.redirect("/projects")
-        from .routes_admin5 import campaigns_vm
-        lang, t = request_lang(request), ctx.t_for(request)
-        allowed = access.managed_project_ids(db, user.email)
-        rows = [r for r in campaigns_vm(db, ctx.today(), t, lang) if r["campaign"].id in allowed]
-        for row in rows:
-            project = row["campaign"]
-            row["student"] = db.get(Student, project.student_id) if project.student_id else None
-            member_counts = dict(db.execute(select(ProjectMember.role, func.count()).where(
-                ProjectMember.project_id == project.id).group_by(ProjectMember.role)).all())
-            if not member_counts:
-                respondent_emails = set(db.scalars(select(StageRespondent.email).join(
-                    Stage, Stage.id == StageRespondent.stage_id).where(
-                    Stage.campaign_id == project.id)).all())
-                for email in respondent_emails:
-                    role = R.get_role(db, email, settings)
-                    member_counts[role] = member_counts.get(role, 0) + 1
-                member_counts["reader"] = len(set(db.scalars(select(CampaignReader.email).where(
-                    CampaignReader.campaign_id == project.id)).all()))
-            row["sub"] = t("r7c.admin.projects_members",
-                           teachers=member_counts.get("teacher", 0),
-                           parents=member_counts.get("parent", 0),
-                           students=member_counts.get("student", 0),
-                           readers=member_counts.get("reader", 0))
-            admins = list(db.scalars(select(ProjectMember.email).where(
-                ProjectMember.project_id == project.id, ProjectMember.is_admin.is_(True))).all())
-            accounts = {a.email: a for a in db.scalars(select(Account).where(Account.email.in_(admins))).all()} \
-                if admins else {}
-            row["admin_names"] = [accounts[e].name or e for e in admins if e in accounts]
-        return render(request, "admin5/campaigns.html", {
-            "camps": rows, "owner_view": access.is_owner(db, user.email)})
-
-    def project_form(request: Request, db: Session, user, values: dict, errors: dict,
-                     status: int = 200, modern: bool = True):
-        return render(request, "admin5/campaign_form.html", {
-            "mode": "new", "values": values, "errors": errors, "c": None,
-            "started": False, "series": H.list_series(db), "cname": "",
-            "students": student_choices(db, user, request), "r7b_project_form": modern,
-            "owner_view": access.is_owner(db, user.email),
-        }, status)
-
-    @app.get("/admin/campaigns/new")
-    def project_new(request: Request, user=Depends(require_user), db: Session = Depends(get_db)):
-        require_any_project_admin(user, db)
-        series = H.default_series(db)
-        choices = student_choices(db, user, request)
-        requested = request.query_params.get("student_id")
-        selected = requested if requested and any(str(x.id) == requested for x in choices) else \
-            (str(choices[0].id) if choices else "")
-        modern = modern_ui(db)
-        return project_form(request, db, user, {
-            "name_fr": "", "name_lt": "", "name_en": "",
-            "student_id": selected,
-            "start_date": ctx.today().isoformat() if modern else "", "public_holidays": H.LT,
-            "holiday_series": str(series.id) if series else "",
-        }, {}, modern=modern)
-
-    @app.post("/admin/campaigns")
-    def project_create(request: Request, user=Depends(require_user), form: dict = Depends(ctx.csrf_form),
-                       db: Session = Depends(get_db)):
-        require_any_project_admin(user, db)
-        # Compatibility for the pre-membership fixtures and old deployments:
-        # use the established campaign validator until a project membership
-        # exists.  Production migration creates memberships atomically.
-        if not modern_ui(db):
-            values, errors, data = C.validate_campaign_form(form, None, ctx.today(), db)
-            if errors:
-                return project_form(request, db, user, values, errors, 422, modern=False)
-            project = C.create_campaign(db, data)
-            student = db.scalars(select(Student).order_by(Student.id)).first()
-            project.student_id = student.id if student else None
-            db.add(ProjectMember(project_id=project.id, email=access.norm(user.email), role="reader",
-                                 is_admin=True, read_access=True, added_by=access.norm(user.email)))
-            db.commit()
-            return ctx.redirect(f"/admin/campaigns/{project.id}")
-        names, errors = _labels(form), {}
-        if not names["fr"]:
-            errors["name_fr"] = "error.required"
-        start = _parse_date(_first(form, "start_date")) or ctx.today()
-        raw_student = _first(form, "student_id")
-        student = db.get(Student, int(raw_student)) if raw_student.isdigit() else None
-        pending = request.session.get("r7b_pending_student")
-        pending_ok = bool(student is not None and student.id == pending and
-                          not access.student_project_ids(db, student.id))
-        if student is None or (not access.is_owner(db, user.email) and
-                student.id not in access.visible_student_ids(db, user.email) and not pending_ok):
-            errors["student_id"] = "r7b.error.student_not_found"
-        ph = _first(form, "public_holidays", H.LT)
-        if ph not in H.PUBLIC_CODES:
-            errors["public_holidays"] = "error.invalid"
-        raw_series = _first(form, "holiday_series")
-        series_id = int(raw_series) if raw_series.isdigit() else None
-        if series_id is not None and db.get(__import__("app.db", fromlist=["HolidaySeries"]).HolidaySeries,
-                                            series_id) is None:
-            errors["holiday_series"] = "error.invalid"
-        values = {**{f"name_{k}": v for k, v in names.items()}, "student_id": raw_student,
-                  "start_date": _first(form, "start_date"), "public_holidays": ph,
-                  "holiday_series": raw_series}
-        if errors:
-            return project_form(request, db, user, values, errors, 422)
-        project = projects.create_project(db, names=names, student_id=student.id,
-                                          by_email=user.email, start_date=start,
-                                          public_holidays=ph, holiday_series_id=series_id)
-        db.commit()
-        if request.session.get("r7b_pending_student") == student.id:
-            request.session.pop("r7b_pending_student", None)
-        return ctx.redirect(f"/admin/campaigns/{project.id}")
 
     # ---------------------------------------------------------------- students
     @app.get("/admin/students")
@@ -453,8 +117,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         project_rows = access.managed_student_projects(db, user.email).get(student.id, []) \
             if student is not None else []
         project_views = [{"project": project,
-                          "dates": f"{project.start_date.strftime('%d.%m.%Y')}–"
-                                   f"{(C.schedule(project)[-1].end.strftime('%d.%m.%Y') if C.schedule(project) and C.schedule(project)[-1].end else '…')}"}
+                          "dates": (f"{project.start_date.strftime('%d.%m.%Y')}–"
+                                    f"{(C.schedule(project)[-1].end.strftime('%d.%m.%Y') if C.schedule(project) and C.schedule(project)[-1].end else '…')}"
+                                    if project.start_date else "—")}
                          for project in project_rows]
         return render(request, "admin7/student_form.html", {
             "student": student, "values": values or {
@@ -490,7 +155,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         db.commit()
         if not access.is_owner(db, user.email):
             request.session["r7b_pending_student"] = card.id
-            return ctx.redirect(f"/admin/campaigns/new?student_id={card.id}")
+            return ctx.redirect(f"/admin/projects/new?student_id={card.id}")
         return ctx.redirect(f"/admin/students/{card.id}")
 
     @app.get("/admin/students/{student_id}")
@@ -510,6 +175,10 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         card = db.get(Student, student_id)
         if card is None:
             raise ctx.NotFound()
+        # Same gate as the GET page, before anything is validated or re-rendered (a 422 page shows the card).
+        if not access.can_edit_student(db, student_id, user.email) and \
+                request.session.get("r7b_pending_student") != student_id:
+            raise access.AccessError("student_owner_required")
         legacy_name = _first(form, "name")
         legacy_first, _, legacy_last = legacy_name.partition(" ")
         values = {"first_name": _first(form, "first_name") or legacy_first,
@@ -560,76 +229,6 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "allowed_domain": settings.allowed_domain,
         }, status)
 
-    @app.get("/admin/campaigns/{cid}/members")
-    def members(request: Request, cid: int, user=Depends(require_user), db: Session = Depends(get_db)):
-        project = require_project_admin(cid, user, db)
-        return members_page(request, db, project)
-
-    @app.post("/admin/campaigns/{cid}/members/invite")
-    def members_invite(request: Request, cid: int, user=Depends(require_user),
-                       form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        project = require_project_admin(cid, user, db)
-        raw, role, lang = _first(form, "list"), _first(form, "role"), _first(form, "lang", "fr")
-        values = {"list": raw, "role": role, "lang": lang,
-                  "is_admin": _checked(form, "is_admin"), "read_access": _checked(form, "read_access")}
-        if role not in ROLES or lang not in ("fr", "lt", "en"):
-            return members_page(request, db, project, errors={"form": "invalid_role"},
-                                form=values, status=422)
-        checked = access.validate_invite_lines(db, cid, raw, role)
-        good, bad = [x for x in checked if not x.error], [x for x in checked if x.error]
-        before = {x.email for x in db.scalars(select(Account).where(
-            Account.email.in_([x.email for x in good]))).all()} if good else set()
-        invited = []
-        if good:
-            # Domain policy was checked above; authentication itself accepts an
-            # invited address from any domain in round 7b.
-            translator = ctx.translations.translator(lang)
-            student = db.get(Student, project.student_id) if project.student_id else None
-            inviter = account_for(db, user.email)
-            invite_kwargs = invites5.invite_mail_kwargs(role)
-            invite_kwargs.update({
-                "mail_subject_key": "r7b.invite.subject",
-                "mail_context": {
-                    "project": C.campaign_name(project, lang),
-                    "project_name": C.campaign_name(project, lang),
-                    "role": translator(f"r7b.admin.role.{role}"),
-                    "role_label": translator(f"r7b.admin.role.{role}"),
-                    "student_label": student.label if student else "",
-                    "subjects": [],
-                    "inviter": inviter.name or inviter.email,
-                    "project_dates": f"{_fmt(project.start_date)} → {_fmt(C.campaign_end(project))}",
-                },
-                "allow_any_domain": True,
-            })
-            auth_service.import_invites(db, "\n".join(x.email for x in good), lang, **invite_kwargs)
-            for item in good:
-                acc = db.scalar(select(Account).where(Account.email == item.email))
-                if acc is None:
-                    continue
-                member = access.add_member(db, cid, item.email, role, user.email,
-                                           is_admin=values["is_admin"],
-                                           read_access=values["read_access"])
-                invited.append(item.email)
-                if item.email in before:
-                    labels = [L.label(x, lang) for x in access.teacher_subjects(db, cid, item.email)]
-                    msg = project_mails.project_member(
-                        settings, ctx.translations.translator(acc.lang or lang), to=acc.email,
-                        name=acc.name or acc.email, project=C.campaign_name(project, acc.lang or lang),
-                        role=ctx.translations.translator(acc.lang or lang)(f"r7b.admin.role.{member.role}"),
-                        student=(db.get(Student, project.student_id).label if project.student_id else ""),
-                        dates=f"{_fmt(project.start_date)} – {_fmt(C.campaign_end(project))}",
-                        actor=(account_for(db, user.email).name or user.email),
-                        url=f"{settings.base_url}/projects", subjects=labels, lang=acc.lang or lang)
-                    try:
-                        ctx.send_mail(settings, msg)
-                    except Exception:
-                        pass
-            db.commit()
-        result = {"invited": invited, "bad": bad, "role": role}
-        return members_page(request, db, project, result=result,
-                            form={**values, "list": "\n".join(x.email for x in bad)},
-                            status=422 if bad and not invited else 200)
-
     def role_change_page(request, db, project, member, *, value=None, errors=None,
                          confirming=False, status=200):
         lang = request_lang(request)
@@ -655,7 +254,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                 db.scalars(select(ProjectMember).where(ProjectMember.project_id == project.id)).all()),
         }, status)
 
-    @app.get("/admin/campaigns/{cid}/members/{email}/role")
+    @app.get("/admin/projects/{cid}/members/{email}/role")
     def member_role_page(request: Request, cid: int, email: str, user=Depends(require_user),
                          db: Session = Depends(get_db)):
         project = require_project_admin(cid, user, db)
@@ -664,7 +263,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             raise ctx.NotFound()
         return role_change_page(request, db, project, member)
 
-    @app.post("/admin/campaigns/{cid}/members/{email}/role")
+    @app.post("/admin/projects/{cid}/members/{email}/role")
     def member_role_save(request: Request, cid: int, email: str, user=Depends(require_user),
                          form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         project = require_project_admin(cid, user, db)
@@ -687,19 +286,22 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             return role_change_page(request, db, project, member, value=role,
                                     errors={"role": str(exc)}, confirming=True, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members")
+        return ctx.redirect(f"/admin/projects/{cid}/members")
 
-    @app.post("/admin/campaigns/{cid}/members/access")
-    def member_access(request: Request, cid: int, user=Depends(require_user),
+    @app.post("/admin/projects/{cid}/members/access")
+    def member_access(request: Request, cid: int, background: BackgroundTasks, user=Depends(require_user),
                       form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         project = require_project_admin(cid, user, db)
         emails = form.get("member_email", []) or form.get("email", [])
         admin_values = set(form.get("is_admin", []) + form.get("admin", []))
         read_values = set(form.get("read_access", []) + form.get("read", []))
+        granted = []
         try:
             for email in emails:
                 member = access.membership(db, cid, email)
                 if member is not None:
+                    if email in admin_values and not member.is_admin:
+                        granted.append(member.email)
                     access.set_member_access(db, member, user.email,
                                              is_admin=email in admin_values,
                                              read_access=email in read_values)
@@ -707,9 +309,12 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return members_page(request, db, project, errors={"access": str(exc)}, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members")
+        for email in granted:
+            member_mails.notify(request.app, background, db, project, email,
+                                kind=member_mails.ADMIN, actor_email=user.email)
+        return ctx.redirect(f"/admin/projects/{cid}/members")
 
-    @app.post("/admin/campaigns/{cid}/members/{email}/subjects")
+    @app.post("/admin/projects/{cid}/members/{email}/subjects")
     def member_subjects(request: Request, cid: int, email: str, user=Depends(require_user),
                         form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         require_project_admin(cid, user, db)
@@ -718,11 +323,11 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             access.set_teacher_subjects(db, cid, email, ids, user.email)
         except (ValueError, TypeError):
             db.rollback()
-            return ctx.redirect(f"/admin/campaigns/{cid}/members?subjects={email}")
+            return ctx.redirect(f"/admin/projects/{cid}/members?subjects={quote(email)}")
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members")
+        return ctx.redirect(f"/admin/projects/{cid}/members")
 
-    @app.post("/admin/campaigns/{cid}/members/{email}/resend")
+    @app.post("/admin/projects/{cid}/members/{email}/resend")
     def member_resend(request: Request, cid: int, email: str, user=Depends(require_user),
                       form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         require_project_admin(cid, user, db)
@@ -730,9 +335,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             raise ctx.NotFound()
         users.resend_access(db, auth_service, account_for(db, email), user.email)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members?resent=1")
+        return ctx.redirect(f"/admin/projects/{cid}/members?resent=1")
 
-    @app.post("/admin/campaigns/{cid}/members/{email}/remove")
+    @app.post("/admin/projects/{cid}/members/{email}/remove")
     def member_remove(request: Request, cid: int, email: str, user=Depends(require_user),
                       form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         project = require_project_admin(cid, user, db)
@@ -745,9 +350,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return members_page(request, db, project, errors={"access": str(exc)}, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members")
+        return ctx.redirect(f"/admin/projects/{cid}/members")
 
-    @app.post("/admin/campaigns/{cid}/members/recipients")
+    @app.post("/admin/projects/{cid}/members/recipients")
     def recipient_add(request: Request, cid: int, user=Depends(require_user),
                       form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         require_project_admin(cid, user, db)
@@ -759,9 +364,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         if exists is None:
             db.add(ProjectNotifyRecipient(project_id=cid, email=email, lang=lang))
             db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members#recipients")
+        return ctx.redirect(f"/admin/projects/{cid}/members#recipients")
 
-    @app.post("/admin/campaigns/{cid}/members/recipients/{rid}/delete")
+    @app.post("/admin/projects/{cid}/members/recipients/{rid}/delete")
     def recipient_delete(request: Request, cid: int, rid: int, user=Depends(require_user),
                          form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         require_project_admin(cid, user, db)
@@ -769,66 +374,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         if row is None or row.project_id != cid:
             raise ctx.NotFound()
         db.delete(row); db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/members#recipients")
+        return ctx.redirect(f"/admin/projects/{cid}/members#recipients")
 
     # ---------------------------------------------------------- absences/settings
-    def absence_page(request, db, project, values=None, errors=None, status=200):
-        lang, t = request_lang(request), ctx.t_for(request)
-        absences = H.list_absences(db, project.student_id)
-        accounts = {a.email: a for a in db.scalars(select(Account).where(
-            Account.email.in_([a.created_by for a in absences]))).all()} if absences else {}
-        rows = []
-        for absence in absences:
-            creator = accounts.get(absence.created_by)
-            creator_role = absence.created_by_role
-            creator_member = access.membership(db, project.id, absence.created_by)
-            if creator_member is not None:
-                creator_role = creator_member.role
-            display = (author_display(db, creator, ADMIN_VIEW, role=creator_role,
-                                      t=t, lang=lang).label if creator is not None
-                       else absence.created_by)
-            rows.append({
-                "absence": absence,
-                "school_days": H.school_days(
-                    absence.start, absence.end,
-                    H.public_holidays(project.public_holidays or H.LT,
-                                      absence.start, absence.end)),
-                "creator_name": display,
-                "created_local": to_local(absence.created_at, settings.tz),
-            })
-        return render(request, "admin7/absences.html", {
-            "project": project, "student": db.get(Student, project.student_id), "rows": rows,
-            "project_count": db.scalar(select(func.count(Campaign.id)).where(
-                Campaign.student_id == project.student_id)) or 0,
-            "values": values or {"start": "", "end": "", "category": "maladie"},
-            "errors": errors or {}, "cats": H.ABS_CATEGORIES,
-        }, status)
-
-    @app.get("/admin/campaigns/{cid}/absences")
-    def project_absences(request: Request, cid: int, user=Depends(require_user),
-                         db: Session = Depends(get_db)):
-        return absence_page(request, db, require_project_admin(cid, user, db))
-
-    @app.post("/admin/campaigns/{cid}/absences")
-    def project_absence_add(request: Request, cid: int, user=Depends(require_user),
-                            form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        project = require_project_admin(cid, user, db)
-        values, errors, data = H.validate_absence_form(form, "admin", ctx.today())
-        if errors:
-            return absence_page(request, db, project, values, errors, 422)
-        H.add_absence(db, data, user.email, "admin", now=ctx.now(), student_id=project.student_id)
-        db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/absences")
-
-    @app.post("/admin/campaigns/{cid}/absences/{aid}/delete")
-    def project_absence_delete(request: Request, cid: int, aid: int, user=Depends(require_user),
-                               form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        project = require_project_admin(cid, user, db)
-        row = db.get(Absence, aid)
-        if row is None or row.student_id != project.student_id:
-            raise ctx.NotFound()
-        H.delete_absence(db, row); db.commit()
-        return ctx.redirect(f"/admin/campaigns/{cid}/absences")
 
     def settings_page(request, db, project, errors=None, values=None, test_result=None, status=200):
         lang, t = request_lang(request), ctx.t_for(request)
@@ -874,58 +422,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "chart_member_names": chart_member_names,
         }, status)
 
-    @app.get("/admin/campaigns/{cid}/settings")
-    def project_settings(request: Request, cid: int, user=Depends(require_user),
-                         db: Session = Depends(get_db)):
-        return settings_page(request, db, require_project_admin(cid, user, db))
-
-    @app.post("/admin/campaigns/{cid}/settings")
-    def project_settings_save(request: Request, cid: int, user=Depends(require_user),
-                              form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        project = require_project_admin(cid, user, db)
-        section, errors = _first(form, "section"), {}
-        try:
-            if section == "name":
-                names = _labels(form)
-                if not names["fr"]:
-                    raise ValueError("name_required")
-                project.name = names
-            elif section == "student":
-                if project.status != C.DRAFT:
-                    raise ValueError("student_locked")
-                raw = _first(form, "student_id")
-                student = db.get(Student, int(raw)) if raw.isdigit() else None
-                if student is None or student.id not in access.visible_student_ids(db, user.email):
-                    raise ValueError("student_not_found")
-                project.student_id = student.id
-            elif section == "calendar":
-                ph = _first(form, "public_holidays")
-                if ph not in H.PUBLIC_CODES:
-                    raise ValueError("invalid")
-                raw = _first(form, "holiday_series_id")
-                if raw and (not raw.isdigit() or db.get(
-                        __import__("app.db", fromlist=["HolidaySeries"]).HolidaySeries, int(raw)) is None):
-                    raise ValueError("invalid")
-                project.public_holidays = ph
-                project.holiday_series_id = int(raw) if raw.isdigit() else None
-            elif section == "domains":
-                for role in ROLES:
-                    access.set_project_domains(db, cid, role, _first(form, f"domains_{role}"), user.email)
-            elif section == "charts":
-                D.set_chart_policy(db, cid, readers=_checked(form, "charts_reader"),
-                                   teachers=_checked(form, "charts_teacher"),
-                                   parents=_checked(form, "charts_parent"),
-                                   student=_checked(form, "charts_student"))
-            else:
-                raise ValueError("invalid")
-            db.commit()
-        except ValueError as exc:
-            db.rollback()
-            errors[section or "form"] = str(exc)
-            return settings_page(request, db, project, errors, status=422)
-        return ctx.redirect(f"/admin/campaigns/{cid}/settings")
-
-    @app.post("/admin/campaigns/{cid}/settings/test-mail")
+    @app.post("/admin/projects/{cid}/settings/test-mail")
     def project_test_mail(request: Request, cid: int, user=Depends(require_user),
                           form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         project = require_project_admin(cid, user, db)
@@ -954,11 +451,11 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "errors": errors or {}, "copied": copied,
         }, status)
 
-    @app.get("/admin/campaigns/{cid}/copy")
+    @app.get("/admin/projects/{cid}/copy")
     def project_copy(request: Request, cid: int, user=Depends(require_user), db: Session = Depends(get_db)):
         return copy_page(request, db, require_project_admin(cid, user, db))
 
-    @app.post("/admin/campaigns/{cid}/copy")
+    @app.post("/admin/projects/{cid}/copy")
     def project_copy_save(request: Request, cid: int, user=Depends(require_user),
                           form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         source = require_project_admin(cid, user, db)

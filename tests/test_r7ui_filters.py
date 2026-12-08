@@ -8,14 +8,20 @@ form's default submit then filtered out every other time of day; ids 0 ("No subj
 import importlib.util
 import re
 import sys
+from datetime import datetime
+from pathlib import Path
 
 from tests.conftest import ADMIN
 
-SUBJECTS = ("English", "French", "History &amp; geography", "Mathematics", "Physics &amp; chemistry")
+SUBJECTS = ("French", "History and geography", "Mathematics")
+ROOT = Path(__file__).resolve().parents[1]
+# The mockups' clock (Thursday 3 Dec 2026, 17:30 Vilnius), the day after the demo data ends.
+CLOCK = datetime(2026, 12, 3, 15, 30)
 
 
 def _seed(app):
-    spec = importlib.util.spec_from_file_location("seed_demo_r7ui", "scripts/seed_demo.py")
+    app.state.clock = lambda: CLOCK
+    spec = importlib.util.spec_from_file_location("seed_demo_r7ui", ROOT / "scripts" / "seed_demo.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules["seed_demo_r7ui"] = module
     spec.loader.exec_module(module)
@@ -41,8 +47,12 @@ def _form_fields(page: str) -> list[tuple[str, str]]:
 
 
 def _concentration_subjects(page: str) -> set[str]:
-    start = page.find(">Concentration<")
-    return {name for name in SUBJECTS if name in page[start:start + 6000]}
+    # Round 8 links the three role-specific A.1.1 labels; subject series may
+    # therefore be headed by any linked counterpart rather than one fixed
+    # teacher label.  The filter regression concerns the available series.
+    # only the chart cards (legends/series), never the filter options of the form
+    charts = page[page.find('class="card dyn-chart-card'):]
+    return {name for name in SUBJECTS if name in charts}
 
 
 def test_unchecking_no_subject_keeps_all_real_subjects(app, new_client, login):
@@ -50,7 +60,7 @@ def test_unchecking_no_subject_keeps_all_real_subjects(app, new_client, login):
     login(client, ADMIN, name="Owner")
     _seed(app)
     client.get("/lang/en")
-    url = "/admin/campaigns/2/charts"
+    url = "/admin/projects/2/charts"
     page = client.get(url + "?compare=subject").text
     fields = _form_fields(page)
     assert ("subjects", "0") in fields and ("moments", "0") in fields
@@ -65,12 +75,18 @@ def test_show_keeps_the_scroll_position_on_the_chart(app, new_client, login):
     client = new_client()
     login(client, ADMIN, name="Owner")
     _seed(app)
-    page = client.get("/admin/campaigns/2/charts").text
-    ids = re.findall(r'<figure class="card dyn-chart-card" id="chart-(\d+)"', page)
+    # Overview is questionnaire cards in Round 9; per-chart controls live in
+    # the linked-concept Compare roles result.
+    page = client.get("/admin/projects/2/charts?lens=roles").text
+    # Fix10: several charts render as compact cards (12 per page); their chart-type
+    # form still returns to the same card.
+    ids = re.findall(r'<figure class="card dyn-chart-card(?: dyn-chart-compact)?" id="chart-(\d+)"', page)
     assert ids
     for qid in ids:
-        assert f'<form method="get" action="#chart-{qid}">' in page
-    assert 'id="dyn-panel"' in page and 'class="dyn-form" method="get" action="#dyn-panel"' in page
+        assert f'method="get" action="#chart-{qid}">' in page
+    assert 'id="dyn-panel"' in page
+    assert 'class="dyn-form card trends9-filterbar" method="get"' in page
+    assert 'action="/admin/projects/2/charts#dyn-panel"' in page
 
 
 def test_tiny_change_is_shown_as_zero_without_arrow():

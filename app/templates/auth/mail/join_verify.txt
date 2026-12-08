@@ -1,0 +1,9 @@
+{% if name %}{{ t('auth.mail.hello', name=name) }}{% else %}{{ t('auth.mail.hello_noname') }}{% endif %}
+
+{{ t('r11.mail.verify.body', project=project, role=role) }}
+
+{{ t('auth.mail.text_link', label=t('r11.mail.verify.button'), link=link) }}
+
+{{ t('r11.mail.verify.footnote') }}
+
+{% include "auth/mail/_text_footer.txt" %}

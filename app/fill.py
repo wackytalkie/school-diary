@@ -71,6 +71,11 @@ class PeriodState:
     last_entry_day: date | None = None      # free stages: day of the latest own entry
     entries_count: int = 0                  # free stages: own entries
     optional: str | None = None             # R6: current period entirely off → "vac" | "ferie" | "absent"
+    # Round 12: weekly stages can expose the previous overdue week and the
+    # current optional week at once.  Existing callers keep using the fields
+    # above; new Today/navigation callers use these additive fields.
+    week_state: Any | None = None
+    weekly_states: list[Any] | None = None
 
 
 def entry_day(entry: Entry, tz: ZoneInfo) -> date:
@@ -107,6 +112,22 @@ def period_state(db: Session, sd: C.StageDates, user_id: int | None, today: date
         return PeriodState(st, sd, CLOSED)
     if st.campaign.status in (C.DRAFT, C.SCHEDULED) or state == C.UPCOMING:
         return PeriodState(st, sd, UPCOMING, next_start=sd.start)
+    if st.periodicity == P.WEEKLY and st.due_weekday is not None:
+        from . import weekly
+        # an invited respondent may have no diary user row yet: no entries, the week is still expected
+        states = weekly.today_states(db, st, user_id, today)
+        if not states:
+            return PeriodState(st, sd, CLOSED if state == C.DONE else WAIT, weekly_states=[])
+        chosen = next((item for item in states if item.state in ("due", "overdue")), states[-1])
+        period = P.Period(weekly.week_key(chosen.monday), chosen.monday, chosen.sunday)
+        entry = chosen.sent_today or (chosen.entries[-1] if chosen.entries else None)
+        card_state = FILLED if chosen.state == "done" else DUE
+        return PeriodState(
+            st, sd, card_state, period=period, entry=entry,
+            deadline=chosen.until, edit_until=weekly.edit_deadline(db, entry) if entry else chosen.until,
+            next_start=chosen.monday + timedelta(days=7), week_state=chosen, weekly_states=states,
+            optional=chosen.off,
+        )
     if st.periodicity == P.CUSTOM:
         from . import schedules as S
         user = db.get(User, user_id) if user_id is not None else None
@@ -156,7 +177,7 @@ def can_fill(db: Session, sd: C.StageDates, email: str, role: str, today: date) 
     if role not in RESPONDENT_ROLES:
         return False
     st = sd.stage
-    return (st.campaign.status == C.RUNNING and sd.state(today) == C.CURRENT
+    return (st.archived_at is None and st.campaign.status == C.RUNNING and sd.state(today) == C.CURRENT
             and db.get(StageRespondent, (st.id, norm(email))) is not None)
 
 
@@ -178,7 +199,7 @@ def home(db: Session, email: str, user_id: int | None, role: str, today: date, t
     cals = CalendarCache(db)
     for st in stages:
         c = st.campaign
-        if c.status in (C.DRAFT, C.CANCELLED):      # a cancelled campaign disappears from the home page (R6.5)
+        if st.archived_at is not None or c.status in (C.DRAFT, C.CANCELLED):
             continue
         sd = C.stage_dates(st)
         ps = period_state(db, sd, user_id, today, tz, cals.get(c))
@@ -238,6 +259,8 @@ def fill_overview(db: Session, email: str, role: str, today: date, tz: ZoneInfo)
     open_count = 0
     for ps in base["active"]:
         st = ps.stage
+        if st.campaign.archived_at is not None:      # Round 10: archived projects leave the respondents' home
+            continue
         from . import access
         from .db import Student
         member = access.membership(db, st.campaign_id, email)
@@ -248,12 +271,33 @@ def fill_overview(db: Session, email: str, role: str, today: date, tz: ZoneInfo)
         student = db.get(Student, st.campaign.student_id) if st.campaign.student_id else None
         common = {"project": st.campaign, "student": student,
                   "student_label": student.label if student else "", "role": project_role}
+        if st.periodicity == P.WEEKLY and st.due_weekday is not None:
+            from . import weekly
+            weekly_states = ps.weekly_states if ps.weekly_states is not None else (
+                weekly.today_states(db, st, user.id if user is not None else None, today))
+            for item in weekly_states:
+                period = P.Period(weekly.week_key(item.monday), item.monday, item.sunday)
+                entry = item.sent_today or (item.entries[-1] if item.entries else None)
+                card_state = PeriodState(
+                    st, ps.dates, FILLED if item.state == "done" else DUE,
+                    period=period, entry=entry, deadline=item.until,
+                    edit_until=weekly.edit_deadline(db, entry) if entry else item.until,
+                    next_start=item.monday + timedelta(days=7), week_state=item,
+                    weekly_states=weekly_states, optional=item.off,
+                )
+                counted = item.state in ("due", "overdue")
+                open_count += int(counted)
+                cards.append({**common, "kind": P.WEEKLY, "stage": st, "dates": ps.dates, "rows": [],
+                              "state": card_state, "week_state": item, "weekly_states": weekly_states,
+                              "action": "fill", "open_count": int(counted)})
+            continue
         if st.periodicity == S.CUSTOM:
             rows: list[dict[str, Any]] = []
             for row_email, subject_id in S.participant_rows(db, st):
                 if row_email != email:
                     continue
-                expected = S.expected_days(db, st, email, st.start_date, today, subject_id)
+                # only days whose catch-up window is open can produce a row below
+                expected = S.open_window_days(db, st, email, today, subject_id)
                 for item in expected:
                     filled = S.entry_for(db, item)
                     marked = S.no_lesson_for(db, item)
@@ -314,7 +358,55 @@ def form_questions(db: Session, stage_id: int, stored: dict | None = None, role:
     qs = qstore.visible(qstore.load_all(db, stage_id), keep_options=stored)
     if role is not None:
         qs = [q for q in qs if role in q.get("roles", ["teacher"])]
-    return qs
+    # R8 headings are render-only records.  Keeping them in the same ordered
+    # stream lets the existing route localizer and templates render all four
+    # display combinations without duplicating hierarchy ordering in a route.
+    # They are non-required and have no form control, so answer validation
+    # ignores them.  ``len`` deliberately remains the number of questions for
+    # the existing fill-time estimate.
+    from .hierarchy import questionnaire_tree
+
+    class FormItems(list):
+        def __len__(self):
+            return sum(item.get("type") not in ("r8_category", "r8_group") for item in self)
+
+    by_db_id = {q["db_id"]: q for q in qs}
+    tree = questionnaire_tree(db, stage_id, include_hidden=False)
+    out: FormItems = FormItems()
+    pending: list[dict] = []
+
+    def heading(kind: str, row) -> dict:
+        labels = dict(row.labels or {})
+        descriptions = dict(getattr(row, "description", None) or {})
+        fr = str(labels.get("fr") or "")
+        resolved = {lang: str(labels.get(lang) or fr) for lang in ("fr", "lt", "en")}
+        description = {lang: str(descriptions.get(lang) or descriptions.get("fr") or "")
+                       for lang in ("fr", "lt", "en")}
+        if row.code:
+            resolved = {lang: f"{row.code} · {label}" for lang, label in resolved.items()}
+        return {
+            "id": f"__r8f_{kind}_{row.id}", "db_id": -row.id,
+            "type": f"r8_{kind}", "required": False, "hidden": False,
+            "label": resolved, "min": None, "max": None,
+            "min_label": None, "max_label": None, "max_length": None,
+            "scale_labels": {},
+            "max_days_back": None, "options": [], "roles": [], "description": description,
+        }
+
+    for item in tree["items"]:
+        if item["kind"] == "category":
+            pending = [heading("category", item["category"])]
+        elif item["kind"] == "group":
+            pending = ([record for record in pending if record["type"] == "r8_category"]
+                       + [heading("group", item["group"])])
+        else:
+            question = by_db_id.get(item["question_id"])
+            if question is None:
+                continue
+            out.extend(pending)
+            pending = []
+            out.append(question)
+    return out
 
 
 def new_form_values(db: Session, stage_id: int, email: str, role: str, today: date) -> dict[str, Any]:
@@ -421,12 +513,69 @@ def create_custom_entry(db: Session, sd: C.StageDates, user_id: int, email: str,
     return entry
 
 
+def create_weekly_entry(db: Session, sd: C.StageDates, user_id: int, email: str, role: str, answers: dict,
+                        selected_key: str, now_utc: datetime, tz: ZoneInfo,
+                        questions: list[dict]) -> Entry:
+    """Save one R12 weekly day or whole-week choice.
+
+    ``selected_key`` is the storage key (``YYYY-MM-DD`` or ``YYYY-Www``), not
+    the week draft's ``W:``-prefixed slot key.  Exact-key uniqueness permits
+    several different days plus one summary while refusing a duplicate day or
+    duplicate summary.
+    """
+    from . import weekly
+
+    today = P.local_today(now_utc, tz)
+    st = sd.stage
+    if (st.periodicity != P.WEEKLY or st.due_weekday is None
+            or role not in RESPONDENT_ROLES
+            or st.campaign.status not in (C.RUNNING, C.FINISHED)
+            or db.get(StageRespondent, (st.id, norm(email))) is None):
+        raise FillError("not_respondent")
+    selected = next((choice for choices_ in weekly.choices(db, st, user_id, today).values()
+                     for choice in choices_ if choice.key == selected_key), None)
+    if selected is None:
+        existing = period_entry(db, st.id, user_id, selected_key)
+        if existing is not None:
+            raise FillError("already_filled", existing.id)
+        raise FillError("closed" if weekly.parse_key(selected_key) is not None else "invalid")
+    if selected.taken:
+        existing = period_entry(db, st.id, user_id, selected.key)
+        raise FillError("already_filled", existing.id if existing else None)
+    allowed = {q["id"] for q in form_questions(db, st.id, role=role)}
+    if any(key not in allowed for key in answers):
+        raise FillError("invalid")
+    answers = dict(answers)
+    dq = date_question(questions)
+    if dq is not None:
+        answers[dq["id"]] = selected.start.isoformat()
+    now = now_utc.replace(tzinfo=None) if now_utc.tzinfo else now_utc
+    entry = Entry(user_id=user_id, created_at=now, updated_at=now, answers=answers,
+                  stage_id=st.id, period_key=selected.key, observed_on=selected.start,
+                  author_role=role if role in (STUDENT, PARENT) else TEACHER)
+    db.add(entry)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = period_entry(db, st.id, user_id, selected.key)
+        raise FillError("already_filled", existing.id if existing else None)
+    return entry
+
+
 def entry_period(entry: Entry) -> tuple[C.StageDates | None, P.Period | None]:
     if entry.stage_id is None or entry.period_key in (None, P.FREE_KEY):
         return (C.stage_dates(_stage(entry)) if entry.stage_id else None), None
     sd = C.stage_dates(_stage(entry))
     if sd.stage.periodicity == "custom":
         return sd, None
+    if sd.stage.periodicity == P.WEEKLY and sd.stage.due_weekday is not None:
+        from . import weekly
+        parsed = weekly.parse_key(entry.period_key)
+        if parsed is None:
+            return sd, None
+        _scope, start, end = parsed
+        return sd, P.Period(entry.period_key, start, end)
     return sd, P.period_by_key(sd.start, sd.end, sd.stage.periodicity, sd.stage.school_days_only, entry.period_key)
 
 
@@ -448,6 +597,9 @@ def edit_until(entry: Entry) -> date | None:
         rows = S.expected_days(object_session(entry), sd.stage,
                                entry.user.email, day, day, subject_id)
         return rows[0].possible_until if rows else day
+    if sd.stage.periodicity == P.WEEKLY and sd.stage.due_weekday is not None:
+        from . import weekly
+        return weekly.edit_deadline(object_session(entry), entry)
     if p is not None:
         return p.end
     return sd.end
@@ -467,6 +619,9 @@ def can_edit(db: Session, entry: Entry, user_id: int, email: str, role: str, tod
     if st.periodicity == "custom":
         limit = edit_until(entry)
         return st.campaign.status in (C.RUNNING, C.FINISHED) and limit is not None and today <= limit
+    if st.periodicity == P.WEEKLY and st.due_weekday is not None:
+        limit = edit_until(entry)
+        return st.campaign.status in (C.RUNNING, C.FINISHED) and limit is not None and today <= limit
     if st.campaign.status != C.RUNNING:
         return False
     if p is not None:
@@ -481,7 +636,10 @@ def update_entry(db: Session, entry: Entry, answers: dict, now_utc: datetime, tz
     kept = {k: v for k, v in (entry.answers or {}).items() if k not in current_ids}
     entry.answers = {**kept, **answers}
     entry.updated_at = now_utc.replace(tzinfo=None) if now_utc.tzinfo else now_utc
-    if date_question(questions) is not None and (entry.stage is None or entry.stage.periodicity != P.CUSTOM):
+    r12_weekly = (entry.stage is not None and entry.stage.periodicity == P.WEEKLY
+                  and entry.stage.due_weekday is not None)
+    if date_question(questions) is not None and (
+            entry.stage is None or (entry.stage.periodicity != P.CUSTOM and not r12_weekly)):
         entry.observed_on = _observed_on(questions, entry.answers, entry.observed_on
                                          or to_local(entry.created_at, tz).date())
     db.commit()
@@ -507,6 +665,8 @@ def respondent_totals(db: Session, sd: C.StageDates, user_id: int | None, today:
     """(filled, due) for one respondent: due = closed periods + the current one once filled. Round 6: optional
     periods (holidays / absences) and periods after a cancellation are excluded (assumption 47); with
     ``with_optional`` returns (filled, due, optional_filled) — answers given anyway in optional periods."""
+    if sd.stage.archived_at is not None:
+        return (0, 0, 0) if with_optional else (0, 0)
     tz = tz or ZoneInfo("Europe/Vilnius")
     if sd.stage.periodicity == "custom":
         from . import schedules as S
@@ -515,6 +675,18 @@ def respondent_totals(db: Session, sd: C.StageDates, user_id: int | None, today:
                   if user is not None and email == norm(user.email)]
         done, due = sum(x[0] for x in totals), sum(x[1] for x in totals)
         return (done, due, 0) if with_optional else (done, due)
+    if sd.stage.periodicity == P.WEEKLY and sd.stage.due_weekday is not None:
+        from . import weekly
+        user = db.get(User, user_id) if user_id is not None else None
+        # An invited respondent without a diary user yet is still expected every week (decision 18).
+        done, due = weekly.completion(db, sd.stage, user.id if user is not None else None, today)
+        if not with_optional:
+            return done, due
+        rows = weekly.user_entries(db, sd.stage, user.id) if user is not None else []
+        opt = sum(1 for monday in weekly.expected_weeks(sd.stage, today)
+                  if rows and weekly.off_kind(db, sd.stage, monday)
+                  and weekly.week_entries(db, sd.stage, user.id, monday, rows))
+        return done, due, opt
     if sd.stage.periodicity == P.FREE:
         return (0, 0, 0) if with_optional else (0, 0)
     filled = due = opt = 0
@@ -537,6 +709,8 @@ def respondent_totals(db: Session, sd: C.StageDates, user_id: int | None, today:
 def stage_fill_totals(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo | None = None,
                       with_optional: bool = False):
     """(done, due[, optional_filled]) of a stage over its respondents (optional periods excluded)."""
+    if sd.stage.archived_at is not None:
+        return (0, 0, 0) if with_optional else (0, 0)
     if sd.stage.periodicity == "custom":
         from .schedules import stage_completion
         done, due = stage_completion(db, sd.stage, today)
@@ -740,6 +914,7 @@ def fill_grid(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo, viewer_r
                 "windows": windows, "footer_label_key": "r7c.fill.per_day",
                 "total_unit_key": "r7c.fill.days"}
     cal = calendar_for(db, st.campaign)
+    r12_weekly = st.periodicity == P.WEEKLY and st.due_weekday is not None
     periods = []
     for p, off, cancelled in period_flags(db, sd, today, tz, cal):
         periods.append({"key": p.key, "start": p.start, "end": p.end, "current": p.start <= today <= p.end,
@@ -747,7 +922,17 @@ def fill_grid(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo, viewer_r
                         "off_title": cal.period_title(p.start, p.end, t, lang, show_cat, bool(st.school_days_only))
                         if off else "", "n_opt": bool(off) and p.start <= today})
     by_period = stage_entries_by_period(db, st.id)
+    if r12_weekly:
+        from . import weekly
+        by_period = {}
+        for entry in db.scalars(select(Entry).where(Entry.stage_id == st.id)
+                                .order_by(Entry.created_at, Entry.id)).all():
+            parsed = weekly.parse_key(entry.period_key or "")
+            if parsed is not None:
+                by_period.setdefault((entry.user_id, weekly.week_key(weekly.monday_of(parsed[1]))), entry)
     tot_done = tot_due = tot_opt = 0
+    week_rows: dict[str, list] = {}
+    week_cal = cal
     for email in emails:
         u = users[email]
         role = rmap.get(email, TEACHER)
@@ -756,8 +941,19 @@ def fill_grid(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo, viewer_r
                                        reader_subject_id(email, role))
         cells, done, due, opt = [], 0, 0, 0
         for p in periods:
-            e = by_period.get((u.id, p["key"])) if u else None
-            state = cell_state(e is not None, P.Period(p["key"], p["start"], p["end"]), today)
+            week_state = None
+            if r12_weekly:
+                if email not in week_rows:
+                    week_rows[email] = weekly.user_entries(db, st, u.id if u else None)
+                week_state = weekly.week_state(db, st, u.id if u else None, weekly.monday_of(p["start"]), today,
+                                               rows=week_rows[email], cal=week_cal)
+                e = week_state.entries[0] if week_state.entries else None
+                state = {"done": CELL_FILLED, "due": CELL_OPEN, "overdue": CELL_OPEN,
+                         "missed": CELL_MISSED, "upcoming": CELL_UPCOMING,
+                         "off": CELL_UPCOMING}[week_state.state]
+            else:
+                e = by_period.get((u.id, p["key"])) if u else None
+                state = cell_state(e is not None, P.Period(p["key"], p["start"], p["end"]), today)
             if e is None and p["off"]:
                 state = p["off"]
             elif e is None and p["cancelled"]:
@@ -766,17 +962,24 @@ def fill_grid(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo, viewer_r
             # readers: date only, no exact time, no entry id (R5.7 review)
             cells.append({"state": state, "when": None if reader else when,
                           "when_text": "" if when is None else when.strftime("%d.%m.%Y" if reader else "%d.%m.%Y %H:%M"),
-                          "entry_id": None if reader else (e.id if e else None), "off_title": p["off_title"]})
-            if p["off"] or (p["cancelled"] and e is None):
+                          "entry_id": None if reader else (e.id if e else None), "off_title": p["off_title"],
+                          "week_state": week_state,
+                          "on_time": week_state.on_time if week_state is not None else None})
+            if p["off"] or (week_state is not None and week_state.off) or (p["cancelled"] and e is None):
                 if e is not None:
                     opt += 1
                 continue
-            if state == CELL_FILLED:
+            counts_done = state == CELL_FILLED and (week_state is None or week_state.on_time)
+            if counts_done:
                 done += 1
                 p["done"] += 1
-            if not p["future"] and state != CELL_OPEN:
+            if r12_weekly and week_state is not None:
+                counts_due = bool(week_state.entries) or week_state.due <= today
+            else:
+                counts_due = not p["future"] and state != CELL_OPEN
+            if counts_due:
                 due += 1
-            if not p["future"]:
+            if (counts_due if r12_weekly else not p["future"]):
                 p["n"] += 1
         for p in periods:
             if p["off"] and u is not None and (u.id, p["key"]) in by_period:

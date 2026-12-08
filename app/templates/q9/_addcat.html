@@ -1,0 +1,12 @@
+{#- "Create category" (sheets 03c / 13b, wizard step 3 / sheet 08): use an existing project category (and one of its
+groups or a new group) or create a new one. ``addcat_wizard`` = rendered inside the wizard form (no own <form>). -#}
+{% set rr = 'r9q.r10.' %}{% set has_existing = project_structure|length > 0 %}
+<fieldset class="pk-addcat-choice"><legend>{{ t(rq ~ 'structure.category') }}</legend>
+{% if has_existing %}<label class="q9-check"><input type="radio" name="category_choice" value="existing"{% if addcat_existing %} checked{% endif %}> {{ t(rr ~ 'addcat.use_existing') }}</label>
+<div class="pk-addcat-select" data-when="existing"><label class="visually-hidden" for="{{ addcat_id }}-cat">{{ t(rr ~ 'addcat.existing_label') }}</label><select id="{{ addcat_id }}-cat" name="category_id">{% for c in project_structure %}<option value="{{ c.id }}"{% if addcat_category == c.id %} selected{% endif %}>{% if c.code %}{{ c.code }} · {% endif %}{{ c.label }}{% if c.in_stage %} {{ t(rr ~ 'addcat.in_stage') }}{% endif %}</option>{% endfor %}</select></div>
+<label class="q9-check"><input type="radio" name="category_choice" value="new"{% if not addcat_existing %} checked{% endif %}> {{ t(rr ~ 'addcat.create_new') }}</label>{% else %}<input type="hidden" name="category_choice" value="new">{% endif %}
+<div class="{% if has_existing %}pk-addcat-select{% endif %}" data-when="new"><label class="{% if has_existing %}visually-hidden{% else %}flabel{% endif %}" for="{{ addcat_id }}-name">{{ t(rq ~ 'structure.category_name') }}</label><input id="{{ addcat_id }}-name" name="category_name" maxlength="120"></div>
+</fieldset>
+<label class="pk-addcat-group">{{ t(rr ~ 'addcat.group_optional') }}<select name="group_id"><option value="">{{ t(rr ~ 'addcat.no_group') }}</option>{% for c in project_structure %}{% for g in c.groups %}<option value="{{ g.id }}" data-category="{{ c.id }}"{% if addcat_group == g.id %} selected{% endif %}>{% if g.code %}{{ g.code }} · {% endif %}{{ g.label }}{% if g.in_stage %} {{ t(rr ~ 'addcat.in_stage') }}{% endif %}</option>{% endfor %}{% endfor %}<option value="new">{{ t(rr ~ 'addcat.new_group') }}</option></select></label>
+<div class="pk-addcat-select" data-group-name><label class="visually-hidden" for="{{ addcat_id }}-group">{{ t(rq ~ 'structure.group_name') }}</label><input id="{{ addcat_id }}-group" name="group_name" maxlength="120" placeholder="{{ t(rq ~ 'structure.group_name') }}"></div>
+<p class="pk-addcat-hint">{{ t(rr ~ 'addcat.hint') }}</p>

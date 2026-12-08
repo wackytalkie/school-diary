@@ -1,0 +1,45 @@
+{% extends "auth/_auth_layout.html" %}
+{% import "auth/_icons.html" as aic %}
+{% from "auth/_captcha.html" import captcha with context %}
+{% from "auth/_pw_rules.html" import pw_rules with context %}
+{% block title %}{{ t('r11.join.title', project=project_name) }}{% endblock %}
+{% block head_extra %}{{ super() }}<link rel="stylesheet" href="/static/r11.css">{% endblock %}
+{% block card %}
+{% if sent %}
+<span class="confirm-icon accent">{{ aic.icon('mail') }}</span>
+<h1 class="auth-after-icon">{{ t('r11.join.sent_title') }}</h1>
+<p class="login-intro">{{ t('r11.join.sent_before') }} <strong>{{ values.email }}</strong>. {{ t('r11.join.sent_after') }}</p>
+<p class="hint auth-gap">{{ t('r11.join.sent_hint') }}</p>
+<a class="back-link" href="/">← {{ t('auth.back_to_login') }}</a>
+{% elif account %}
+<h1>{{ t('r11.join.confirm_title', project=project_name, role=role_sentence) }}</h1>
+<p class="login-intro">{{ t('r11.join.confirm_body', email=account.email) }}</p>
+<form method="post" action="/join/{{ link.token }}" class="stack">
+  <input type="hidden" name="csrf_token" value="{{ join_csrf }}">
+  <input type="hidden" name="confirm_email" value="{{ account.email }}">
+  <button class="btn primary block" type="submit">{{ t('r11.join.confirm_button') }}</button>
+</form>
+{% else %}
+<h1>{{ t('r11.join.title', project=project_name) }}</h1>
+<p class="join-for"><span>{{ t('r11.join.invited_as') }}</span><span class="badge accent">{{ role_label }}</span></p>
+{% set pw_errors = errors.get('password') or [] %}
+{% if errors %}<div class="alert danger" role="alert">{{ aic.icon('alert') }}<div class="alert-body">
+  {% for field, error in errors.items() %}{% if error is string %}<p id="join-err-{{ field }}">{{ t(error, minutes=15, domains='@' ~ link_domains|join(', @')) }}</p>{% else %}{% for key in error %}<p>{{ t(key, n=auth.min_password, max=auth.max_password) }}</p>{% endfor %}{% endif %}{% endfor %}
+</div></div>{% endif %}
+<form class="stack" method="post" action="/join/{{ link.token }}" data-altcha-form>
+  <input type="hidden" name="csrf_token" value="{{ join_csrf }}">
+  {% if google_available %}<button class="btn signin" type="submit" formaction="/join/{{ link.token }}/google" formnovalidate>{{ aic.icon('key') }}<span>{{ t('r11.join.google') }}</span>{{ aic.icon('arrow-right', 'icon icon-end') }}</button><div class="or-divider">{{ t('r11.join.or_email') }}</div>{% endif %}
+  <div class="fld"><label for="j-email">{{ t('r11.join.email') }}</label><input id="j-email" name="email" type="email" value="{{ values.email }}"{% if link_domains %} placeholder="you@{{ link_domains[0] }}"{% endif %} autocomplete="email" required{% if errors.email %} aria-invalid="true"{% endif %}></div>
+  <div class="join-names"><div class="fld"><label for="j-first">{{ t('r11.join.first_name') }}</label><input id="j-first" name="first_name" type="text" value="{{ values.first_name }}" autocomplete="given-name" required></div><div class="fld"><label for="j-last">{{ t('r11.join.last_name') }}</label><input id="j-last" name="last_name" type="text" value="{{ values.last_name }}" autocomplete="family-name" required></div></div>
+  {% if link.role == 'teacher' %}<fieldset class="join-subjects"><legend>{{ t('r11.join.subjects') }}</legend><p class="hint">{{ t('r11.join.subjects_hint') }}</p><div class="opts">{% for subject in subjects %}<label><input type="checkbox" name="subjects" value="{{ subject.id }}"{% if subject.id|string in values.subjects or subject.id in values.subject_ids|default([]) %} checked{% endif %}>{{ aic.icon('check') }}<span>{{ subject.labels.get(lang) or subject.labels.get('fr') }}</span></label>{% endfor %}</div></fieldset>{% endif %}
+  <label class="join-anon"><input type="checkbox" name="anonymous" value="1"{% if values.anonymous %} checked{% endif %}><span>{{ t('r11.join.anonymous') }}<small>{{ t('r11.join.anonymous_hint') }}</small></span></label>
+  <div class="fld"><label for="j-password">{{ t('auth.field.password') }}</label><input id="j-password" name="password" type="password" autocomplete="new-password" maxlength="128" required></div>
+  {{ pw_rules('j-rules') }}
+  <div class="fld"><label for="j-confirm">{{ t('auth.field.confirm_password') }}</label><input id="j-confirm" name="confirm" type="password" autocomplete="new-password" maxlength="128" required></div>
+  {{ captcha('join-captcha', invalid=errors.get('captcha')) }}
+  <button class="btn primary block" type="submit">{{ t('r11.join.create') }}</button>
+</form>
+<p class="notice">{{ t('r11.join.confirm_notice') }} {{ t('r11.join.have_account') }} <a href="/">{{ t('r11.join.signin') }}</a> — {{ t('r11.join.after_signin') }}</p>
+{% include "auth/_login_notice.html" %}
+{% endif %}
+{% endblock %}

@@ -3,7 +3,7 @@
 {% import "_camp5.html" as cp with context %}
 {% macro camp_head(cv, view) %}
 {% include "admin7/_owner_banner.html" %}
-<nav class="crumbs"><a href="/admin/campaigns">{{ t('c5a.campaigns') }}</a><span aria-hidden="true">/</span><span>{{ cv.name }}</span></nav>
+<nav class="crumbs"><a href="/admin/projects">{{ t('c5a.campaigns') }}</a><span aria-hidden="true">/</span><span>{{ cv.name }}</span></nav>
 <div class="page-head">
   <div>
     <div class="title-row"><h1>{{ cv.name }}</h1>{{ cp.status_badge(cv.status) }}</div>
@@ -12,19 +12,19 @@
   </div>
   <div class="head-actions">
     {% if cv.status == 'draft' %}
-    <form method="post" action="/admin/campaigns/{{ cv.id }}/schedule" class="inline">
+    <form method="post" action="/admin/projects/{{ cv.id }}/schedule" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn primary sm">{{ ic.icon('check') }}{{ t('c5a.schedule') }}</button>
     </form>
     {% endif %}
-    {% if cv.is_modern %}<a class="btn secondary sm" href="/admin/campaigns/{{ cv.id }}/copy">{{ t(r7key('admin.copy.title')) }}</a>{% elif cv.editable %}<a class="btn secondary sm" href="/admin/campaigns/{{ cv.id }}/edit">{{ ic.icon('edit') }}{{ t('c5a.edit_campaign') }}</a>{% endif %}
-    {% if cv.cancellable %}<a class="btn danger sm" href="/admin/campaigns/{{ cv.id }}/cancel">{{ t(r7key('admin.project.cancel')) }}</a>{% endif %}
+    {% if cv.is_modern %}<a class="btn secondary sm" href="/admin/projects/{{ cv.id }}/copy">{{ t(r7key('admin.copy.title')) }}</a>{% elif cv.editable %}<a class="btn secondary sm" href="/admin/projects/{{ cv.id }}/edit">{{ ic.icon('edit') }}{{ t('c5a.edit_campaign') }}</a>{% endif %}
+    {% if cv.cancellable %}<a class="btn danger sm" href="/admin/projects/{{ cv.id }}/cancel">{{ t(r7key('admin.project.cancel')) }}</a>{% endif %}
   </div>
 </div>
 {% if cv.status == 'cancelled' %}<div class="alert warn" role="status">{{ ic.icon('alert') }}<p><span class="alert-title">{{ t('c6a.cancelled_banner_a', date=cv.cancelled_on.strftime('%d.%m.%Y') if cv.cancelled_on else '') }}</span> {{ t('c6a.cancelled_banner_b') }}</p></div>{% endif %}
 <nav class="view-switch subnav" aria-label="{{ t('c5a.views') }}">
-  <a class="view-opt{% if view == 'overview' %} current{% endif %}" href="/admin/campaigns/{{ cv.id }}"{% if view == 'overview' %} aria-current="page"{% endif %}>{{ t('c5a.view_overview') }}</a>
-  <a class="view-opt{% if view == 'fill' %} current{% endif %}" href="/admin/campaigns/{{ cv.id }}/fill"{% if view == 'fill' %} aria-current="page"{% endif %}>{{ t('c5a.view_fill') }}</a>
-  <a class="view-opt{% if view == 'charts' %} current{% endif %}" href="/admin/campaigns/{{ cv.id }}/charts"{% if view == 'charts' %} aria-current="page"{% endif %}>{{ t('r7d.nav.charts') }}</a>
+  <a class="view-opt{% if view == 'overview' %} current{% endif %}" href="/admin/projects/{{ cv.id }}"{% if view == 'overview' %} aria-current="page"{% endif %}>{{ t('c5a.view_overview') }}</a>
+  <a class="view-opt{% if view == 'fill' %} current{% endif %}" href="/admin/projects/{{ cv.id }}/fill"{% if view == 'fill' %} aria-current="page"{% endif %}>{{ t('c5a.view_fill') }}</a>
+  <a class="view-opt{% if view == 'charts' %} current{% endif %}" href="/admin/projects/{{ cv.id }}/charts"{% if view == 'charts' %} aria-current="page"{% endif %}>{{ t('r7d.nav.charts') }}</a>
 </nav>
 {% endmacro %}

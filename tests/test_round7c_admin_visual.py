@@ -3,6 +3,7 @@
 Every assertion below fails on the round-7 base commit: the layouts, labels,
 or route parameters did not exist there.
 """
+import re
 from datetime import date
 
 import pytest
@@ -41,10 +42,11 @@ def modern(db, world):
 
 
 def test_owner_projects_student_and_new_project_match_catalog(admin, modern):
-    projects = admin.get("/admin/campaigns")
+    projects = admin.get("/admin/projects")
     assert projects.status_code == 200
-    assert "Vous êtes propriétaire : vous gérez tous les projets" in projects.text
-    assert 'class="table-footer"' in projects.text
+    assert "Créez un projet ou reprenez là où vous vous êtes arrêté." in projects.text
+    assert 'class="a9-project-grid"' in projects.text
+    assert 'class="table-footer"' not in projects.text
     assert '<th scope="col">Questionnaire en cours</th>' not in projects.text
 
     card = admin.get(f"/admin/students/{modern['student'].id}")
@@ -54,25 +56,33 @@ def test_owner_projects_student_and_new_project_match_catalog(admin, modern):
     assert 'name="class_label"' in card.text
     assert "Projets de cet élève" in card.text
 
-    new_project = admin.get("/admin/campaigns/new")
-    assert "Vous en serez l’admin. Les questionnaires s’ajoutent ensuite." in new_project.text
-    assert 'type="date"' not in new_project.text
+    new_project = admin.get("/admin/projects/new")
+    assert "Commencez par l’essentiel. Les dates et les options avancées peuvent être ajoutées plus tard." \
+        in new_project.text
+    assert new_project.text.count('type="date"') == 2
+    assert 'name="start_date"' in new_project.text and 'name="end_date"' in new_project.text
+    assert "Configuration avancée" in new_project.text
     assert "Questionnaires suivantes" not in new_project.text
 
 
 def test_project_header_uses_project_wording_in_french_and_english(admin, modern):
     cid = modern["c"].id
-    french = admin.get(f"/admin/campaigns/{cid}")
-    assert "Copier le projet" in french.text
-    assert "Annuler le projet" in french.text
-    assert "Questionnaire en cours :" in french.text
+    french = admin.get(f"/admin/projects/{cid}")
+    assert "Paramètres du Projet" in french.text
+    assert "Configuration du projet" in french.text
+    assert "Questionnaire" in french.text
+    settings = admin.get(f"/admin/projects/{cid}/settings")
+    assert "Copier le projet" in settings.text
+    assert "Archiver le projet" in settings.text
 
     admin.cookies.set("lang", "en")
-    english = admin.get(f"/admin/campaigns/{cid}")
-    assert "Copy the project" in english.text
-    assert "Cancel the project" in english.text
-    assert "Current questionnaire:" in english.text
-    assert "Student:" in english.text
+    english = admin.get(f"/admin/projects/{cid}")
+    assert "Project settings" in english.text
+    assert "Project setup" in english.text
+    settings = admin.get(f"/admin/projects/{cid}/settings")
+    assert "Copy project" in settings.text
+    assert "Archive project" in settings.text
+    assert modern["student"].label in english.text
 
 
 def test_global_transfer_and_owner_membership_labels(admin, modern):
@@ -106,24 +116,27 @@ def test_owner_transfer_requires_a_separate_confirmation_submit(admin, modern, d
 
 def test_members_absences_and_copy_have_catalog_columns(admin, modern):
     cid = modern["c"].id
-    members = admin.get(f"/admin/campaigns/{cid}/members")
+    members = admin.get(f"/admin/projects/{cid}/members")
     assert members.status_code == 200
-    for text in ("Rôle · matières", "Dernière connexion", "Statut", "Matières"):
+    for text in ("Membres", "Enseignant", "Répondant", "Gérer"):
         assert text in members.text
-    assert 'class="switch" role="switch"' in members.text
-    assert "Le résumé du lundi est envoyé aux admins du projet" in members.text
+    # Fix10: the "What this person can do" column shows one sub-line (questionnaire count or read
+    # scope); "Accès aux Tendances" is only printed for members whose access differs from the role.
+    assert re.search(r"\d+ questionnaires?<|Réponses et (tendances|remplissage)<", members.text)
+    assert 'class="card a9-member-list"' in members.text
+    assert "Accès et notifications avancés" in members.text
 
-    added = post(admin, f"/admin/campaigns/{cid}/absences", {
+    added = post(admin, f"/admin/projects/{cid}/absences", {
         "start": "2027-01-11", "end": "2027-01-13", "category": "maladie",
     })
     assert added.status_code == 303
-    absences = admin.get(f"/admin/campaigns/{cid}/absences")
-    assert "Ajouter une absence" in absences.text
-    assert "Jours d’école" in absences.text
-    assert "Ajoutée par" in absences.text
-    assert "Admin" in absences.text
+    absences = admin.get(f"/admin/projects/{cid}/absences")
+    assert "Enregistrer une absence" in absences.text
+    assert "jours d’école" in absences.text
+    assert "Enregistré par" in absences.text
+    assert "Élève absent" in absences.text
 
-    copy = admin.get(f"/admin/campaigns/{cid}/copy")
+    copy = admin.get(f"/admin/projects/{cid}/copy")
     assert "Les dates, membres et réponses ne le sont pas" in copy.text
     assert 'type="date"' not in copy.text
 
@@ -138,11 +151,14 @@ def test_fill_route_forwards_selected_two_week_window(admin, modern, monkeypatch
 
     monkeypatch.setattr(fill, "fill_grid", spy)
     response = admin.get(
-        f"/admin/campaigns/{modern['c'].id}/fill",
+        f"/admin/projects/{modern['c'].id}/fill",
         params={"stage": modern["s2"].id, "window_start": "2027-01-11"},
     )
     assert response.status_code == 200
     assert seen["window_start"] == date(2027, 1, 11)
+    assert response.text.index('href="/admin/projects"') < response.text.index(
+        f'href="/admin/projects/{modern["c"].id}"')
+    assert response.text.count("›") >= 2
 
 
 def test_custom_fill_and_schedule_use_catalog_grid(admin, modern, db):
@@ -168,26 +184,40 @@ def test_custom_fill_and_schedule_use_catalog_grid(admin, modern, db):
     )
     db.commit()
 
-    grid = admin.get(f"/admin/campaigns/{project.id}/fill", params={"stage": stage.id})
+    grid = admin.get(f"/admin/projects/{project.id}/fill", params={"stage": stage.id})
     assert grid.status_code == 200
     assert 'name="window_start"' in grid.text
     assert "Semaines" in grid.text and "Par jour" in grid.text
     assert (subject.labels.get("fr") or "") in grid.text
     assert all(day in grid.text for day in ("Lun", "Mar", "Mer", "Jeu", "Ven"))
 
-    editor = admin.get(f"/admin/stages/{stage.id}")
+    editor = admin.get(f"/admin/stages/{stage.id}?section=schedule")
     assert 'name="schedule_0_active"' in editor.text
     assert 'value="14:05"' in editor.text
     assert f'/admin/stages/{stage.id}/schedule"' not in editor.text
     assert "Un rappel est envoyé après" in editor.text
 
+    saved = post(admin, f"/admin/stages/{stage.id}/manual", {
+        "section": "schedule", "start_date": "2027-01-04", "end_date": "2027-01-29",
+        "school_breaks": "exclude", "reminders_on": "1", "reminder_time": "16:00",
+        "late_days": "3", "max_reminders": "2", "schedule_count": "1",
+        "schedule_0_active": "1", "schedule_0_email": SAM,
+        "schedule_0_subject_id": str(subject.id), "schedule_0_weekdays": [1, 3],
+        "schedule_0_time_mode": "exact", "schedule_0_exact_time": "15:10",
+        "schedule_0_reminder_delay": "2", "schedule_0_effective_from": "2027-01-14",
+    })
+    assert saved.status_code == 303
+    db.expire_all()
+    version = schedules.latest_version(db, stage.id, SAM, subject.id)
+    assert version.weekdays == [1, 3] and version.exact_time == "15:10" and version.reminder_delay == 2
 
-def test_question_identifier_is_read_only_chip_with_role_hint(admin, modern, db):
+
+def test_question_identifier_is_internal_only_with_role_hint(admin, modern, db):
     question = db.scalar(select(Question).where(Question.stage_id == modern["s2"].id))
     page = admin.get(f"/admin/questions/{question.id}/edit")
     assert page.status_code == 200
     assert page.context["nav7"]["project_id"] == modern["c"].id
     assert 'type="hidden" name="key"' in page.text
-    assert '<code class="q-key">' in page.text
+    assert '<code class="q-key">' not in page.text
     assert 'type="text" id="key"' not in page.text
-    assert "aucun répondant de ce rôle dans ce questionnaire" in page.text
+    assert "Aucun répondant actuel" in page.text

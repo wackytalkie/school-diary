@@ -13,6 +13,7 @@ from tests.conftest import ADMIN, csrf
 from tests.helpers5 import account, campaign, entry
 from tests.helpers_user5 import client_for
 from tests.helpers_user6 import login_as
+from tests.helpers_round9 import only_round9_scripts
 
 TEACHER = "sam@school.demo.edu"
 STUDENT = "alex@school.demo.edu"
@@ -80,13 +81,13 @@ def test_fill_lists_exact_core_open_days_and_has_no_script(custom_world, new_cli
     teacher = client_for(new_client, login, TEACHER)
     response = teacher.get("/fill")
     assert response.status_code == 200
-    custom = next(c for c in response.context["cards"] if c["kind"] == "custom")
-    assert [r["date"] for r in custom["rows"]] == [
-        date(2027, 2, 25), date(2027, 2, 24), date(2027, 2, 23), date(2027, 2, 22)]
-    assert response.context["open_count"] == 4
-    assert "En retard" in response.text and "possible jusqu&#39;au lundi 01.03" in response.text
-    assert "Pas de cours ce jour-là" in response.text
-    assert "<script" not in response.text.lower()
+    lessons = response.context["groups"][0]["lessons"]
+    assert [row["day"] for row in lessons] == [date(2027, 2, 25)]
+    assert response.context["total"] == 1 and response.context["done"] == 0
+    assert lessons[0]["href"].replace("&", "&amp;") in response.text
+    assert f'action="/fill/{lessons[0]["stage"].id}/no-lesson"' in response.text
+    assert "Comprendre les statuts" in response.text
+    assert only_round9_scripts(response.text)
 
 
 def test_no_lesson_and_undo_persist_and_are_teacher_only(custom_world, new_client, login, db, app):
@@ -94,25 +95,27 @@ def test_no_lesson_and_undo_persist_and_are_teacher_only(custom_world, new_clien
     teacher = client_for(new_client, login, TEACHER)
     payload = {"csrf_token": csrf(teacher), "day": "2027-02-24", "subject_id": str(subject.id)}
     response = teacher.post(f"/fill/{stage.id}/no-lesson", data=payload)
+    assert response.status_code == 200 and 'name="confirm" value="1"' in response.text
+    response = teacher.post(f"/fill/{stage.id}/no-lesson", data={**payload, "confirm": "1"})
     assert response.status_code == 303 and "no_lesson=marked" in response.headers["location"]
     db.expire_all()
     assert db.scalar(select(NoLesson).where(NoLesson.stage_id == stage.id, NoLesson.day == date(2027, 2, 24)))
     marked = teacher.get(response.headers["location"])
-    assert "« Pas de cours » noté" in marked.text and marked.context["open_count"] == 3
-    assert "Pas de cours" in marked.text and "Annuler" in marked.text
+    assert "Pas de cours" in marked.text
 
     student = client_for(new_client, login, STUDENT)
     assert student.post(f"/fill/{stage.id}/no-lesson", data={
         "csrf_token": csrf(student), "day": "2027-02-25", "subject_id": str(subject.id)}).status_code == 403
 
     response = teacher.post(f"/fill/{stage.id}/no-lesson/undo", data=payload)
-    assert response.status_code == 303 and response.headers["location"] == "/fill"
+    assert response.status_code == 303 and response.headers["location"] == f"/fill?project={custom_world['campaign'].id}"
     db.expire_all()
     assert db.scalar(select(NoLesson).where(NoLesson.stage_id == stage.id)) is None
 
     app.state.clock = lambda: datetime(2027, 2, 26, 8, 30)
     assert teacher.post(f"/fill/{stage.id}/no-lesson", data={
-        "csrf_token": csrf(teacher), "day": "2027-02-22", "subject_id": str(subject.id)}).status_code == 403
+        "csrf_token": csrf(teacher), "day": "2027-02-22", "subject_id": str(subject.id),
+        "confirm": "1"}).status_code == 403
 
 
 def test_custom_day_form_creates_right_period_subject_and_observed_day(custom_world, new_client, login, db):
@@ -121,10 +124,10 @@ def test_custom_day_form_creates_right_period_subject_and_observed_day(custom_wo
     url = f"/fill/{stage.id}?day=2027-02-24&subject_id={subject.id}"
     response = teacher.get(url)
     assert response.status_code == 200
-    assert "Mercredi 24.02 · Français" in response.text
-    assert "Suivi 2e trimestre · questionnaire 1 sur 1" in response.text
-    assert "En retard" in response.text and "Rattrapage possible jusqu&#39;au lundi 01.03" in response.text
-    assert 'name="observed_on" value="2027-02-24"' in response.text
+    assert response.context["day_text"].startswith("mer. 24 févr.")   # fix10 D30 short date family
+    assert response.context["subject_label"] == "Français"
+    assert response.context["title"] == "Suivi par cours"
+    assert response.context["query_suffix"] == f"day=2027-02-24&subject_id={subject.id}"
     response = teacher.post(f"/fill/{stage.id}", data={
         "csrf_token": csrf(teacher), "observed_on": "2027-02-24", "subject_id": str(subject.id),
         "r7_mood": "4"})
@@ -138,33 +141,35 @@ def test_custom_day_form_creates_right_period_subject_and_observed_day(custom_wo
 def test_nav_variants_and_zero_count(custom_world, new_client, login, db):
     teacher = client_for(new_client, login, TEACHER)
     html = teacher.get("/fill").text
-    assert "Remplir (4)" in html and "Mes entrées" in html and "/entries/new" not in html
+    assert "Aujourd’hui (4)" in html and "Mes réponses" in html and "/entries/new" not in html
 
     student = client_for(new_client, login, STUDENT)
     html = student.get("/fill").text
-    assert "Remplir (1)" in html and "Mes questionnaires" not in html and "Mes entrées" not in html
+    assert "Aujourd’hui (1)" in html and "Mes réponses" in html and "Mes questionnaires" not in html
 
     reader = client_for(new_client, login, READER)
     reader_page = reader.get(f"/reader/entries?project={custom_world['campaign'].id}")
     assert reader_page.status_code == 200, (reader_page.status_code, reader_page.headers.get("location"))
     html = reader_page.text
-    assert 'class="tab nav7-fill"' not in html
-    for label in ("Entrées", "Calendrier", "Dynamique"):
+    assert 'href="/fill" class="tab"' not in html
+    for label in ("Réponses", "Remplissage", "Tendances"):
         assert label in html, label
 
     parent = login_as(new_client(), db, PARENT)
     html = parent.get("/fill").text
-    assert "Remplir (1)" in html and "Absences de l&#39;élève" not in html and "Gestion :" not in html
+    assert "Aujourd’hui (1)" in html and ">Absences</a>" in html and "Gestion :" not in html
 
     admin = client_for(new_client, login, ADMIN2)
     html = admin.get(f"/admin?project={custom_world['campaign'].id}").text
-    assert "Remplir" not in html and "Gestion :" not in html
-    assert all(label in html for label in ("Vue d’ensemble", "Synthèse", "Membres", "Absences", "Paramètres"))
+    assert "Aujourd’hui" not in html and "Gestion :" not in html
+    assert all(label in html for label in
+               ("Projet", "Questionnaire", "Membres", "Absences", "Réponses", "Remplissage", "Tendances"))
 
     parent_admin = client_for(new_client, login, ADMIN)
     html = parent_admin.get(f"/fill?project={custom_world['campaign'].id}").text
-    assert "Remplir (1)" in html and "Gestion :" in html
-    assert all(label in html for label in ("Vue d’ensemble", "Synthèse", "Membres", "Absences", "Paramètres"))
+    assert "Aujourd’hui (1)" in html and "Gestion :" not in html
+    assert all(label in html for label in
+               ("Projet", "Questionnaire", "Membres", "Absences", "Réponses", "Remplissage", "Tendances"))
 
     # Fill every teacher day: the tab remains, without a zero in parentheses.
     stage, subject = custom_world["stage"], custom_world["subject"]
@@ -172,7 +177,7 @@ def test_nav_variants_and_zero_count(custom_world, new_client, login, db):
         entry(db, TEACHER, stage, expected.key, {"r7_mood": 4},
               created=datetime(2027, 2, 25, 8, 30), observed=expected.day, subject_id=subject.id)
     html = teacher.get("/fill").text
-    assert ">Remplir</span>" in html and "Remplir (0)" not in html
+    assert ">Aujourd’hui</a>" in html and "Aujourd’hui (0)" not in html
 
 
 def test_account_has_read_only_subjects_and_no_default_subject(custom_world, new_client, login):
@@ -185,8 +190,13 @@ def test_account_has_read_only_subjects_and_no_default_subject(custom_world, new
 
 
 def test_mobile_fill_and_navigation_share_one_scrollable_row():
-    user_css = open("app/static/r5-user.css", encoding="utf-8").read()
+    """Today page (user9/today.html): on a phone each lesson row stacks into one column; the main nav row wraps."""
+    today = open("app/templates/user9/today.html", encoding="utf-8").read()
+    user_css = open("app/static/user9.css", encoding="utf-8").read()
     base_css = open("app/static/style.css", encoding="utf-8").read()
-    assert "@media (max-width: 720px)" in user_css and ".fill7-row { display: block" in user_css
-    assert ".nav7-fill-row { display: contents; }" in base_css
+    assert 'class="card r9-lesson ' in today
+    mobile = user_css[user_css.index("@media(max-width:720px){.main"):]
+    mobile = mobile[:mobile.index("}}") + 2]
+    assert ".r9-lesson{grid-template-columns:1fr;" in mobile and ".r9-lesson-actions .btn{width:100%}" in mobile
     assert ".nav7-row { align-items: center; flex-wrap: wrap; overflow: visible; }" in base_css
+    assert ".nav7-fill" not in base_css

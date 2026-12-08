@@ -1,0 +1,14 @@
+{% extends "user9/_layout.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}{{ project_name }}{% endblock %}
+{% block main_nav %}{% set nav7 = r7_nav_context(request, user) %}{% include "user9/_nav_reader_start.html" %}{% endblock %}
+{% block content %}
+<header class="page-head9"><div class="page-head9-copy"><h1>{{ r9t('r9r.reader.title', student=student_name) }}</h1><p>{{ r9t('r9r.reader.subtitle') }}</p></div></header>
+<section class="card r9-reader-summary"><div><span class="eyebrow">{{ r9t('r9r.reader.last7') }}</span><h2>{{ r9t('r9r.reader.summary', n=submissions, roles=roles) }}</h2><p>{{ project_name }}</p></div><div class="r9-reader-metrics"><div><strong>{{ completion }}%</strong><span>{{ r9t('r9r.reader.expected') }}</span></div><div><strong>{{ latest }}</strong><span>{{ r9t('r9r.reader.latest') }}</span></div></div></section>
+<div class="r9-reader-choices">
+  <article class="card"><div class="r9-choice-icon"><span class="r9-choice-glyph list" aria-hidden="true"><i></i><i></i><i></i></span></div><h2>{{ r9t('r9r.reader.read_title') }}</h2><p>{{ r9t('r9r.reader.read_help') }}</p><a class="btn primary" href="/reader/entries?project={{ project.id }}">{{ ic.icon('arrow-right') }}{{ r9t('r9r.reader.open_submissions') }}</a></article>
+  <article class="card"><div class="r9-choice-icon"><span class="r9-choice-glyph chart" aria-hidden="true"><i></i><i></i><i></i></span></div><h2>{{ r9t('r9r.reader.trends_title') }}</h2><p>{{ r9t('r9r.reader.trends_help') }}</p><a class="btn secondary" href="/reader/charts?project={{ project.id }}">{{ ic.icon('arrow-right') }}{{ r9t('r9r.reader.open_trends') }}</a></article>
+</div>
+<section class="card r9-help"><div class="r9-help-icon">i</div><div><h2>{{ r9t('r9r.reader.access_title') }}</h2><p>{{ r9t('r9r.reader.access_help') }}</p></div><a href="/reader/calendar?project={{ project.id }}">{{ r9t('r9r.reader.open_completion') }}</a></section>
+{% endblock %}
+

@@ -1,0 +1,13 @@
+{# Round 12: questionnaire name and respondent comment, edited in place (current language) by project admins. #}
+{% from "q9/_layout.html" import csrf with context %}
+{% set heading_values = heading_values or {} %}{% set heading_errors = heading_errors or {} %}
+{% set comment_text = heading_values.comment if 'comment' in heading_values else stage_comment %}
+<div class="q12-heading">{% if read_only %}<h1>{{ stage_name }}</h1><p>{{ t(rq ~ 'manual.subtitle') }} · {{ t(rq ~ 'draft') if stage.setup_state == 'draft' else t(rq ~ 'ready') }}{% if open_ended %} · {{ t(rq ~ 'schedule.open_ended') }}{% endif %}</p>{% if stage_comment %}<p class="q12-comment-text">{{ stage_comment }}</p>{% endif %}{% else %}
+<form method="post" action="/admin/stages/{{ stage.id }}/heading" class="q12-heading-form" data-enhance="q12-heading"{% if heading_errors %} data-dirty{% endif %}>{{ csrf() }}<input type="hidden" name="back" value="{{ section }}">
+<h1><input class="q12-title-input" name="name" value="{{ heading_values.name if 'name' in heading_values else stage_name }}" maxlength="120" required aria-label="{{ t('r12.heading.name_label') }}"{% if heading_errors.name %} aria-invalid="true" aria-describedby="err-heading-name"{% endif %}></h1>
+{% if heading_errors.name %}<p class="error" id="err-heading-name" role="alert">{{ t(heading_errors.name) }}</p>{% endif %}
+<p>{{ t(rq ~ 'manual.subtitle') }} · {{ t(rq ~ 'draft') if stage.setup_state == 'draft' else t(rq ~ 'ready') }}{% if open_ended %} · {{ t(rq ~ 'schedule.open_ended') }}{% endif %}</p>
+<textarea class="q12-comment-input" name="comment" rows="2" maxlength="500" placeholder="{{ t('r12.heading.comment_placeholder') }}" aria-label="{{ t('r12.heading.comment_label') }}" data-heading-comment{% if heading_errors.comment %} aria-invalid="true" aria-describedby="err-heading-comment"{% endif %}>{{ comment_text }}</textarea>
+{% if heading_errors.comment %}<p class="error" id="err-heading-comment" role="alert">{{ t(heading_errors.comment) }}</p>{% endif %}
+<div class="q12-heading-actions"><button class="btn primary sm" type="submit">{{ t('form.save') }}</button><button class="btn ghost sm" type="reset" data-heading-cancel>{{ t(rq ~ 'cancel') }}</button><span class="q12-heading-hint">{{ t('r12.heading.hint') }}</span><span class="q12-count" data-heading-count>{{ comment_text|length }}/500</span></div>
+</form>{% endif %}</div>

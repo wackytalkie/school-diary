@@ -53,7 +53,8 @@ def test_fill_grid_matches_mockup(db, camp, settings):
     g = F.fill_grid(db, C.stage_dates(s2), date(2027, 1, 14), TZ, "admin", t, "fr", settings)
     assert [p["key"] for p in g["periods"]] == ["2026-W51", "2026-W52", "2026-W53", "2027-W01", "2027-W02",
                                                 "2027-W03", "2027-W04"]
-    assert [(p["done"], p["n"]) for p in g["periods"]][:5] == [(3, 4), (0, 4), (0, 4), (3, 4), (2, 4)]
+    # Round 12: the current week is due on Friday 15.01 (due day): on Thursday only filled rows count
+    assert [(p["done"], p["n"]) for p in g["periods"]][:5] == [(3, 4), (0, 4), (0, 4), (3, 4), (2, 2)]
     assert [p["current"] for p in g["periods"]] == [False, False, False, False, True, False, False]
     rows = {r["name"]: r for r in g["rows"]}
     assert (rows["Sam Lee"]["done"], rows["Sam Lee"]["due"]) == (3, 5)
@@ -62,7 +63,7 @@ def test_fill_grid_matches_mockup(db, camp, settings):
     assert (rows["Alex Rivera"]["done"], rows["Alex Rivera"]["due"]) == (1, 4)
     assert (g["done"], g["due"]) == (8, 18)
     jordan = [c["state"] for c in rows["Jordan Kim"]["cells"]]
-    assert jordan == ["filled", "missed", "missed", "filled", "open", "upcoming", "upcoming"]
+    assert jordan == ["filled", "missed", "missed", "filled", "upcoming", "upcoming", "upcoming"]
     assert rows["Sam Lee"]["cells"][0]["when"].strftime("%d.%m.%Y %H:%M") == "18.12.2026 15:10"
     assert F.stage_fill_totals(db, C.stage_dates(s2), date(2027, 1, 14)) == (8, 18)
 
@@ -78,14 +79,16 @@ def test_create_rules_once_per_period_and_edit_window(db, camp):
     with pytest.raises(F.FillError) as exc:
         F.create_entry(db, sd, sam, "sam@school.demo.edu", "teacher", {"hum2": 2}, now, TZ, qs)
     assert exc.value.code == "already_filled" and exc.value.entry_id == e.id
-    # editable until Sunday 17.01 23:59, not after
-    assert F.can_edit(db, e, sam, "sam@school.demo.edu", "teacher", date(2027, 1, 17)) is True
-    assert F.can_edit(db, e, sam, "sam@school.demo.edu", "teacher", date(2027, 1, 18)) is False
-    assert F.edit_until(e) == date(2027, 1, 17)
+    # Round 12: a week summary is editable until the end of its catch-up — due Friday 15.01
+    # + 3 school days = Wednesday 20.01 23:59, not after
+    assert F.can_edit(db, e, sam, "sam@school.demo.edu", "teacher", date(2027, 1, 20)) is True
+    assert F.can_edit(db, e, sam, "sam@school.demo.edu", "teacher", date(2027, 1, 21)) is False
+    assert F.edit_until(e) == date(2027, 1, 20)
     # others cannot edit; reader / admin never
     assert F.can_edit(db, e, uid(db, "jordan@school.demo.edu"), "jordan@school.demo.edu", "teacher", date(2027, 1, 14)) is False
     F.update_entry(db, e, {"hum2": 5, "obs": "2027-01-13"}, utc(2027, 1, 14), TZ, qs)
-    assert e.answers["hum2"] == 5 and e.observed_on == date(2027, 1, 13)
+    # Round 12: a weekly answer's period is fixed by its key; editing the date answer does not move it
+    assert e.answers["hum2"] == 5 and e.observed_on == date(2027, 1, 12)
     # the unique index backs the rule at the DB level
     db.add(Entry(user_id=sam, answers={}, stage_id=s2.id, period_key="2027-W02"))
     with pytest.raises(Exception):
@@ -121,12 +124,13 @@ def test_period_states_for_home(db, camp):
     entry(db, "jordan@school.demo.edu", s1, "once", {"hum1": 3}, created=utc(2026, 12, 5, 7, 40))
     today = date(2027, 1, 14)
     ps = F.period_state(db, C.stage_dates(s2), jordan, today, TZ)
-    assert ps.state == "due" and ps.period.key == "2027-W02" and ps.deadline == date(2027, 1, 17)
-    assert ps.edit_until == date(2027, 1, 17)
+    # Round 12: due Friday 15.01, accepted until Wednesday 20.01 (3 school days of catch-up)
+    assert ps.state == "due" and ps.period.key == "2027-W02" and ps.deadline == date(2027, 1, 20)
+    assert ps.week_state.state == "upcoming" and ps.edit_until == date(2027, 1, 20)
     ps = F.period_state(db, C.stage_dates(s2), sam, today, TZ)
-    assert ps.state == "filled" and ps.next_start == date(2027, 1, 18) and ps.edit_until == date(2027, 1, 17)
-    ps = F.period_state(db, C.stage_dates(s2), jordan, date(2027, 1, 16), TZ)      # Saturday: still open
-    assert ps.state == "due" and ps.deadline == date(2027, 1, 17)
+    assert ps.state == "filled" and ps.next_start == date(2027, 1, 18) and ps.edit_until == date(2027, 1, 20)
+    ps = F.period_state(db, C.stage_dates(s2), jordan, date(2027, 1, 16), TZ)      # Saturday: catch-up
+    assert ps.state == "due" and ps.week_state.state == "overdue" and ps.deadline == date(2027, 1, 20)
     assert F.period_state(db, C.stage_dates(s3), jordan, today, TZ).state == "upcoming"
     assert F.period_state(db, C.stage_dates(s1), jordan, today, TZ).state == "closed"
     home = F.home(db, "jordan@school.demo.edu", jordan, "teacher", today, TZ)

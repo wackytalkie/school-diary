@@ -18,6 +18,7 @@ from app.offdays import calendar_for
 from tests.conftest import ADMIN, csrf
 from tests.helpers5 import account, campaign, entry
 from tests.test_scheduler5 import env, run, world  # noqa: F401  (fixtures)
+from tests.reader_grants import grant_reader
 
 MAMA = "mama@school.demo.edu"
 
@@ -56,14 +57,14 @@ def test_absence_page_hint_and_error(app, db, new_client, login):
     parent_project(db)
     c = new_client()
     assert login(c, MAMA, name="Maman").status_code == 303
-    redirect = c.get("/absences")
-    page = c.get(redirect.headers["location"]).text
-    assert "au plus 30 jours par absence" in page
+    page = c.get("/absences")
+    assert page.status_code == 200
+    assert 'min="' in page.text and "Quel jour ou quelle période ?" in page.text
     today = app.state.ctx.today()
     r = c.post("/absences", data={"csrf_token": csrf(c), "start": today.isoformat(),
                                   "end": date.fromordinal(today.toordinal() + 30).isoformat(),
                                   "category": "autre"})
-    assert r.status_code == 422 and "Une absence dure au plus 30 jours" in r.text
+    assert r.status_code == 422 and r.context["errors"]["end"]
     assert db.scalars(select(Absence)).all() == []
 
 
@@ -157,7 +158,7 @@ def test_entry_notifications_parent_student_only_admins_and_granted(app, db, set
     c, (st,) = campaign(db, "Suivi", date(2026, 12, 7), [
         {"name": "H", "end": date(2027, 1, 31), "per": "weekly", "resp": ["sam@school.demo.edu", MAMA, "kid@school.demo.edu"],
          "questions": [{"key": "hum"}]}])
-    C.grant_reader(db, c, "morgan@school.demo.edu", settings)
+    grant_reader(db, c, "morgan@school.demo.edu", settings)
     for e, lang in ((ADMIN, "fr"), ("TAYLOR.L@gmail.com", "lt"), ("Morgan@school.demo.edu", "fr"), ("other@school.demo.edu", "fr"),
                     ("outside@x.eu", "en")):
         db.add(NotifyRecipient(email=e, lang=lang))
@@ -188,11 +189,12 @@ def test_reader_of_parent_without_grant_goes_home(db, new_client, login, setting
     c = new_client()
     assert login(c, MAMA, name="Maman").status_code == 303
     r = c.get("/reader", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].endswith("/parent")
+    assert r.status_code == 403
     k, _ = campaign(db, "Suivi", date(2026, 12, 7), [{"end": date(2027, 1, 31), "per": "weekly", "resp": []}])
-    C.grant_reader(db, k, MAMA, settings)
+    grant_reader(db, k, MAMA, settings)
     db.commit()
-    assert c.get("/reader", follow_redirects=False).headers["location"].endswith("/reader/entries")
+    r = c.get("/reader", follow_redirects=False)
+    assert r.status_code == 200 and r.context["project"].id == k.id
 
 
 # ---- 6. public holidays for any year -------------------------------------------------------------------------

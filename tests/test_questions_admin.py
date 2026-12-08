@@ -64,8 +64,7 @@ def test_seeded_from_yaml_once(app, db, settings, tmp_path):
 
 # --------------------------------------------------------------------------- access
 
-ADMIN_POSTS = ["/admin/questions", "/admin/questions/{id}", "/admin/questions/{id}/move",
-               "/admin/questions/{id}/visibility"]
+ADMIN_POSTS = ["/admin/questions", "/admin/questions/{id}", "/admin/questions/{id}/visibility"]
 
 
 @pytest.mark.parametrize("path", ADMIN_POSTS)
@@ -79,13 +78,6 @@ def test_admin_only_and_csrf_on_question_posts(path, teacher, admin, db):
     assert [q.key for q in questions(db)] == ["mood", "incident", "context", "notes"]
     assert all(not q.hidden for q in questions(db))
     assert q_by_key(db, "incident").labels["fr"] == "Y a-t-il eu un incident ?"
-
-
-@pytest.mark.parametrize("path", ["/admin/questions", "/admin/questions/new", "/admin/questions/1/edit"])
-def test_question_pages_admin_only(path, teacher, client):
-    assert teacher.get(path).status_code == 403
-    r = client.get(path)
-    assert r.status_code == 303 and r.headers["location"] == "/"
 
 
 def test_unknown_question_404(admin):
@@ -126,7 +118,7 @@ def test_new_form_context(admin):
         assert k in v
     # unknown type → the type picker (round 5, screen 52)
     assert [t["k"] for t in admin.get("/admin/questions/new?type=bogus", follow_redirects=True).context["types"]][:3] \
-        == ["scale", "yesno", "choice"]
+        == ["scale", "matrix", "change"]
     for qtype in ("scale", "yesno", "text"):
         assert admin.get(f"/admin/questions/new?type={qtype}", follow_redirects=True).status_code == 200
 
@@ -250,7 +242,8 @@ def test_edit_form_context(admin, db):
     c = r.context
     assert c["mode"] == "edit" and c["qtype"] == "choice" and c["question_id"] == ctx.id
     assert c["values"]["key"] == "context" and c["values"]["label_fr"] == "Moment"
-    assert [o["id"] for o in c["options"]] == ["lesson", "break", "other", "", ""]
+    # fix10 D21: no extra blank rows once three options exist ("Add option" adds more).
+    assert [o["id"] for o in c["options"]] == ["lesson", "break", "other"]
     mood = q_by_key(db, "mood")
     v = admin.get(f"/admin/questions/{mood.id}/edit").context["values"]
     assert (v["min"], v["max"], v["min_label_fr"]) == ("1", "5", "Très mauvaise")
@@ -337,28 +330,27 @@ def test_choice_edit_errors(admin, db):
 
 # --------------------------------------------------------------------------- move / visibility
 
-def test_move_up_down(admin, db):
+def test_question_move_up_down_is_gone(admin, db):
+    """Round 10 fixes (owner): a question's code decides its place — no Move up / Move down any more."""
     ids = {q.key: q.id for q in questions(db)}
-    assert post(admin, f"/admin/questions/{ids['context']}/move", {"direction": "up"}).status_code == 303
-    assert [q.key for q in questions(db)] == ["mood", "context", "incident", "notes"]
-    assert post(admin, f"/admin/questions/{ids['mood']}/move", {"direction": "up"}).status_code == 303
-    assert post(admin, f"/admin/questions/{ids['notes']}/move", {"direction": "down"}).status_code == 303
-    assert post(admin, f"/admin/questions/{ids['mood']}/move", {"direction": "down"}).status_code == 303
-    assert [q.key for q in questions(db)] == ["context", "mood", "incident", "notes"]
-    assert post(admin, f"/admin/questions/{ids['mood']}/move", {"direction": "sideways"}).status_code == 400
+    assert post(admin, f"/admin/questions/{ids['context']}/move", {"direction": "up"}).status_code in (404, 405)
+    assert [q.key for q in questions(db)] == ["mood", "incident", "context", "notes"]
 
 
-def test_order_applies_to_teacher_form_display_and_export(admin, teacher, db):
+def test_code_order_applies_to_teacher_form_display_and_export(admin, teacher, db):
+    """Questions go by their code (natural order), uncoded ones after them in the order they were added."""
     post_entry(teacher)
-    ids = {q.key: q.id for q in questions(db)}
-    post(admin, f"/admin/questions/{ids['notes']}/move", {"direction": "up"})
+    for key, code in (("notes", "A.1.10"), ("context", "A.1.2")):
+        q = q_by_key(db, key)
+        q.labels = {lang: f"{code} · {text}" for lang, text in q.labels.items()}
+        db.commit()
     assert [q["id"] for q in teacher.get("/entries/new").context["questions"]] == [
-        "mood", "incident", "notes", "context"]
+        "context", "notes", "mood", "incident"]
     (day, views), = teacher.get("/entries").context["days"]
     assert [lab for lab, _ in views[0].answers_display] == [
-        "Humeur générale", "Y a-t-il eu un incident ?", "Commentaire", "Moment"]
+        "A.1.2 · Moment", "A.1.10 · Commentaire", "Humeur générale", "Y a-t-il eu un incident ?"]
     header = next(csv.reader(io.StringIO(admin.get("/admin/export.csv").content.decode("utf-8-sig"))))
-    assert header[10:] == ["mood", "incident", "notes", "context"]
+    assert header[10:] == ["context", "notes", "mood", "incident"]
 
 
 def test_hide_question_effects(admin, teacher, db):
@@ -368,10 +360,11 @@ def test_hide_question_effects(admin, teacher, db):
     assert post(admin, f"/admin/questions/{notes.id}/visibility").status_code == 303
     assert q_by_key(db, "notes").hidden is True
     assert admin.get("/admin/questions", follow_redirects=True).context["questions"][3]["hidden"] is True
-    # Teacher form no longer shows it; posting it is rejected as unknown.
+    # Teacher form no longer shows it; a posted answer to it is never stored.
     assert [q["id"] for q in teacher.get("/entries/new").context["questions"]] == ["mood", "incident", "context"]
-    r = post_entry(teacher, VALID)
-    assert r.status_code == 422 and r.context["errors"] == {"notes": "invalid"}
+    assert post_entry(teacher, VALID).status_code == 303
+    newest = db.scalars(select(Entry).order_by(Entry.id.desc())).first()
+    assert newest.id != e.id and "notes" not in newest.answers
     assert post_entry(teacher, {"mood": "2", "incident": "no"}).status_code == 303
     # Editing the old entry keeps the hidden question's answer untouched.
     assert [q["id"] for q in teacher.get(f"/entries/{e.id}/edit").context["questions"]] == [
@@ -396,15 +389,15 @@ def test_hide_question_effects(admin, teacher, db):
 
 
 def test_hidden_option_kept_on_edit(admin, teacher, db):
+    """Legacy data: an option hidden in the stored question stays available (pre-selected) on entries that use
+    it, but is not offered to new answers."""
     post_entry(teacher, {**VALID, "context": "break"})
     e = db.scalars(select(Entry)).one()
     ctx = q_by_key(db, "context")
-    r = post(admin, f"/admin/questions/{ctx.id}", choice_post(
-        ["lesson", "break", "other"], ["Pendant le cours", "Pendant la récréation", "Autre"], hidden=["break"]))
-    assert r.status_code == 303
-    # The question already has an answer, so the attempted shape edit is ignored.
+    ctx.options = [{**option, "hidden": option["id"] == "break"} for option in ctx.options]
+    db.commit()
     assert [o["id"] for o in next(q for q in teacher.get("/entries/new").context["questions"]
-                                  if q["id"] == "context")["options"]] == ["lesson", "break", "other"]
+                                  if q["id"] == "context")["options"]] == ["lesson", "other"]
     # The edit form of the old entry still offers the stored hidden option, pre-selected.
     r = teacher.get(f"/entries/{e.id}/edit")
     opts = next(q for q in r.context["questions"] if q["id"] == "context")["options"]
@@ -417,11 +410,13 @@ def test_hidden_option_kept_on_edit(admin, teacher, db):
     # Display shows the hidden option label.
     (day, views), = teacher.get("/entries").context["days"]
     assert ("Moment", "Pendant la récréation") in views[0].answers_display
-    # The attempted hide was ignored, so another entry may still switch to that visible option.
+    # Another entry cannot switch to the hidden option.
     post_entry(teacher, {**VALID, "context": "other"})
     e2 = db.scalars(select(Entry).order_by(Entry.id.desc())).first()
     r = post_entry(teacher, {**VALID, "context": "break"}, path=f"/entries/{e2.id}")
-    assert r.status_code == 303
+    assert r.status_code == 422
+    db.expire_all()
+    assert db.get(Entry, e2.id).answers["context"] == "other"
 
 
 def test_legacy_keys_still_shown(admin, db):
@@ -447,6 +442,10 @@ def test_round_trip_through_rendered_forms(admin, db):
     """Field names in the real edit form match what the backend parses (choice question)."""
     import re
     ctx = q_by_key(db, "context")
+    options = [dict(option) for option in ctx.options]
+    options[1]["hidden"] = True
+    ctx.options = options
+    db.commit()
     html = admin.get(f"/admin/questions/{ctx.id}/edit").text
     for name in ("label_fr", "label_lt", "label_en", "opt_id", "opt_label_fr", "opt_label_lt", "opt_label_en",
                  "opt_hidden", "required"):
@@ -457,21 +456,26 @@ def test_round_trip_through_rendered_forms(admin, db):
     assert re.search(r'name="(type|qtype)"', html)
     assert re.search(r'name="max_length"', admin.get("/admin/questions/new?type=text", follow_redirects=True).text)
     html = admin.get("/admin/questions", follow_redirects=True).text
-    assert 'name="direction"' in html and "/visibility" in html
+    assert 'name="direction"' not in html and "/visibility" in html  # no Move up / down (Round 10 fixes)
 
 
-def test_new_option_hidden_by_row_marker_from_rendered_form(admin, db):
-    """The rendered edit form marks a new row's hidden checkbox with 'new<row index>'; both forms work."""
+def test_hidden_option_state_round_trips_without_hidden_compatibility_controls(admin, db):
+    """Stored hidden choices round-trip as data; blank rows do not ship fake hidden controls."""
     import re
     ctx = q_by_key(db, "context")
+    options = [dict(option) for option in ctx.options]
+    options[1]["hidden"] = True
+    ctx.options = options
+    db.commit()
     html = admin.get(f"/admin/questions/{ctx.id}/edit").text
-    marker = re.findall(r'name="opt_hidden" value="([^"]+)"', html)[3]  # first empty row (index 3)
-    assert marker in ("3", "new3")
+    assert re.findall(r'name="opt_hidden" value="([^"]+)"', html) == ["break"]
+    assert 'class="visually-hidden"' not in html.split('class="q9-option-list"')[0].rsplit(
+        '<section class="q9-options">', 1)[-1]
     r = post(admin, f"/admin/questions/{ctx.id}", choice_post(
-        ["lesson", "break", "other", ""], ["Cours", "Récré", "Autre", "Cantine"], hidden=[marker]))
+        ["lesson", "break", "other"], ["Cours", "Récré", "Autre"], hidden=["break"]))
     assert r.status_code == 303
-    assert q_by_key(db, "context").options[-1] == {
-        "id": "cantine", "label": {"fr": "Cantine", "lt": "", "en": ""}, "hidden": True}
+    assert q_by_key(db, "context").options[1] == {
+        "id": "break", "label": {"fr": "Récré", "lt": "", "en": ""}, "hidden": True}
 
 
 def test_option_order_follows_position_numbers(admin, teacher, db):

@@ -106,9 +106,6 @@ def test_once_reminder_missed_thanks_next_and_final(db, env, world):
     assert by_to["jordan@school.demo.edu"]["Subject"] == "Suivi LT — nauja anketa: Suivi hebdomadaire"
     assert "Ton questionnaire « Mon auto-évaluation » commence aujourd'hui." in body(by_to["kid@school.demo.edu"])[0]
     assert "Tu reçois cet e-mail" in body(by_to["kid@school.demo.edu"])[0]
-    # There is no separate missed-period mail.
-    res, msgs = run(db, env, 2026, 12, 14, 6, 0)
-    assert not [row for row in res if row["kind"] == "missed"]
     # campaign end (03.01) → finished, final thanks to every respondent, once
     res, msgs = run(db, env, 2027, 1, 3, 22, 0)
     assert c.status == "finished"
@@ -123,7 +120,7 @@ def test_once_reminder_missed_thanks_next_and_final(db, env, world):
     assert [r for r in run(db, env, 2027, 1, 4, 9, 0)[0] if r["kind"] == "final"] == []
 
 
-def test_weekly_reminder_friday_16_and_missed_monday(db, env, world):
+def test_weekly_reminder_friday_16_and_no_missed_mail_on_monday(db, env, world):
     c, s1, s2, k, sk = world
     run(db, env, 2026, 12, 6, 22, 0)
     run(db, env, 2026, 12, 13, 22, 0)
@@ -136,15 +133,13 @@ def test_weekly_reminder_friday_16_and_missed_monday(db, env, world):
     assert lt["Subject"] == "Priminimas — neužpildyta 1 diena"
     assert "Suivi hebdomadaire" in body(lt)[0] and "20.12" in body(lt)[0]
     assert [r for r in run(db, env, 2026, 12, 18, 22, 1)[0] if r["kind"] == "reminder"] == []   # once only
-    # Closed periods never create a separate missed mail.
-    assert [r for r in run(db, env, 2026, 12, 21, 5, 59)[0] if r["kind"] == "missed" and "W51" in str(r)] == []
-    res, msgs = run(db, env, 2026, 12, 21, 6, 0)
-    missed = [r for r in res if r["kind"] == "missed"]
-    assert missed == []
-    assert [r for r in run(db, env, 2026, 12, 21, 7, 0)[0] if r["kind"] == "missed"] == []
+    # A closed period never creates a separate missed-period mail (the only guard; there is no such mail kind).
+    assert "missed" not in S.KINDS
+    res, _ = run(db, env, 2026, 12, 21, 6, 0)                       # Monday 08:00, the old missed-mail time
+    assert not [r for r in res if r["kind"] == "missed"]
 
 
-def test_daily_reminders_and_missed(db, env, world):
+def test_daily_reminders(db, env, world):
     c, s1, s2, k, sk = world
     run(db, env, 2026, 12, 13, 22, 0)
     res, msgs = run(db, env, 2026, 12, 14, 14, 0)                    # Monday 16:00
@@ -152,9 +147,7 @@ def test_daily_reminders_and_missed(db, env, world):
     kid = next(m for m in msgs if m["To"] == "kid@school.demo.edu" and "Rappel" in m["Subject"])
     assert kid["Subject"] == "Rappel — 1 jour à remplir"
     assert "Mon auto-évaluation" in body(kid)[0] and "lundi 14.12" in body(kid)[0]
-    res, msgs = run(db, env, 2026, 12, 15, 6, 0)                      # Tuesday 08:00: Monday missed
-    assert not [r for r in res if r["kind"] == "missed"]
-    # weekend: no reminder Saturday; Friday's missed mail on Saturday 08:00
+    # weekend: no reminder Saturday
     run(db, env, 2026, 12, 18, 14, 0)
     res, _ = run(db, env, 2026, 12, 19, 14, 0)
     assert [r for r in res if r["email"] == "kid@school.demo.edu" and r["kind"] == "reminder"] == []
@@ -169,19 +162,17 @@ def test_catch_up_after_downtime(db, env, world):
     # stage 1 already ended: no invitation to it; thanks (within 7 days) combined with the stage-2 invitation
     assert ("next", "sam@school.demo.edu") in got and ("thanks", "robin@school.demo.edu") in got
     assert ("invite", "jordan@school.demo.edu") in got and ("invite", "robin@school.demo.edu") not in got
-    assert not [r for r in res if r["kind"] == "missed"]
     late = [r for r in res if r["kind"] == "invite" and r["email"] == "jordan@school.demo.edu"]
     assert late
     jordan_msg = next(m for m in msgs if m["To"] == "jordan@school.demo.edu")
     assert "prasidėjo 14.12.2026" in body(jordan_msg)[0]               # "started on", not "starts today"
     # nothing twice
     assert run(db, env, 2026, 12, 16, 10, 0)[0] == []
-    # a very long downtime: thanks/missed older than 7 days are dropped
+    # a very long downtime: thanks older than 7 days are dropped
     db.query(SentMail).delete()
     db.commit()
     res, _ = run(db, env, 2026, 12, 30, 10, 0)
     assert [r for r in res if r["kind"] in ("thanks", "next")] == []
-    assert [r for r in res if r["kind"] == "missed" and r["markers"][0][2] == s1.id] == []
 
 
 def test_smtp_not_configured_and_retries(db, env, world, app):
@@ -231,10 +222,11 @@ def test_admin_digest_monday_8(db, env, world):
     text, html = body(m)
     assert text.index("Suivi") < text.index("Auto-évaluation")
     assert "2. Suivi hebdomadaire" in text and "Semaine du 14.12 au 18.12 · 1 sur 2 remplis" in text
-    assert "Sam Lee: Rempli · 18.12" in text and "Jordan Kim: Manqué" in text
+    # R12: due Fri 18.12 + 3 school days of catch-up — still open on Monday 21.12
+    assert "Sam Lee: Rempli · 18.12" in text and "Jordan Kim: En cours" in text
     assert "Alex (élève): Jours remplis : 3 / 5 · manqué : 16.12, 18.12" in text
     assert "Journal de suivi · libre" not in text
-    assert "https://diary.example.org/admin/campaigns/%d/fill?stage=%d" % (c.id, s2.id) in html
+    assert "https://diary.example.org/admin/projects/%d/fill?stage=%d" % (c.id, s2.id) in html
     assert [r for r in run(db, env, 2026, 12, 23, 9, 0)[0] if r["kind"] == "digest"] == []   # once per week
 
 
@@ -284,7 +276,6 @@ def test_scheduler_loop_runs_and_stops(app, env, world):
 
 def test_dst_reminder_time_and_reminders_off(db, env):
     account(db, "sam@school.demo.edu", "Sam Lee")
-    account(db, "late@school.demo.edu", "Late Joiner")
     account(db, "rd@school.demo.edu", "Reader", role="reader")
     c, (st, quiet) = campaign(db, "Printemps", date(2027, 3, 22), [
         {"name": "Hebdo", "end": date(2027, 4, 4), "per": "weekly", "resp": ["sam@school.demo.edu", "rd@school.demo.edu"],
@@ -299,14 +290,6 @@ def test_dst_reminder_time_and_reminders_off(db, env):
     res, _ = run(db, env, 2027, 4, 9, 13, 0)
     assert [r for r in res if r["kind"] == "reminder"] == []
     assert all(r["email"] != "rd@school.demo.edu" for r in res)
-    # No respondent gets a separate missed-period mail.
-    from app.db import StageRespondent
-    quiet.respondents.append(StageRespondent(stage_id=quiet.id, email="late@school.demo.edu",
-                                             added_at=datetime(2027, 4, 12, 9)))
-    db.commit()
-    res, _ = run(db, env, 2027, 4, 12, 5, 0)                           # Monday 08:00 (UTC+3)
-    missed = [(r["email"], r["markers"][0][4]) for r in res if r["kind"] == "missed"]
-    assert missed == []
 
 
 def test_scheduler_starts_with_the_app_and_can_be_disabled(settings):

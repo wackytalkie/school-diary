@@ -117,30 +117,48 @@ def test_ranking_previous_window_counts_school_weeks_not_holiday_weeks(db):
                       date(2027, 1, 25), date(2027, 2, 7), "week", "two weeks")
     assert D.previous_school_week_starts(db, project, window) == {
         date(2027, 1, 18), date(2027, 2, 1)}
-    assert D.previous_school_window(db, project, window) == (date(2027, 1, 18), date(2027, 2, 7))
 
 
 def test_subject_attribution_order_and_parent_has_no_assigned_subject_fallback(db):
+    """Live chart records (charts7.answer_records): a custom lesson's subject first, then the teacher's single
+    assigned subject; a parent's answer never falls back to an assigned subject (decision 11.5)."""
+    from zoneinfo import ZoneInfo
     teacher = User(email="subject.teacher@example.test", name="Subject Teacher")
-    db.add(teacher); db.flush()
+    parent = User(email="subject.parent@example.test", name="Subject Parent")
+    db.add_all([teacher, parent]); db.flush()
     project, (ordinary, custom) = campaign(db, "Subjects", date(2027, 1, 1), [
-        {"name": "Ordinary", "end": date(2027, 1, 7), "per": "weekly", "resp": [], "questions": []},
-        {"name": "Custom", "end": date(2027, 1, 7), "per": "custom", "resp": [], "questions": []},
+        {"name": "Ordinary", "end": date(2027, 1, 7), "per": "weekly", "resp": [], "questions": [{"key": "s_ord"}]},
+        {"name": "Custom", "end": date(2027, 1, 7), "per": "custom", "resp": [], "questions": [{"key": "s_cus"}]},
     ])
     subject = db.scalar(select(__import__("app.db", fromlist=["ListItem"]).ListItem)
                         .where(__import__("app.db", fromlist=["ListItem"]).ListItem.kind == "subject"))
-    db.add(ProjectMember(project_id=project.id, email=teacher.email, role="teacher"))
+    db.add_all([ProjectMember(project_id=project.id, email=teacher.email, role="teacher"),
+                ProjectMember(project_id=project.id, email=parent.email, role="parent")])
     db.add(ProjectTeacherSubject(project_id=project.id, email=teacher.email,
                                  subject_id=subject.id, position=1))
+    db.add(ProjectTeacherSubject(project_id=project.id, email=parent.email,
+                                 subject_id=subject.id, position=1))
     db.flush()
-    ordinary_entry = Entry(user_id=teacher.id, stage_id=ordinary.id, period_key="2027-W01",
-                           observed_on=date(2027, 1, 4), answers={}, author_role="teacher")
-    custom_entry = Entry(user_id=teacher.id, stage_id=custom.id, period_key=f"2027-01-04#{subject.id}",
-                         observed_on=date(2027, 1, 4), subject_id=subject.id, answers={}, author_role="teacher")
-    db.add_all([ordinary_entry, custom_entry]); db.flush()
-    assert D.answer_subject(db, custom_entry, "teacher", [], project.id) == (subject.id, True)
-    assert D.answer_subject(db, ordinary_entry, "teacher", [], project.id) == (subject.id, False)
-    assert D.answer_subject(db, ordinary_entry, "parent", [], project.id) == (None, False)
+    created = datetime(2027, 1, 4, 10)
+    entries = {
+        "ordinary": Entry(user_id=teacher.id, stage_id=ordinary.id, period_key="2027-W01", created_at=created,
+                          observed_on=date(2027, 1, 4), answers={"s_ord": 3}, author_role="teacher"),
+        "custom": Entry(user_id=teacher.id, stage_id=custom.id, period_key=f"2027-01-04#{subject.id}",
+                        created_at=created, observed_on=date(2027, 1, 4), subject_id=subject.id,
+                        answers={"s_cus": 4}, author_role="teacher"),
+        "parent": Entry(user_id=parent.id, stage_id=ordinary.id, period_key="2027-W01", created_at=created,
+                        observed_on=date(2027, 1, 4), answers={"s_ord": 2}, author_role="parent"),
+    }
+    db.add_all(entries.values()); db.flush()
+    records = D.answer_records(db, project, D.DynamicsQuery(period="all"), ZoneInfo("Europe/Vilnius"), "en",
+                               lambda key, **kw: key, viewer_email=ADMIN, viewer_role="admin",
+                               viewer_is_admin=True)
+    by_entry = {r.entry_id: r for r in records}
+    assert (by_entry[entries["custom"].id].subject_id, by_entry[entries["custom"].id].subject_explicit) == \
+        (subject.id, True)
+    assert (by_entry[entries["ordinary"].id].subject_id, by_entry[entries["ordinary"].id].subject_explicit) == \
+        (subject.id, False)
+    assert by_entry[entries["parent"].id].subject_id is None
 
 
 def test_saved_views_permissions_defaults_and_cleanup_on_access_loss(db):
@@ -190,18 +208,24 @@ def test_kpi_values_and_anonymous_teacher_labels(db):
         [rec(date(2026, 12, 20), 2)], (3, 4), "en", False, t)
     assert [item["value"] for item in kpis] == ["4", "↑ +2", "2", "75 %"]
 
+    from app import anonymity
+
+    def author(entry, *, viewer_is_admin):
+        """The canonical chart author identity (charts7.answer_records → anonymity.author_display)."""
+        display = anonymity.author_display(
+            db, entry.user, anonymity.ADMIN_VIEW if viewer_is_admin else anonymity.READER_VIEW,
+            role="teacher", subject_id=7, subject_label="Maths", t=t, lang="fr")
+        return display.key, display.label
+
     entry = SimpleNamespace(
         anonymous=True,  # ignored: anonymity is the profile setting
         user=SimpleNamespace(email="private.teacher@example.test", name="Private Teacher"))
-    reader_key, reader_label = D._author(
-        db, entry, "teacher", 7, "Maths", viewer_is_admin=False, t=t)
+    reader_key, reader_label = author(entry, viewer_is_admin=False)
     assert reader_key == "email:private.teacher@example.test" and reader_label == "Private Teacher"
     db.add(AccountPref(email=entry.user.email, anonymous_default=True)); db.flush()
     entry.anonymous = False
-    reader_key, reader_label = D._author(
-        db, entry, "teacher", 7, "Maths", viewer_is_admin=False, t=t)
-    admin_key, admin_label = D._author(
-        db, entry, "teacher", 7, "Maths", viewer_is_admin=True, t=t)
+    reader_key, reader_label = author(entry, viewer_is_admin=False)
+    admin_key, admin_label = author(entry, viewer_is_admin=True)
     assert reader_key.startswith("anonymous:7:") and "Private Teacher" not in reader_label
     assert reader_label.endswith("Maths")
     assert admin_key == "email:private.teacher@example.test" and "Private Teacher" in admin_label
@@ -239,24 +263,34 @@ def modern_dynamics(db, world):
 def test_access_403_tab_visibility_settings_and_every_view_as(
         admin, role_clients, db, modern_dynamics):
     cid = modern_dynamics["c"].id
-    settings = admin.get(f"/admin/campaigns/{cid}/settings")
+    settings = admin.get(f"/admin/projects/{cid}/settings")
     assert settings.status_code == 200 and "Accès aux graphiques" in settings.text
+    assert all(f'name="charts_{role}"' in settings.text
+               for role in ("reader", "teacher", "parent", "student"))
+    members = admin.get(f"/admin/projects/{cid}/members")
+    assert members.status_code == 200
+    # Fix10: the list shows Trends access only when it overrides the role default;
+    # the per-member setting with its role-default option lives on the access page.
+    assert "Accès aux Tendances" not in members.text
+    access_page = admin.get(f"/admin/projects/{cid}/members/{MORGAN}/access")
+    assert access_page.status_code == 200
+    assert "Accès aux Tendances" in access_page.text and "Selon le rôle" in access_page.text
     assert role_clients["reader"].get(f"/reader/charts?project={cid}").status_code == 200
     assert role_clients["teacher"].get(f"/reader/charts?project={cid}").status_code == 403
-    enabled = post(admin, f"/admin/campaigns/{cid}/settings", {
+    enabled = post(admin, f"/admin/projects/{cid}/settings", {
         "section": "charts", "charts_reader": "1", "charts_teacher": "1"})
     assert enabled.status_code == 303
     teacher = role_clients["teacher"].get(f"/reader/charts?project={cid}")
-    assert teacher.status_code == 200 and "Dynamique" in teacher.text
-    assert "Écart de perception" not in teacher.text
-    assert "Mes entrées" in teacher.text
+    assert teacher.status_code == 200 and "Tendances" in teacher.text
+    assert "Différences entre les rôles" not in teacher.text          # teachers never get the role-gap view
+    assert "Mes réponses" in teacher.text
     assert "Enseignant(e) · Mathématiques" in teacher.text
     assert "Jordan Kim" not in teacher.text
-    assert 'class="nav7-divider"' in teacher.text and "Gestion :" not in teacher.text
+    assert 'class="nav7-divider"' not in teacher.text and "Gestion :" not in teacher.text
     role_clients["teacher"].cookies.set("lang", "en")
     teacher_en = role_clients["teacher"].get(f"/reader/charts?project={cid}")
-    assert "My entries" in teacher_en.text and "Dynamics" in teacher_en.text
-    assert "Trends" not in teacher_en.text and "Management:" not in teacher_en.text
+    assert "My submissions" in teacher_en.text and "Trends" in teacher_en.text
+    assert "Dynamics" not in teacher_en.text and "Management:" not in teacher_en.text
     for view in D.VIEW_AS:
         if view == "gap":
             continue

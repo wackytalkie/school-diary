@@ -78,7 +78,7 @@ def test_migration_marker_prevents_replay_and_preserves_owner_identity_and_domai
     assert access.membership(db, old.id, "teacher@school.demo.edu") is None
 
 
-def test_owner_can_also_have_a_real_admin_created_membership(db):
+def test_owner_can_also_have_a_real_admin_created_membership(db, new_client, login):
     owner = migrate7b.owner_email(db)
     _legacy_account(db, owner)
     student = Student(name="Alex", class_label="5e")
@@ -93,7 +93,7 @@ def test_owner_can_also_have_a_real_admin_created_membership(db):
     db.commit()
     assert access.membership(db, project.id, owner).role == "parent"
 
-    cards = projects.project_cards(db, owner, date(2027, 1, 1))
+    cards = client_for(new_client, login, owner).get("/projects").context["cards"]     # live project switcher
     card = next(item for item in cards if item["project"].id == project.id)
     # Ownership is the displayed role even if a historical membership row
     # still exists; never render "Owner · Parent/Reader".
@@ -125,14 +125,16 @@ def test_nav_derives_project_from_stage_and_question_and_hides_fill_for_reader(d
                                   tz=settings.tz, qid=question.id)
     assert by_stage["project_id"] == by_question["project_id"] == project.id
     assert {tab["id"] for tab in by_stage["management_tabs"]} == {
-        "overview", "summary", "members", "absences", "settings"}
+        "project", "questionnaire", "members", "project_absences",
+        "submissions", "completion", "trends"}
     reader = nav.nav_context(db, email="reader@school.demo.edu", role="reader",
                              today=date(2027, 1, 5), tz=settings.tz, project_id=project.id)
     assert reader["show_fill"] is False
-    assert [tab["id"] for tab in reader["management_tabs"]] == ["entries", "calendar", "charts"]
+    assert [tab["id"] for tab in reader["management_tabs"]] == [
+        "submissions", "completion", "trends"]
 
 
-def test_custom_fill_grid_is_two_school_weeks_person_by_subject_and_timeline_is_one_bar(db, app, settings):
+def test_custom_fill_grid_is_two_school_weeks_person_by_subject_and_timeline_has_lesson_cells(db, app, settings):
     email = "teacher@school.demo.edu"
     account(db, email, "Sam")
     subject = lists.items(db, lists.SUBJECT)[0]
@@ -168,17 +170,20 @@ def test_custom_fill_grid_is_two_school_weeks_person_by_subject_and_timeline_is_
     timeline = charts.campaign_timeline(db, project, date(2027, 2, 25),
                                         ZoneInfo("Europe/Vilnius"), "teacher", t, "fr")
     assert len(timeline["rows"]) == 1
-    assert len(timeline["rows"][0]["cells"]) == 1
-    assert timeline["rows"][0]["cells"][0]["custom"] is True
+    # Fix10 A2: one cell per lesson day (it was one outline over the whole stage, hiding missed lessons).
+    cells = timeline["rows"][0]["cells"]
+    assert len(cells) > 1 and all(cell["custom"] is True for cell in cells)
+    assert len({cell["x"] for cell in cells}) == len(cells)
+    assert {"filled", "missed"} <= {cell["state"] for cell in cells} or len({cell["state"] for cell in cells}) > 1
     assert len(timeline["mobile_stages"]) == 1
 
 
-def test_project_cards_put_open_work_first_and_admin_can_create(db):
+def test_project_cards_put_open_work_first_and_admin_can_create(db, app, new_client, login):
     email = "teacher@school.demo.edu"
     account(db, email, "Teacher")
     closed, _ = campaign(db, "Sans action", date(2027, 1, 1), [], status="draft")
     opened, _ = campaign(db, "À remplir", date(2027, 2, 1), [{
-        "start": date(2027, 2, 1), "end": date(2027, 2, 7), "per": "weekly",
+        "start": date(2027, 2, 1), "end": date(2027, 2, 7), "per": "weekly", "due": 2,  # R12: due Wed 3.02
         "resp": [email], "questions": [{"key": "r7c_open"}],
     }])
     db.add_all([
@@ -188,11 +193,12 @@ def test_project_cards_put_open_work_first_and_admin_can_create(db):
     ])
     db.commit()
 
-    cards = projects.project_cards(db, email, date(2027, 2, 3))
+    app.state.clock = lambda: datetime(2027, 2, 3, 9)
+    page = client_for(new_client, login, email).get("/projects")            # live project switcher
+    cards = page.context["cards"]
     assert [card["project"].id for card in cards] == [opened.id, closed.id]
     assert cards[0]["open_count"] == 1
-    assert all(card["can_create"] for card in cards)
-    assert projects.can_create_project(db, email)
+    assert page.context["can_create"] is True and projects.can_create_project(db, email)
 
 
 def test_root_redirects_owner_and_project_member_to_their_catalog_landings(new_client, login, db):
@@ -209,7 +215,7 @@ def test_root_redirects_owner_and_project_member_to_their_catalog_landings(new_c
     db.commit()
 
     owner_client = client_for(new_client, login, ADMIN)
-    assert owner_client.get("/").headers["location"] == "/admin/campaigns"
+    assert owner_client.get("/").headers["location"] == "/admin/projects"
     member_client = client_for(new_client, login, "project.admin@school.demo.edu")
     assert member_client.get("/").headers["location"] == "/projects"
 

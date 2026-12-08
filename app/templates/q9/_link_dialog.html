@@ -1,0 +1,12 @@
+{#- "Link similar question" dialog (sheets 15/16). Rendered after the question form; its controls belong to the form
+(form="q9-qform") so the dialog works without JS (open / search / apply / cancel re-render the form unsaved). -#}
+{% set rr = 'r9q.r10.' %}
+<div data-pk-host>{% if picker %}<div class="pk-backdrop" data-pk-backdrop></div>
+<section class="pk-dialog" role="dialog" aria-modal="true" aria-labelledby="pk-link-title" data-pk-i18n="{{ picker.pk_i18n }}">
+  <div class="pk-dialog-head"><h2 id="pk-link-title">{{ t(rr ~ 'linked.link') }}</h2><p>{{ picker.head }}{% if picker.head_meta %} · {{ picker.head_meta }}{% endif %}. {{ t(rr ~ 'link.rule_' ~ ('scale' if qtype == 'scale' else 'unit' if qtype == 'number' else 'options' if qtype in option_types else 'type')) }}</p></div>
+  {{ search_box(picker.tree, 'link', 'link_search', 'link_clear') }}
+  <div class="pk-tree" role="tree" aria-multiselectable="true" aria-label="{{ t(rr ~ 'tree.scope') }}">{% for root in picker.tree.roots %}{{ branch(root, picker.tree, 'link', picker) }}{% else %}<p class="pk-empty">{{ t(rr ~ 'link.empty') }}</p>{% endfor %}</div>
+  {% if link_error %}<div class="alert danger pk-dialog-alert" role="alert">{{ t(rr ~ 'link.error_' ~ link_error) }}</div>{% endif %}
+  <div class="pk-footer"><div class="pk-footer-text"><strong data-pk-count>{% if picker.count %}{{ pl(rr ~ 'link.n_selected', picker.count) }}{% else %}{{ t(rr ~ 'link.none_selected') }}{% endif %}</strong><p class="pk-footer-error{% if picker.confirm and not picker.bad %} is-warn{% endif %}" data-pk-bad{% if not picker.bad and not picker.confirm %} hidden{% endif %}>{% if picker.bad %}{{ pl(rr ~ 'link.n_bad', picker.bad|length) }}{% elif picker.confirm %}{{ pl(rr ~ 'link.n_confirm', picker.confirm|length) }}{% endif %}</p></div>
+    <div class="pk-footer-actions"><noscript><button class="btn secondary" type="submit" form="q9-qform" name="action" value="link_search">{{ t(rr ~ 'link.check') }}</button></noscript><button class="btn ghost" type="submit" form="q9-qform" name="action" value="link_cancel" formnovalidate data-pk-cancel>{{ t(rq ~ 'cancel') }}</button><button class="btn primary" type="submit" form="q9-qform" name="action" value="link_apply" formnovalidate data-pk-apply{% if picker.bad or picker.confirm or not picker.count %} disabled{% endif %}>{% if picker.count %}{{ pl(rr ~ 'link.apply_n', picker.count) }}{% else %}{{ t(rr ~ 'link.apply') }}{% endif %}</button></div></div>
+</section>{% endif %}</div>

@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block head_extra %}<link rel="stylesheet" href="/static/r5-common.css"><link rel="stylesheet" href="/static/r5-user.css"><link rel="stylesheet" href="/static/user9.css"><script src="/static/js/fill9.js" defer></script>{% endblock %}
+{% block body_class %}is-user9{% if preview_frame %} is-preview{% endif %} r9-role-{{ role or user.answer_role }}{% endblock %}
+{% block main_class %}r9-main{% endblock %}
+

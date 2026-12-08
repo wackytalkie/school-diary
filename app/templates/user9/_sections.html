@@ -1,0 +1,7 @@
+{% import "_icons.html" as ic %}
+{% macro nav(sections, current, base, query_suffix='', compact=false) %}
+<aside class="card r9-section-nav{% if compact %} compact{% endif %}"><span class="eyebrow">{% if compact %}{{ r9t('r9r.sections_title') }}{% else %}{{ r9t('r9r.sections_questions', n=sections|length, q=sections|sum(attribute='raw', start=[])|length) }}{% endif %}</span>
+{% for section in sections %}{% set is_current = current and current.index == section.index %}<a href="{{ base }}?section={{ loop.index }}{% if query_suffix %}&amp;{{ query_suffix }}{% endif %}" class="{% if is_current %}active {% endif %}{% if section.complete %}done{% elif section.answered %}started{% endif %}">{% if compact %}<span><strong>{{ section.name }}</strong></span><b>{{ section.answered }}/{{ section.raw|length }}</b>{% else %}<i class="r9-nav-state" aria-hidden="true">{% if section.complete %}{{ ic.icon('check') }}{% endif %}</i><span><strong>{{ section.name }}</strong><small>{{ section.raw|length }} {{ r9t('r9r.questions_short') }} · {% if section.complete %}{{ r9t('r9r.complete') }}{% elif section.answered %}{{ section.answered }}/{{ section.raw|length }} {{ r9t('r9r.answered_short') }}{% else %}{{ r9t('r9r.not_started') }}{% endif %}</small></span><b class="r9-nav-arrow" aria-hidden="true">{{ ic.icon('arrow-right') }}</b>{% endif %}</a>{% endfor %}
+<p>{{ r9t('r9r.required_progress_note') }}</p></aside>
+{% endmacro %}
+

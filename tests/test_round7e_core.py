@@ -202,7 +202,9 @@ def test_teacher_chart_access_keeps_entries_and_dynamics_without_management_labe
     model = nav.nav_context(db, email=email, role="teacher", today=date(2027, 1, 2),
                             tz=settings.tz, project_id=project.id)
     assert [(tab["id"], tab["label_key"]) for tab in model["management_tabs"]] == [
-        ("entries", "nav.my_entries"), ("charts", "r7e.nav.dynamics")]
+        ("today", "r9c.nav.today"),
+        ("my_submissions", "r9c.nav.my_submissions"),
+        ("trends", "r9c.nav.trends")]
     assert model["zone_split"] is False
 
 

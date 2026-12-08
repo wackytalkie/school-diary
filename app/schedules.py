@@ -240,17 +240,6 @@ def is_school_day(cal: OffCalendar, day: date) -> bool:
     return day.weekday() < 5 and not cal.day_off(day, school_days_only=True)
 
 
-def add_school_days(cal: OffCalendar, day: date, amount: int) -> date:
-    """Add school days after ``day`` (amount 0 returns the day itself)."""
-    out = day
-    left = max(0, amount)
-    while left:
-        out += timedelta(days=1)
-        if is_school_day(cal, out):
-            left -= 1
-    return out
-
-
 def participant_school_day(db: Session, cal: OffCalendar, stage: Stage, email: str,
                            subject_id: int | None, day: date) -> bool:
     if not is_school_day(cal, day):
@@ -286,7 +275,7 @@ class ExpectedDay:
 def expected_days(db: Session, stage: Stage, email: str, start: date, end: date,
                   subject_id: int | None = None, cal: OffCalendar | None = None) -> list[ExpectedDay]:
     """Expected custom days in a closed range, using the version active on each historical day."""
-    if stage.periodicity != CUSTOM or stage.start_date is None:
+    if stage.archived_at is not None or stage.periodicity != CUSTOM or stage.start_date is None:
         return []
     email = norm(email)
     if subject_id is not None:
@@ -343,10 +332,45 @@ def no_lesson_for(db: Session, expected: ExpectedDay) -> NoLesson | None:
                                              NoLesson.subject_id == expected.subject_id))
 
 
+def earliest_open_day(db: Session, stage: Stage, email: str, today: date,
+                      subject_id: int | None = None, cal: OffCalendar | None = None) -> date:
+    """First day whose catch-up window (``possible_until``) still reaches ``today``.
+
+    ``possible_until(d)`` is the ``late_days``-th participant school day after ``d``, so it
+    reaches ``today`` exactly while fewer than ``late_days`` participant school days lie
+    strictly between ``d`` and ``today``.  Walking back from ``today`` stops there, so callers
+    that only need still-open days no longer scan the whole project from its first day.
+    """
+    floor = stage.start_date or today
+    if today <= floor:
+        return floor
+    cal = cal or calendar_for(db, stage.campaign)
+    late = max(0, stage.late_days or 0)
+    day, between = today, 0
+    while day > floor:
+        count = between + (1 if day < today and
+                           participant_school_day(db, cal, stage, email, subject_id, day) else 0)
+        if count >= late:
+            break
+        between, day = count, day - timedelta(days=1)
+    return day
+
+
+def open_window_days(db: Session, stage: Stage, email: str, today: date,
+                     subject_id: int | None = None) -> list[ExpectedDay]:
+    """``expected_days`` through today, limited to days whose catch-up window is still open."""
+    if stage.start_date is None:
+        return []
+    cal = calendar_for(db, stage.campaign)
+    start = earliest_open_day(db, stage, email, today, subject_id, cal)
+    return [e for e in expected_days(db, stage, email, start, today, subject_id, cal)
+            if today <= e.possible_until]
+
+
 def open_days(db: Session, stage: Stage, email: str, today: date,
               subject_id: int | None = None) -> list[ExpectedDay]:
     """Expected, unfilled, unmarked days from stage start through today whose catch-up window is open."""
-    return [e for e in expected_days(db, stage, email, stage.start_date, today, subject_id)
+    return [e for e in open_window_days(db, stage, email, today, subject_id)
             if today <= e.possible_until and entry_for(db, e) is None and no_lesson_for(db, e) is None]
 
 

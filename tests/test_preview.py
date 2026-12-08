@@ -1,4 +1,4 @@
-"""Questionnaire preview (admin): desktop / mobile, validates like a teacher submission, saves nothing."""
+"""Questionnaire preview compatibility URLs and framing."""
 from sqlalchemy import func, select
 
 from app.db import Entry, NotifyLog, Question
@@ -49,47 +49,49 @@ def test_preview_admin_only(teacher, client):
 
 
 def test_frame_may_be_framed_by_same_origin_only(admin):
-    r = admin.get("/admin/questions/preview/frame")
+    legacy = admin.get("/admin/questions/preview/frame")
+    assert legacy.status_code == 303
+    r = admin.get(legacy.headers["location"])
     assert r.status_code == 200
     assert r.headers["x-frame-options"] == "SAMEORIGIN"
     assert "frame-ancestors 'self'" in r.headers["content-security-policy"]
     # Every other page stays unframeable.
-    other = admin.get("/admin/campaigns")
+    other = admin.get("/admin/projects")
     assert other.headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in other.headers["content-security-policy"]
 
 
 def test_frame_shows_teacher_form_without_admin_navigation(admin, db):
-    r = admin.get("/admin/questions/preview/frame")
+    r = admin.get("/admin/questions/preview/frame", follow_redirects=True)
     assert r.context["mode"] == "preview"
     assert [q["id"] for q in r.context["questions"]] == ["mood", "incident", "context", "notes"]
-    assert 'action="/admin/questions/preview/frame"' in r.text
+    assert 'action="/admin/stages/' in r.text and '/preview/frame?role=teacher"' in r.text
     assert 'href="/admin/teachers"' not in r.text and 'action="/logout"' not in r.text
-    assert '<base target="_top">' in r.text and 'target="_self"' in r.text
+    # The frame's own links stay inside it (no <base target="_top">); brand/footer leave it (round 11).
+    assert '<base target="_top">' not in r.text and 'class="brand" target="_top"' in r.text
+    assert "Les réponses ne sont pas enregistrées" in r.text
 
 
 def test_frame_hides_hidden_questions(admin, db):
     q = db.scalar(select(Question).where(Question.key == "notes"))
     q.hidden = True
     db.commit()
-    ids = [x["id"] for x in admin.get("/admin/questions/preview/frame").context["questions"]]
+    ids = [x["id"] for x in admin.get(
+        "/admin/questions/preview/frame", follow_redirects=True).context["questions"]]
     assert "notes" not in ids
 
 
-def test_preview_validation_errors(admin, db):
+def test_legacy_preview_post_redirects_to_real_frame(admin, db):
     r = _post(admin, {"mood": "9"})
-    assert r.status_code == 422
-    assert r.context["errors"]["mood"] == "out_of_range" and r.context["errors"]["incident"] == "required"
-    assert r.context["values"]["mood"] == "9"
-    assert not r.context["preview_valid"]
+    assert r.status_code == 303
+    assert r.headers["location"] == f"/admin/stages/{legacy_sid(db)}/preview/frame"
 
 
-def test_preview_valid_saves_and_sends_nothing(admin, db):
+def test_legacy_preview_post_saves_and_sends_nothing(admin, db):
     sent = []
     admin.app.state.mail_sender = lambda settings, msg: sent.append(msg)
     r = _post(admin, VALID)
-    assert r.status_code == 200 and r.context["preview_valid"] is True
-    assert r.context["errors"] == {}
+    assert r.status_code == 303
     db.expire_all()
     assert db.scalar(select(func.count()).select_from(Entry)) == 0
     assert db.scalar(select(func.count()).select_from(NotifyLog)) == 0

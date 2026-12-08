@@ -1,7 +1,7 @@
 {% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}{% import "_ui.html" as ui with context %}{% import "_camp5.html" as cp with context %}
 {% set errs = errors or {} %}
-{% set is_new = sd is none %}
-{% set page_title = t('r7c.admin.questionnaire_new') if is_new else stage_title %}
+{#- New-questionnaire form only: an existing questionnaire is edited in the Round-9/10 editor (q9/editor*.html). -#}
+{% set page_title = t('r7c.admin.questionnaire_new') %}
 {% block title %}{{ page_title }}{% endblock %}
 {% macro err(field) -%}{%- set e = errs.get(field) -%}{%- if e -%}<p class="error" id="err-{{ field }}">{{ ic.icon('alert') }}{{ t(e, date=fmt(start)) }}</p>{%- endif -%}{%- endmacro %}
 {% macro aria(field) -%}{%- if errs.get(field) %} aria-invalid="true" aria-describedby="err-{{ field }}"{% endif -%}{%- endmacro %}
@@ -20,17 +20,16 @@
 </div>
 {% endmacro %}
 {% block content %}{% include "admin7/_owner_banner.html" %}
-<nav class="crumbs"><a href="/admin/campaigns">{{ t('r7.admin.projects') }}</a><span aria-hidden="true">/</span><a href="/admin/campaigns/{{ c.id }}">{{ cv.name }}</a><span aria-hidden="true">/</span><span>{{ t('r7c.admin.questionnaire_new') if is_new else t('r7c.admin.questionnaire_n', n=pos) }}</span></nav>
+<nav class="crumbs"><a href="/admin/projects">{{ t('r7.admin.projects') }}</a><span aria-hidden="true">/</span><a href="/admin/projects/{{ c.id }}">{{ cv.name }}</a><span aria-hidden="true">/</span><span>{{ t('r7c.admin.questionnaire_new') }}</span></nav>
 <div class="page-head">
-  <div><div class="title-row"><h1>{{ page_title }}</h1>{% if not is_new %}{{ cp.stage_badge(state) }}{% endif %}</div>
-  {% if not is_new %}<p class="meta-line"><span class="tnum">{{ dates }}</span><span class="sep">·</span><span>{{ meta_len }}</span><span class="sep">·</span><span>{{ n_resp }}</span><span class="sep">·</span><span>{{ n_q }}</span></p>{% endif %}</div>
-  {% if not is_new %}<div class="head-actions"><a class="btn secondary sm" href="/admin/stages/{{ sd.stage.id }}/preview">{{ ic.icon('eye') }}{{ t('c5a.preview') }}</a></div>{% endif %}
+  <div><div class="title-row"><h1>{{ page_title }}</h1></div>
+  </div>
 </div>
 
 {% if c.status == 'cancelled' %}<div class="alert warn" role="status">{{ ic.icon('alert') }}<p>{{ t('c6a.stage_cancelled') }}</p></div>{% endif %}
 {% if errs and not errs.get('form') %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('qform.has_errors') }}</p></div>{% endif %}
 {% if notice %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p>{{ t(notice) }}</p></div>{% endif %}
-<form id="stage-form" method="post" action="{{ '/admin/campaigns/' ~ c.id ~ '/stages' if is_new else '/admin/stages/' ~ sd.stage.id }}" class="question-form" novalidate>
+<form id="stage-form" method="post" action="/admin/projects/{{ c.id }}/stages" class="question-form" novalidate>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">{{ t('form.save') }}</button>
 </form>
@@ -101,25 +100,23 @@
   <input type="hidden" name="schedule_count" value="{{ schedule_rows|length }}" form="stage-form">
   <div class="schedule-tools"><button class="btn secondary sm" type="submit" form="stage-form" name="bulk" value="all">{{ t('c5a.check_all') }}</button><button class="btn secondary sm" type="submit" form="stage-form" name="bulk" value="none">{{ t('c5a.check_none') }}</button></div>
   <div class="table-wrap"><table class="data r7-card-table schedule-table">
-    <thead><tr><th>{{ t('r7c.admin.active') }}</th><th>{{ t('r7.admin.respondent') }}</th><th>{{ t('r7.admin.days') }}</th><th>{{ t('r7.admin.time') }}</th><th>{{ t('r7.admin.reminder') }}</th>{% if not is_new %}<th>{{ t('r7.admin.effective_from') }}</th>{% endif %}</tr></thead>
+    <thead><tr><th>{{ t('r7c.admin.active') }}</th><th>{{ t('r7.admin.respondent') }}</th><th>{{ t('r7.admin.days') }}</th><th>{{ t('r7.admin.time') }}</th><th>{{ t('r7.admin.reminder') }}</th></tr></thead>
     <tbody>
     {% for row in schedule_rows %}{% set row_index = loop.index0 %}{% set p = 'schedule_' ~ row_index ~ '_' %}
-      {% if loop.changed(row.role) %}<tr class="schedule-group"><th colspan="{{ 6 if not is_new else 5 }}">{{ t('c6a.role_pl_' ~ row.role) }}</th></tr>{% endif %}
+      {% if loop.changed(row.role) %}<tr class="schedule-group"><th colspan="5">{{ t('c6a.role_pl_' ~ row.role) }}</th></tr>{% endif %}
       <tr class="schedule-row{% if row.disabled %} disabled{% endif %}">
         <td data-label="{{ t('r7c.admin.active') }}"><input type="checkbox" name="{{ p }}active" value="1" form="stage-form"{% if row.active %} checked{% endif %}{% if row.disabled %} disabled{% endif %}><input type="hidden" name="{{ p }}email" value="{{ row.email }}" form="stage-form"><input type="hidden" name="{{ p }}subject_id" value="{{ row.subject_id or '' }}" form="stage-form"></td>
-        <td data-label="{{ t('r7.admin.respondent') }}"><div class="person"><span class="avatar{% if row.role == 'parent' %} parent{% endif %}">{{ ui.initials(row.name,row.email) }}</span><span><strong>{{ row.name }}</strong>{% if row.subject %}<span class="person-mail">{{ row.subject.labels.get(lang) or row.subject.labels.get('fr') }}</span>{% elif row.disabled %}<span class="person-mail warn-text">{{ t('r7.admin.no_subject') }} · <a href="/admin/campaigns/{{ c.id }}/members">{{ t(r7key('admin.members.title')) }}</a></span>{% endif %}</span></div></td>
-        {% if row.disabled %}<td colspan="{{ 4 if not is_new else 3 }}" class="muted">{{ t('r7.admin.assign_subject_first') }}</td>
+        <td data-label="{{ t('r7.admin.respondent') }}"><div class="person"><span class="avatar{% if row.role == 'parent' %} parent{% endif %}">{{ ui.initials(row.name,row.email) }}</span><span><strong>{{ row.name }}</strong>{% if row.subject %}<span class="person-mail">{{ row.subject.labels.get(lang) or row.subject.labels.get('fr') }}</span>{% elif row.disabled %}<span class="person-mail warn-text">{{ t('r7.admin.no_subject') }} · <a href="/admin/projects/{{ c.id }}/members">{{ t(r7key('admin.members.title')) }}</a></span>{% endif %}</span></div></td>
+        {% if row.disabled %}<td colspan="3" class="muted">{{ t('r7.admin.assign_subject_first') }}</td>
         {% else %}
         <td data-label="{{ t('r7.admin.days') }}"><div class="weekday-toggles">{% for day, label in ((0,t('r7.admin.weekday_mon')),(1,t('r7.admin.weekday_tue')),(2,t('r7.admin.weekday_wed')),(3,t('r7.admin.weekday_thu')),(4,t('r7.admin.weekday_fri'))) %}<input type="checkbox" id="wd-{{ row_index }}-{{ day }}" name="{{ p }}weekdays" value="{{ day }}" form="stage-form"{% if day in row.weekdays %} checked{% endif %}><label for="wd-{{ row_index }}-{{ day }}">{{ label }}</label>{% endfor %}</div></td>
         <td data-label="{{ t('r7.admin.time') }}"><div class="schedule-time"><select name="{{ p }}time_mode" form="stage-form">{% for mode, label in (('morning',t('r7.admin.time_morning')),('afternoon',t('r7.admin.time_afternoon')),('evening',t('r7.admin.time_evening')),('exact',t('r7.admin.time_exact'))) %}<option value="{{ mode }}"{% if row.time_mode == mode %} selected{% endif %}>{{ label }}</option>{% endfor %}</select><input type="time" name="{{ p }}exact_time" value="{{ row.exact_time or '' }}" form="stage-form" aria-label="{{ t('r7.admin.exact_time') }}"></div></td>
         <td data-label="{{ t('r7.admin.reminder') }}"><span class="schedule-delay">{{ t('r7.admin.after') }} <input type="number" name="{{ p }}reminder_delay" value="{{ row.reminder_delay }}" min="1" max="366" form="stage-form"> {{ t('r7.admin.school_days_short') }}</span></td>
-        {% if not is_new %}<td data-label="{{ t('r7.admin.effective_from') }}"><input type="date" name="{{ p }}effective_from" value="{{ row.effective_from }}" min="{{ start.isoformat() }}" form="stage-form"></td>{% endif %}
         {% endif %}
       </tr>
     {% else %}<tr><td colspan="6" class="muted">{{ t('r7.admin.no_schedule_rows') }}</td></tr>{% endfor %}
     </tbody>
   </table></div>
-  {% if not is_new %}<input type="hidden" name="effective_from" value="{{ schedule_rows[0].effective_from if schedule_rows else '' }}" disabled>{% endif %}
   <p class="hint r7-schedule-hint">{{ t('r7.admin.schedule_hint') }}</p>
 </section>
 {% endif %}
@@ -155,59 +152,10 @@
   </div>
 </section>
 
-{% if not is_new %}
-<section class="card settings-section flush" aria-labelledby="s-q" id="s-q-section">
-  <header class="section-head"><h2 id="s-q">{{ t('r7c.admin.questions_heading') }}</h2><p class="section-sub">{{ t('r7c.admin.questions_intro') }} {{ t('c6a.questions_sub_roles') }}</p></header>
-  {% if c.status != 'cancelled' %}<div class="q-toolbar s5-1">
-    <div class="grp"><a class="btn primary" href="/admin/stages/{{ sd.stage.id }}/questions/new">{{ ic.icon('plus') }}{{ t('c5a.add_question') }}</a></div>
-    {% if copy_from %}
-    <form class="grp copy-form" method="post" action="/admin/stages/{{ sd.stage.id }}/copy-questions">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label for="copy-from" class="visually-hidden">{{ t('c5a.copy_label') }}</label>
-      <select id="copy-from" name="from_stage">{% for sid, label in copy_from %}<option value="{{ sid }}">{{ label }}</option>{% endfor %}</select>
-      <button type="submit" class="btn secondary">{{ t('c5a.copy') }}</button>
-    </form>
-    {% endif %}
-  </div>{% endif %}
-  {% if questions %}
-  <div class="table-wrap">
-  <table class="data questions r7-card-table">
-    <thead><tr><th scope="col" class="num">{{ t('qform.option_pos') }}</th><th scope="col">{{ t('c5a.th_label') }}</th><th scope="col">{{ t('questions.type') }}</th><th scope="col">{{ t('c5a.th_required') }}</th><th scope="col">{{ t('c5a.th_status') }}</th><th scope="col" class="num">{{ t('c5a.th_answers') }}</th><th scope="col" class="end">{{ t('teachers.actions') }}</th></tr></thead>
-    <tbody>
-    {% for q in questions %}
-    <tr{% if q.hidden %} class="muted-row"{% endif %}>
-      <td class="num" data-label="{{ t('qform.option_pos') }}">{{ loop.index }}</td>
-      <td class="q-cell" data-label="{{ t('c5a.th_label') }}">{% if c.status == 'cancelled' %}<span class="q-title">{{ q.label_fr }}</span>{% else %}<a class="q-title" href="/admin/questions/{{ q.id }}/edit">{{ q.label_fr }}</a>{% endif %}<span class="q-sub"><code class="q-key">{{ q.key }}</code><span class="r6-qr" title="{{ t('c6a.who_answers') }}">{{ ic.icon('users') }}<span class="role-chips">{% for r in q.roles %}<span class="badge outline {{ {'teacher': 'neutral', 'parent': 'ok', 'student': 'accent'}[r] }}">{{ t('c6a.role_pl_' ~ r) }}</span>{% endfor %}</span></span>{% if q.link %}{% if c.status == 'cancelled' %}<span class="chip-link">{{ cp.link_icon() }} {{ q.link }}</span>{% else %}<a class="chip-link" href="/admin/questions/{{ q.id }}/edit#indicator" title="{{ t('c5a.ind_chip_title', link=q.link) }}">{{ cp.link_icon() }} {{ q.link }}</a>{% endif %}{% elif not q.chartable %}<span class="muted small">{{ t('c5a.no_chart', type=t('qtype.' ~ q.type)) }}</span>{% elif c.status != 'cancelled' %}<a class="indicator-link" href="/admin/questions/{{ q.id }}/edit#indicator">{{ cp.link_icon() }}{{ t('c5a.same_indicator') }}</a>{% endif %}</span></td>
-      <td data-label="{{ t('questions.type') }}"><span class="badge neutral">{{ t('qtype.' ~ q.type) }}</span></td>
-      <td data-label="{{ t('c5a.th_required') }}">{% if q.required %}<span class="badge accent">{{ t('answer.yes') }}</span>{% else %}<span class="muted">{{ t('answer.no') }}</span>{% endif %}</td>
-      <td data-label="{{ t('c5a.th_status') }}">{% if q.hidden %}<span class="badge warn">{{ t('c5a.hidden_f') }}</span>{% else %}<span class="badge ok">{{ t('c5a.visible') }}</span>{% endif %}</td>
-      <td class="num" data-label="{{ t('c5a.th_answers') }}">{{ q.answers }}</td>
-      <td class="end">{% if c.status == 'cancelled' %}<span class="muted">—</span>{% else %}<div class="row-actions">
-        <div class="btn-group">
-          <form method="post" action="/admin/questions/{{ q.id }}/move" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="direction" value="up"><button type="submit" class="btn secondary sm icon-only"{% if loop.first %} disabled{% endif %} aria-label="{{ t('c5a.up') }}" title="{{ t('c5a.up') }}">{{ ic.icon('up') }}</button></form>
-          <form method="post" action="/admin/questions/{{ q.id }}/move" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="direction" value="down"><button type="submit" class="btn secondary sm icon-only"{% if loop.last %} disabled{% endif %} aria-label="{{ t('c5a.down') }}" title="{{ t('c5a.down') }}">{{ ic.icon('down') }}</button></form>
-        </div>
-        <form method="post" action="/admin/questions/{{ q.id }}/visibility" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="btn secondary sm">{% if q.hidden %}{{ ic.icon('eye') }}{{ t('c5a.show_item') }}{% else %}{{ ic.icon('eye-off') }}{{ t('c5a.hide') }}{% endif %}</button></form>
-        <a class="btn secondary sm" href="/admin/questions/{{ q.id }}/edit">{{ ic.icon('edit') }}{{ t('c5a.edit') }}</a>
-      </div>{% endif %}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% else %}
-  <p class="empty-inline s5-26">{{ ic.icon('info') }}{{ t('c5a.questions_empty') }}</p>
-  {% endif %}
-</section>
-{% else %}
 <p class="note-inline">{{ ic.icon('info') }}{{ t('r7c.admin.questions_after') }}</p>
-{% endif %}
 
 {% if c.status != 'cancelled' %}<div class="form-actions s5-6">
-  <div class="s5-2"><button type="submit" form="stage-form" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button><a class="btn secondary" href="/admin/campaigns/{{ c.id }}">{{ t('form.cancel') }}</a></div>
-  {% if not is_new and editable.delete %}
-  <form method="post" action="/admin/stages/{{ sd.stage.id }}/delete" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="btn danger">{{ ic.icon('trash') }}{{ t('c5a.delete_stage') }}</button></form>
-  {% endif %}
-</div>{% else %}<div class="form-actions"><a class="btn secondary" href="/admin/campaigns/{{ c.id }}">{{ t('c6a.back_campaign') }}</a></div>{% endif %}
+  <div class="s5-2"><button type="submit" form="stage-form" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button><a class="btn secondary" href="/admin/projects/{{ c.id }}">{{ t('form.cancel') }}</a></div>
+</div>{% else %}<div class="form-actions"><a class="btn secondary" href="/admin/projects/{{ c.id }}">{{ t('c6a.back_campaign') }}</a></div>{% endif %}
 </div>
 {% endblock %}

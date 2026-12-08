@@ -1,0 +1,12 @@
+{% extends "q9/_layout.html" %}{% from "q9/_layout.html" import crumbs, csrf with context %}{% set r11='r11q.' %}
+{% block title %}{{ t(r11 ~ action ~ '_title', name=stage_name) }}{% endblock %}
+{% block content %}
+{{ crumbs(project, project_name, stage=stage, current=t(r11 ~ action ~ '_crumb')) }}
+<section class="card q11-confirm">
+  <span class="badge {{ 'warn' if action == 'archive' else 'danger' }}">{{ t(r11 ~ action ~ '_badge') }}</span>
+  <h1>{{ t(r11 ~ action ~ '_title', name=stage_name) }}</h1>
+  <p>{{ t(r11 ~ action ~ '_lead') }}</p>
+  <ul>{% if action == 'delete' %}<li>{{ pl(r11 ~ 'delete_questions', questions) }}</li><li>{{ t(r11 ~ 'delete_links') }}</li><li>{{ t(r11 ~ 'delete_drafts') }}</li>{% else %}<li>{{ t(r11 ~ 'archive_stop') }}</li><li>{{ pl(r11 ~ 'archive_keep', answers) }}</li><li>{{ t(r11 ~ 'archive_restore') }}</li>{% endif %}</ul>
+  <div class="q11-confirm-actions"><a class="btn secondary" href="/admin/stages/{{ stage.id }}?section=review">{{ t(rq ~ 'cancel') }}</a><form method="post" action="/admin/stages/{{ stage.id }}/{{ action }}">{{ csrf() }}<button class="btn danger" type="submit">{{ t(r11 ~ action ~ '_confirm') }}</button></form></div>
+</section>
+{% endblock %}

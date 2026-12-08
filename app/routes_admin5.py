@@ -30,6 +30,8 @@ from . import fill as F
 from . import lists as L
 from . import admins as A
 from . import invites5, mailer, ownership, qstore
+from . import hierarchy as H8
+from . import routes_admin8 as A8
 from . import periods as P
 from . import roles as R
 from . import schedules as S
@@ -41,7 +43,6 @@ from .db import (Absence, Campaign, Entry, HolidayPeriod, HolidaySeries, NotifyR
 from .entryviews import EntryFilters, group_by_author, list_entries
 from .export import build_csv, build_xlsx
 from .i18n import LANG_CODES, request_lang
-from .questions import CHART_TYPES, LIST_TYPES, NEW_TYPES, OPTION_TYPES, TYPES, localize, validate_answers
 from .security import CSP
 from .views import to_local
 from .webctx import RouteContext
@@ -52,7 +53,6 @@ STATUS_RANK = {"admin": 0, "active": 1, "invited": 2, "invite_expired": 3, "pend
 PREVIEW_VIEWS = ("desktop", "mobile")
 PREVIEW_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 HEAD = ("/static/r5-common.css", "/static/r5-admin.css")
-settings_holder: dict[str, Any] = {}   # set by register(): settings for module-level view models
 
 
 # --------------------------------------------------------------------------- small helpers
@@ -139,7 +139,7 @@ def next_planned_mail(c: Campaign, today: date, now_local: datetime, t) -> str |
     """Cancel page (mockup 110): the next mail the scheduler would send — the current period's reminder
     (16:00) or the next stage's invitation. None when nothing is planned."""
     cands: list[tuple[datetime, str]] = []
-    sch = C.schedule(c)
+    sch = [sd for sd in C.schedule(c) if sd.stage.archived_at is None]
     for i, sd in enumerate(sch):
         st = sd.stage
         if sd.end is not None and sd.end < today:
@@ -169,7 +169,7 @@ def next_planned_mail(c: Campaign, today: date, now_local: datetime, t) -> str |
 def camp_vm(db: Session, c: Campaign, today: date, t, lang: str, tz=None) -> dict[str, Any]:
     """Campaign header (title, status, dates, counts, current stage; R6: holiday series, public holidays,
     cancellation)."""
-    sch = C.schedule(c)
+    sch = [sd for sd in C.schedule(c) if sd.stage.archived_at is None]
     emails = {r.email for sd in sch for r in sd.stage.respondents}
     counts = respondent_split(db, emails)
     end = C.campaign_end(c)
@@ -249,20 +249,6 @@ def stages_vm(db: Session, c: Campaign, today: date, t, lang: str) -> list[dict]
     return rows
 
 
-def readers_vm(db: Session, c: Campaign, tz) -> list[dict]:
-    rows = C.readers(db, c)
-    accs = {a.email: a for a in db.scalars(select(Account).where(Account.email.in_([r.email for r in rows])))} \
-        if rows else {}
-    out = []
-    for r in rows:
-        a = accs.get(r.email)
-        last = to_local(a.last_login_at, tz) if a is not None and a.last_login_at else None
-        out.append({"email": r.email, "name": (a.name if a is not None else "") or r.email,
-                    "since": to_local(r.granted_at, tz), "last": last,
-                    "role": R.get_role(db, r.email, settings_holder["s"]) if settings_holder else R.READER})
-    return out
-
-
 def stage_choices(c: Campaign, t, lang: str) -> list[tuple[int, str]]:
     return [(sd.stage.id, f"{C.stage_title(sd.stage, lang)} · {per_label(t, sd.stage.periodicity).lower()}")
             for sd in C.schedule(c)]
@@ -288,57 +274,8 @@ def rule_box(t, lang: str, values: dict, start: date, who_word: str) -> dict:
     return {"strong": pl(t, lang, "c5a.n_period", n), "text": t(key, start=fmt(start), end=fmt(end), who=who_word)}
 
 
-def question_rows(db: Session, sid: int, c: Campaign, t, lang: str) -> list[dict]:
-    counts = qstore.answer_counts(db)
-    out = []
-    for q in qstore.ordered(db, sid):
-        link = None
-        if q.indicator_id is not None:
-            others = [o for o in C.indicator_members(db, q) if o.id != q.id]
-            if others:
-                o = others[0]
-                ost = o.stage
-                where = (t("c5a.stage_n_lc", n=ost.position) if ost.campaign_id == c.id
-                         else C.campaign_name(ost.campaign, lang))
-                link = f"{where} · {C.tr(o.labels, lang)}"
-                if len(others) > 1:
-                    link += f" (+{len(others) - 1})"
-        label = C.tr(q.labels, lang)
-        out.append({"q": q, "id": q.id, "key": q.key, "type": q.type, "label": label,
-                    "label_fr": (q.labels or {}).get("fr", ""), "required": bool(q.required),
-                    "hidden": bool(q.hidden), "answers": counts.get(q.key, 0), "link": link,
-                    "chartable": q.type in CHART_TYPES, "roles": list(C.question_roles(q)),
-                    "type_label": type_label(t, q)})
-    return out
-
-
-def type_label(t, q: Question) -> str:
-    if q.type == "scale" and q.min is not None and q.max is not None:
-        return t("viz.scale_type", min=q.min, max=q.max)
-    return t(f"qtype.{q.type}")
-
-
-def copy_sources(db: Session, st: Stage, t, lang: str) -> list[tuple[int, str]]:
-    counts = dict(db.execute(select(Question.stage_id, func.count(Question.id)).group_by(Question.stage_id)).all())
-    out = []
-    for c in C.all_campaigns(db):
-        for sd in C.schedule(c):
-            o = sd.stage
-            n = counts.get(o.id, 0)
-            if o.id == st.id or not n:
-                continue
-            title = C.stage_title(o, lang)
-            if o.campaign_id != st.campaign_id:
-                title = f"{C.campaign_name(c, lang)} · {title}"
-            out.append((o.id, f"{title} ({pl(t, lang, 'c5a.n_question', n)})"))
-    return out
-
-
-# --------------------------------------------------------------------------- registration
-
 def register(app: FastAPI, ctx: RouteContext) -> None:
     settings = ctx.settings
-    settings_holder["s"] = settings
     tz = settings.tz
     MAX = ctx.max_db_id
     require_admin = ctx.require_admin
@@ -466,13 +403,6 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         return st
 
     # =================================================================== campaigns list / new / edit
-    @app.get("/admin/campaigns")
-    def campaigns_list(request: Request, user=Depends(require_admin), db: Session = Depends(get_db)):
-        lang, t = lang_t(request)
-        from . import access
-        allowed = access.managed_project_ids(db, user.email)
-        rows = [r for r in campaigns_vm(db, ctx.today(), t, lang) if r["campaign"].id in allowed]
-        return render(request, "admin5/campaigns.html", {"camps": rows})
 
     def campaign_form_page(request, mode: str, values: dict, errors: dict, c: Campaign | None = None,
                            status: int = 200, db: Session | None = None):
@@ -483,58 +413,86 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "series": H.list_series(db) if db is not None else [],
             "cname": C.campaign_name(c, lang) if c else ""}, status=status)
 
-    @app.get("/admin/campaigns/new")
-    def campaign_new(request: Request, user=Depends(require_admin), db: Session = Depends(get_db)):
-        first_series = H.default_series(db)
-        return campaign_form_page(request, "new", {
-            "name_fr": "", "name_lt": "", "name_en": "", "start_date": "", "public_holidays": H.LT,
-            "holiday_series": str(first_series.id) if first_series else ""}, {}, db=db)
+    def library_page(request: Request, db: Session, c: Campaign, *, status: int = 200,
+                     notice: str | None = None):
+        lang, _t = lang_t(request)
+        rows, totals = A8.library_rows(db, c.id, lang)
+        show = request.query_params.get("show") or "all"
+        if show not in ("all", "categories", "groups"):
+            show = "all"
+        if show != "all":
+            kind = "category" if show == "categories" else "group"
+            rows = [row for row in rows if row["kind"] == kind]
+        return render(request, "admin8/library.html", {
+            "c": c, "cname": C.campaign_name(c, lang), "rows": rows, "totals": totals,
+            "notice": notice, "show": show}, status=status)
 
-    @app.post("/admin/campaigns")
-    def campaign_create(request: Request, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
-                        db: Session = Depends(get_db)):
-        values, errors, data = C.validate_campaign_form(form, None, ctx.today(), db)
-        if errors:
-            return campaign_form_page(request, "new", values, errors, status=422, db=db)
-        c = C.create_campaign(db, data)
-        from . import access
-        from .db import ProjectMember, Student
-        if c.student_id is None:
-            students = select(Student).order_by(Student.id)
-            if not access.is_owner(db, user.email):
-                students = students.where(Student.id.in_(access.visible_student_ids(db, user.email)))
-            student = db.scalars(students).first()
-            if student is None:
-                raise ctx.Denied("student_forbidden")
-            c.student_id = student.id if student else None
-        db.add(ProjectMember(project_id=c.id, email=access.norm(user.email), role="reader",
-                             is_admin=True, read_access=True, added_by=access.norm(user.email)))
-        db.commit()
-        return ctx.redirect(f"/admin/campaigns/{c.id}")
+    def library_form_page(request: Request, db: Session, c: Campaign, kind: str, item=None,
+                          values: dict | None = None, error: str | None = None,
+                          status: int = 200, confirm: bool = False):
+        lang, _t = lang_t(request)
+        categories = [node["category"] for node in H8.library_tree(db, c.id)]
+        usage = A8.item_usage(db, kind, item.id) if item is not None else {
+            "questions": 0, "questionnaires": 0, "groups": 0, "blocked": False}
+        template = "admin8/library_confirm.html" if confirm else "admin8/library_form.html"
+        default_values = A8.library_values(item, kind, lang)
+        if item is None and kind == "group" and categories:
+            default_values.update({"category_id": str(categories[0].id),
+                                   "direction": categories[0].direction,
+                                   "inherit_direction": "1"})
+        return render(request, template, {
+            "c": c, "cname": C.campaign_name(c, lang), "kind": kind, "item": item,
+            "values": values or default_values, "error": error,
+            "error_key": f"r8a.error.{error}" if error else None,
+            "categories": categories, "usage": usage, "editing_lang": lang}, status=status)
 
-    @app.get("/admin/campaigns/{cid}/edit")
+
+
+    @app.get("/admin/projects/{cid}/edit")
     def campaign_edit(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
         if not C.editable(c):
             raise ctx.Denied("forbidden")
+        library = request.query_params.get("library") or ""
+        if library:
+            if library in ("new-category", "new-group"):
+                return library_form_page(request, db, c, library.removeprefix("new-"))
+            kind, sep, raw_id = library.partition(":")
+            item_id = as_id(raw_id, MAX) if sep else None
+            item = A8.library_item(db, c.id, kind, item_id or 0)
+            if item is None:
+                raise ctx.NotFound()
+            return library_form_page(request, db, c, kind, item,
+                                     confirm=request.query_params.get("delete") == "1")
         values = {f"name_{l}": (c.name or {}).get(l, "") or "" for l in ("fr", "lt", "en")}
-        values["start_date"] = c.start_date.isoformat()
+        values["start_date"] = c.start_date.isoformat() if c.start_date else ""
         values["public_holidays"] = c.public_holidays or H.LT
         values["holiday_series"] = str(c.holiday_series_id) if c.holiday_series_id else ""
         return campaign_form_page(request, "edit", values, {}, c, db=db)
 
-    @app.post("/admin/campaigns/{cid}")
+    @app.post("/admin/projects/{cid}")
     def campaign_update(request: Request, cid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
                         db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
         if not C.editable(c):
             raise ctx.Denied("forbidden")
+        r8_action = first(form, "r8_action")
+        if r8_action == "library_create":
+            return library_create(request, cid, user, form, db)
+        if r8_action in ("library_update", "library_move", "library_delete"):
+            kind = first(form, "kind")
+            item_id = as_id(first(form, "item_id"), MAX)
+            if item_id is None:
+                raise ctx.NotFound()
+            handler = {"library_update": library_update, "library_move": library_move,
+                       "library_delete": library_delete}[r8_action]
+            return handler(request, cid, kind, item_id, user, form, db)
         values, errors, data = C.validate_campaign_form(form, c, ctx.today(), db)
         if errors:
             return campaign_form_page(request, "edit", values, errors, c, status=422, db=db)
         C.update_campaign(db, c, data)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{c.id}")
+        return ctx.redirect(f"/admin/projects/{c.id}")
 
     # =================================================================== cancel (R6.5, mockups 108–112)
     def cancel_page(request: Request, db: Session, c: Campaign, values: dict | None = None,
@@ -549,14 +507,14 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "errors": errors or {}, "n_entries": n_entries,
             "next_mail": next_planned_mail(c, today, P.local_now(ctx.now(), tz), t)}, status=status)
 
-    @app.get("/admin/campaigns/{cid}/cancel")
+    @app.get("/admin/projects/{cid}/cancel")
     def campaign_cancel_form(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
         if c.status not in C.CANCELLABLE:
-            return ctx.redirect(f"/admin/campaigns/{c.id}")
+            return ctx.redirect(f"/admin/projects/{c.id}")
         return cancel_page(request, db, c)
 
-    @app.post("/admin/campaigns/{cid}/cancel")
+    @app.post("/admin/projects/{cid}/cancel")
     def campaign_cancel(request: Request, cid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
                         db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
@@ -570,7 +528,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             values = {f"message_{l}": first(form, f"message_{l}") for l in ("fr", "lt", "en")}
             return cancel_page(request, db, c, values, errors, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{c.id}")
+        return ctx.redirect(f"/admin/projects/{c.id}")
 
     # =================================================================== campaign page (overview)
     def campaign_page(request: Request, db: Session, c: Campaign, problems: list | None = None,
@@ -593,11 +551,107 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "stages": stages_vm(db, c, today, t, lang), "problems": probs,
             "final_values": fv, "final_errors": final_errors or {}}, status=status)
 
-    @app.get("/admin/campaigns/{cid}")
+    @app.get("/admin/projects/{cid}")
     def campaign_view(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
-        return campaign_page(request, db, get_campaign(db, cid))
+        c = get_campaign(db, cid)
+        if request.query_params.get("view") == "library":
+            return library_page(request, db, c)
+        return campaign_page(request, db, c)
 
-    @app.post("/admin/campaigns/{cid}/schedule")
+    def library_create(request: Request, cid: int, user=Depends(require_admin),
+                       form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
+        c = get_campaign(db, cid)
+        ensure_editable(c)
+        kind = first(form, "kind")
+        lang, _t = lang_t(request)
+        values = {"label": first(form, "label"), "code": first(form, "code"),
+                  "direction": first(form, "direction"), "category_id": first(form, "category_id"),
+                  "inherit_direction": first(form, "inherit_direction")}
+        try:
+            labels = A8.library_labels(None, lang, values["label"])
+            if kind == "category":
+                H8.create_category(db, c.id, labels=labels, code=values["code"],
+                                   direction=values["direction"])
+            elif kind == "group":
+                parent_id = as_id(values["category_id"], MAX)
+                parent = A8.library_item(db, c.id, "category", parent_id or 0)
+                if parent is None:
+                    raise H8.HierarchyError("category_not_found")
+                H8.create_group(db, parent, labels=labels, code=values["code"],
+                                direction=None if values["inherit_direction"] == "1"
+                                else values["direction"])
+            else:
+                raise H8.HierarchyError("invalid_kind")
+            db.commit()
+        except H8.HierarchyError as exc:
+            db.rollback()
+            return library_form_page(request, db, c, kind if kind in ("category", "group") else "category",
+                                     values=values, error=exc.code, status=422)
+        return ctx.redirect(f"/admin/projects/{c.id}?view=library")
+
+    def library_update(request: Request, cid: int, kind: str, item_id: int,
+                       user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
+                       db: Session = Depends(get_db)):
+        c = get_campaign(db, cid)
+        ensure_editable(c)
+        item = A8.library_item(db, c.id, kind, item_id)
+        if item is None:
+            raise ctx.NotFound()
+        lang, _t = lang_t(request)
+        values = {"label": first(form, "label"), "code": first(form, "code"),
+                  "direction": first(form, "direction"), "category_id": first(form, "category_id")}
+        try:
+            labels = A8.library_labels(item, lang, values["label"])
+            if kind == "category":
+                H8.update_category(db, item, labels=labels, code=values["code"],
+                                   direction=values["direction"])
+            else:
+                parent_id = as_id(values["category_id"], MAX)
+                parent = A8.library_item(db, c.id, "category", parent_id or 0)
+                if parent is None:
+                    raise H8.HierarchyError("category_not_found")
+                H8.update_group(db, item, labels=labels, code=values["code"],
+                                direction=values["direction"], category_id=parent.id)
+            db.commit()
+        except H8.HierarchyError as exc:
+            db.rollback()
+            item = A8.library_item(db, c.id, kind, item_id)
+            return library_form_page(request, db, c, kind, item, values, exc.code, status=422)
+        return ctx.redirect(f"/admin/projects/{c.id}?view=library")
+
+    def library_move(request: Request, cid: int, kind: str, item_id: int,
+                     user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
+                     db: Session = Depends(get_db)):
+        c = get_campaign(db, cid)
+        ensure_editable(c)
+        item = A8.library_item(db, c.id, kind, item_id)
+        if item is None:
+            raise ctx.NotFound()
+        direction = first(form, "direction")
+        if direction not in ("up", "down"):
+            return PlainTextResponse("Bad direction", status_code=400)
+        (H8.move_category if kind == "category" else H8.move_group)(db, item, direction)
+        db.commit()
+        return ctx.redirect(f"/admin/projects/{c.id}?view=library")
+
+    def library_delete(request: Request, cid: int, kind: str, item_id: int,
+                       user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
+                       db: Session = Depends(get_db)):
+        c = get_campaign(db, cid)
+        ensure_editable(c)
+        item = A8.library_item(db, c.id, kind, item_id)
+        if item is None:
+            raise ctx.NotFound()
+        try:
+            (H8.delete_category if kind == "category" else H8.delete_group)(db, item)
+            db.commit()
+        except H8.HierarchyError as exc:
+            db.rollback()
+            item = A8.library_item(db, c.id, kind, item_id)
+            return library_form_page(request, db, c, kind, item, error=exc.code, status=422)
+        return ctx.redirect(f"/admin/projects/{c.id}?view=library")
+
+    @app.post("/admin/projects/{cid}/schedule")
     def campaign_schedule(request: Request, cid: int, user=Depends(require_admin),
                           form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
@@ -606,9 +660,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return campaign_page(request, db, c, problems=probs, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{c.id}")
+        return ctx.redirect(f"/admin/projects/{c.id}")
 
-    @app.post("/admin/campaigns/{cid}/final-thanks")
+    @app.post("/admin/projects/{cid}/final-thanks")
     def campaign_final(request: Request, cid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
                        db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
@@ -619,98 +673,44 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             values = {f"final_{l}": first(form, f"final_{l}") for l in ("fr", "lt", "en")}
             return campaign_page(request, db, c, final_errors=errors, final_values=values, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{c.id}#fin-h")
+        return ctx.redirect(f"/admin/projects/{c.id}#fin-h")
 
     # =================================================================== Remplissage / Dynamique
-    def pick_stage(c: Campaign, raw: str | None) -> C.StageDates | None:
-        sch = C.schedule(c)
+    def pick_stage(db: Session, c: Campaign, raw: str | None) -> C.StageDates | None:
+        sch = C.live_schedule(db, c)
         sid = as_id(raw, MAX)
         sd = next((x for x in sch if x.stage.id == sid), None)
         if sd is None:
             sd = C.current_stage(c, ctx.today()) or (sch[0] if sch else None)
         return sd
 
-    @app.get("/admin/campaigns/{cid}/fill")
+    @app.get("/admin/projects/{cid}/fill")
     def campaign_fill(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
         lang, t = lang_t(request)
         c = get_campaign(db, cid)
-        sd = pick_stage(c, request.query_params.get("stage"))
+        sd = pick_stage(db, c, request.query_params.get("stage"))
         window_start = parse_date(request.query_params.get("window_start"))
         ft = F.fill_grid(db, sd, ctx.today(), tz, "admin", t, lang, settings,
                          window_start=window_start) if sd else None
         return render(request, "admin5/fill.html", {
             "cv": camp_vm(db, c, ctx.today(), t, lang, tz), "view": "fill", "ft": ft,
-            "stage_choices": stage_choices(c, t, lang),
+            "stage_choices": [(sd.stage.id, f"{C.stage_title(sd.stage, lang)} · "
+                               f"{per_label(t, sd.stage.periodicity).lower()}")
+                              for sd in C.live_schedule(db, c)],
             "stage_title": C.stage_title(sd.stage, lang) if sd else ""})
-
-    @app.get("/admin/campaigns/{cid}/charts")
-    def campaign_charts(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
-        lang, t = lang_t(request)
-        c = get_campaign(db, cid)
-        chart_key_map = {
-            "viz.meta_same": "r7c.admin.chart_same",
-            "viz.meta_only": "r7c.admin.chart_only",
-            "viz.meta_qstage_one": "r7c.admin.chart_questionnaire_one",
-            "viz.meta_qstage_other": "r7c.admin.chart_questionnaire_many",
-            "viz.meta_ind_stages_one": "r7c.admin.chart_n_questionnaire_one",
-            "viz.meta_ind_stages_few": "r7c.admin.chart_n_questionnaire_many",
-            "viz.meta_ind_stages_many": "r7c.admin.chart_n_questionnaire_many",
-            "viz.meta_ind_self": "r7c.admin.chart_student_project",
-            "viz.stage_short": "r7c.admin.questionnaire_n",
-        }
-        def chart_t(key, **values):
-            return t(chart_key_map.get(key, key), **values)
-        qp = request.query_params
-        other = as_id(qp.get("campaign"), MAX)
-        if other is not None and other != c.id:
-            get_campaign(db, other)
-            rest = [(k, v) for k, v in qp.multi_items() if k not in ("campaign", "stage", "who")]
-            return ctx.redirect(f"/admin/campaigns/{other}/charts" + (f"?{urlencode(rest)}" if rest else ""))
-        today = ctx.today()
-        filt = CH.chart_filters(db, c, "admin", chart_t, lang)
-        all_ids = [s["id"] for s in filt["stages"]]
-        # validated filters (core): bad stage / who / gran / dates are dropped, never an error page
-        q = CH.parse_chart_query(qp, c, "admin", chart_t, lang)
-        stage_ids = q["stage_ids"] or set(all_ids)
-        who, gran, d_from, d_to = q["who"], q["gran"], q["date_from"], q["date_to"]
-        # R6.4 "Afficher : Enseignants · Parents · Élève" (+ Appliquer); none / invalid → every role
-        roles = {r for r in qp.getlist("roles") if r in R.ANSWER_ROLES} or None
-        if d_from and d_to and d_from > d_to:
-            d_from, d_to = d_to, d_from
-        free_only = bool(filt["stages"]) and all(s["periodicity"] == P.FREE for s in filt["stages"])
-        sch = C.schedule(c)
-        if free_only and sch:
-            # free (journal) stages: default period = the last 7 weeks up to today (mockup 70), shown clamped to
-            # [stage start, stage end or today] like the charts themselves
-            lo, hi = sch[0].start, min(sch[-1].end or today, today)
-            d_from = min(max(d_from or max(lo, P.monday_of(today) - timedelta(weeks=6)), lo), hi)
-            d_to = max(min(d_to or hi, hi), d_from)
-        charts = CH.indicator_charts(db, c, today, tz, chart_t, lang, viewer_role="admin", viewer_email=user.email,
-                                     stage_ids=stage_ids, who=who, gran=gran,
-                                     date_from=d_from, date_to=d_to, roles=roles) if all_ids else []
-        d_from_v, d_to_v = d_from, d_to
-        cv = camp_vm(db, c, today, t, lang, tz)
-        if free_only:
-            note, note_display = t("c5a.note_free"), t("r7c.admin.chart_note_free")
-        elif gran == CH.DAY:
-            note, note_display = t("c5a.note_day"), t("r7c.admin.chart_note_day")
-        elif who is not None:
-            note, note_display = t("c5a.note_one"), t("r7c.admin.chart_note_one")
-        elif any(ch["c"].get("s2") for ch in charts):
-            note, note_display = t("c5a.note_self"), t("r7c.admin.chart_note_self")
-        else:
-            note, note_display = t("c5a.note_default"), t("r7c.admin.chart_note_default")
-        return render(request, "admin5/charts.html", {
-            "cv": cv, "view": "charts", "charts": charts, "filt": filt, "stage_ids": stage_ids, "who": who,
-            "gran": gran, "free_only": free_only, "roles": roles or set(R.ANSWER_ROLES), "answer_roles": R.ANSWER_ROLES, "d_from": d_from_v, "d_to": d_to_v, "note": note, "note_display": note_display,
-            "campaigns": [(x.id, C.campaign_name(x, lang)) for x in C.all_campaigns(db)]})
 
     # =================================================================== stage editor
     def stage_page(request: Request, db: Session, c: Campaign, sd: C.StageDates | None, values: dict,
                    errors: dict, status: int = 200, notice: str | None = None):
+        if sd is not None:
+            # An existing questionnaire is edited in the Round-9/10 editor (routes_q9): a refused POST is shown
+            # there, in the section of the first invalid field, with the entered values kept.
+            from . import routes_q9
+            return routes_q9.stage_form_page(request, db, sd.stage, values=values, errors=errors,
+                                             notice=notice, status=status)
         lang, t = lang_t(request)
         today = ctx.today()
-        form_vm = C.stage_form_vm(db, c, sd, today, settings)
+        form_vm = C.stage_form_vm(db, c, None, today, settings)
         elig = form_vm["respondents"]
         listed = {a.email for a, _r in elig}
         resp = [{"email": a.email, "name": a.name or a.email, "role": role} for a, role in elig]
@@ -723,63 +723,38 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         students = sum(1 for r in resp if r["role"] == R.STUDENT)
         sch = C.schedule(c)
         start = values["start"]
-        if sd is not None:
-            idx = next(i for i, x in enumerate(sch) if x.stage.id == sd.stage.id)
-            editable = form_vm["editable"]
-            state = sd.state(today) if c.status != C.DRAFT else C.UPCOMING
-            pos = sd.stage.position
-        else:
-            idx = len(sch)
-            editable = form_vm["editable"]
-            state = C.UPCOMING
-            pos = len(sch) + 1
-        prev = sch[idx - 1] if idx > 0 else None
-        nxt = sch[idx + 1] if sd is not None and idx + 1 < len(sch) else None
+        prev = sch[-1] if sch else None
         picked_roles = {rmap.get(e, R.TEACHER) for e in values.get("respondents", [])}
         who_word = t("c5a.who_respondent") if R.STUDENT in picked_roles else t("c5a.who_teacher")
-        open_ended = sd is not None and sd.end is None and c.is_legacy
-        rb = rule_box(t, lang, {**values, "open_ended": open_ended}, start, who_word)
+        rb = rule_box(t, lang, {**values, "open_ended": False}, start, who_word)
         end = parse_date(values.get("end_date"))
         ctxd = {
-            "cv": camp_vm(db, c, today, t, lang, tz), "c": c, "sd": sd, "values": values, "errors": errors,
-            "editable": editable, "state": state, "pos": pos, "respondents": resp, "students": students,
-            "admin_emails": A.admin_emails(db, settings),
-            "prev": prev, "next": nxt, "rule_box": rb, "end": end, "open_ended": open_ended,
+            "cv": camp_vm(db, c, today, t, lang, tz), "c": c, "sd": None, "values": values, "errors": errors,
+            "editable": form_vm["editable"], "state": C.UPCOMING, "pos": len(sch) + 1, "respondents": resp,
+            "students": students, "admin_emails": A.admin_emails(db, settings),
+            "prev": prev, "next": None, "rule_box": rb, "end": end, "open_ended": False,
             "notice": notice, "start": start,
             "next_start": (end + timedelta(days=1)) if end else None,
         }
-        selected = set(values.get("respondents", []))
         if values.get("periodicity") == S.CUSTOM:
-            base_rows = new_schedule_rows(db, resp, {r["email"] for r in resp}, today, c.id)
-            if sd is not None:
-                current = {(r["email"], r.get("subject_id")): r
-                           for r in S.schedule_rows(db, sd.stage, settings)}
-                raw_rows = [current.get((r["email"], r.get("subject_id")), r) for r in base_rows]
-            else:
-                raw_rows = base_rows
+            selected = set(values.get("respondents", []))
             ctxd["schedule_rows"] = [dict(schedule_values(row, today),
-                                                  active=(values.get("schedule_bulk") == "all" or
-                                                          (values.get("schedule_bulk") != "none" and
-                                                           (row.get("version") is not None
-                                                            if sd is not None else
-                                                            row["email"] in selected))))
-                                      for row in raw_rows]
+                                          active=(values.get("schedule_bulk") == "all" or
+                                                  (values.get("schedule_bulk") != "none" and
+                                                   row["email"] in selected)))
+                                     for row in new_schedule_rows(db, resp, {r["email"] for r in resp}, today, c.id)]
         else:
             ctxd["schedule_rows"] = []
-        if sd is not None:
-            st = sd.stage
-            qrows = question_rows(db, st.id, c, t, lang)
-            n_periods = len(C.stage_periods(sd)) if sd.end else None
-            ctxd.update({
-                "stage_title": C.stage_title(st, lang), "questions": qrows,
-                "copy_from": copy_sources(db, st, t, lang),
-                "meta_len": stage_length(t, lang, sd.start, sd.end, st.periodicity, n_periods),
-                "n_resp": pl(t, lang, "c5a.n_resp", len(st.respondents)),
-                "n_q": pl(t, lang, "c5a.n_question", sum(1 for q in qrows if not q["hidden"])),
-                "dates": f"{fmt(sd.start)} → {fmt(sd.end)}" if sd.end else
-                t("c5a.since", date=fmt(sd.start)) + " · " + t("c5a.no_end"),
-            })
         return render(request, "admin5/stage.html", ctxd, status=status)
+
+    def stage_library_page(request: Request, db: Session, st: Stage, status: int = 200,
+                           error: str | None = None):
+        lang, _t = lang_t(request)
+        return render(request, "admin8/library_select.html", {
+            "st": st, "c": st.campaign, "cname": C.campaign_name(st.campaign, lang),
+            "stage_title": C.stage_title(st, lang),
+            "library": A8.selection_tree(db, st, lang), "error": error,
+            "error_key": f"r8a.error.{error}" if error else None}, status=status)
 
     def handle_bulk(db: Session, form: dict, c: Campaign, sd: C.StageDates | None) -> dict | None:
         bulk = first(form, "bulk")
@@ -794,14 +769,14 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         values["schedule_bulk"] = bulk
         return values
 
-    @app.get("/admin/campaigns/{cid}/stages/new")
+    @app.get("/admin/projects/{cid}/stages/new")
     def stage_new(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
         if c.status in (C.FINISHED, C.CANCELLED):
             raise ctx.Denied("forbidden")
-        return stage_page(request, db, c, None, C.new_stage_values(c), {})
+        return stage_page(request, db, c, None, C.new_stage_values(c, ctx.today()), {})
 
-    @app.post("/admin/campaigns/{cid}/stages")
+    @app.post("/admin/projects/{cid}/stages")
     def stage_create(request: Request, cid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
                      db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
@@ -841,17 +816,89 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         db.commit()
         return ctx.redirect(f"/admin/stages/{st.id}")
 
-    @app.get("/admin/stages/{sid}")
-    def stage_view(request: Request, sid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
+    def stage_library_add(request: Request, sid: int, user=Depends(require_admin),
+                          form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         st = get_stage(db, sid)
-        sd = C.stage_dates(st)
-        return stage_page(request, db, st.campaign, sd, C.stage_values(sd), {})
+        ensure_editable(st.campaign)
+        try:
+            for raw in form.get("category_id", []):
+                category_id = as_id(raw, MAX)
+                category = A8.library_item(db, st.campaign_id, "category", category_id or 0)
+                if category is None:
+                    raise H8.HierarchyError("category_not_found")
+                H8.select_category(db, st, category)
+            for raw in form.get("group_id", []):
+                group_id = as_id(raw, MAX)
+                group = A8.library_item(db, st.campaign_id, "group", group_id or 0)
+                if group is None:
+                    raise H8.HierarchyError("group_not_found")
+                H8.select_group(db, st, group)
+            db.commit()
+        except H8.HierarchyError as exc:
+            db.rollback()
+            return stage_library_page(request, db, st, status=422, error=exc.code)
+        return ctx.redirect(f"/admin/stages/{st.id}#questions")
+
+    def stage_display(request: Request, sid: int, user=Depends(require_admin),
+                      form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
+        st = get_stage(db, sid)
+        ensure_editable(st.campaign)
+        H8.set_display(db, st, show_categories=first(form, "show_categories") == "1",
+                       show_groups=first(form, "show_groups") == "1")
+        db.commit()
+        return ctx.redirect(f"/admin/stages/{st.id}#questions")
+
+    def stage_library_move(request: Request, sid: int, kind: str, item_id: int,
+                           user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
+                           db: Session = Depends(get_db)):
+        st = get_stage(db, sid)
+        ensure_editable(st.campaign)
+        item = A8.library_item(db, st.campaign_id, kind, item_id)
+        if item is None:
+            raise ctx.NotFound()
+        direction = first(form, "direction")
+        if direction not in ("up", "down"):
+            return PlainTextResponse("Bad direction", status_code=400)
+        mover = H8.move_stage_category if kind == "category" else H8.move_stage_group
+        mover(db, st.id, item.id, direction)
+        db.commit()
+        return ctx.redirect(f"/admin/stages/{st.id}#questions")
+
+    def stage_library_remove(request: Request, sid: int, kind: str, item_id: int,
+                             user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
+                             db: Session = Depends(get_db)):
+        st = get_stage(db, sid)
+        ensure_editable(st.campaign)
+        item = A8.library_item(db, st.campaign_id, kind, item_id)
+        if item is None:
+            raise ctx.NotFound()
+        try:
+            (H8.deselect_category if kind == "category" else H8.deselect_group)(db, st, item)
+            db.commit()
+        except H8.HierarchyError as exc:
+            db.rollback()
+            sd = C.stage_dates(st)
+            return stage_page(request, db, st.campaign, sd, C.stage_values(sd), {},
+                              status=422, notice=f"r8a.error.{exc.code}")
+        return ctx.redirect(f"/admin/stages/{st.id}#questions")
 
     @app.post("/admin/stages/{sid}")
     def stage_update(request: Request, sid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
                      db: Session = Depends(get_db)):
         st = get_stage(db, sid)
         ensure_editable(st.campaign)
+        r8_action = first(form, "r8_action")
+        if r8_action == "library_add":
+            return stage_library_add(request, sid, user, form, db)
+        if r8_action == "display":
+            return stage_display(request, sid, user, form, db)
+        if r8_action in ("library_move", "library_remove"):
+            kind = first(form, "kind")
+            item_id = as_id(first(form, "item_id"), MAX)
+            if item_id is None:
+                raise ctx.NotFound()
+            handler = stage_library_move if r8_action == "library_move" else stage_library_remove
+            return handler(request, sid, kind, item_id, user, form, db)
         sd = C.stage_dates(st)
         if first(form, "periodicity") == S.CUSTOM or st.periodicity == S.CUSTOM:
             custom_respondents(form)
@@ -886,7 +933,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                     return stage_page(request, db, st.campaign, sd, values,
                                       {"schedule": next(iter(schedule_errors.values()))}, status=422)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{st.campaign_id}")
+        return ctx.redirect(f"/admin/projects/{st.campaign_id}")
 
     @app.post("/admin/stages/{sid}/schedule")
     def stage_schedule(request: Request, sid: int, user=Depends(require_admin),
@@ -924,174 +971,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             sd = C.stage_dates(st)
             return stage_page(request, db, c, sd, C.stage_values(sd), {}, status=422, notice=err)
         db.commit()
-        return ctx.redirect(f"/admin/campaigns/{c.id}")
-
-    @app.post("/admin/stages/{sid}/move")
-    def stage_move(request: Request, sid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
-                   db: Session = Depends(get_db)):
-        st = get_stage(db, sid)
-        ensure_editable(st.campaign)
-        direction = first(form, "direction")
-        if direction not in ("up", "down"):
-            return PlainTextResponse("Bad direction", status_code=400)
-        if not C.move_stage(db, st, direction, ctx.today()):
-            raise ctx.Denied("forbidden")
-        db.commit()
-        return ctx.redirect(f"/admin/campaigns/{st.campaign_id}")
-
-    @app.post("/admin/stages/{sid}/copy-questions")
-    def stage_copy(request: Request, sid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
-                   db: Session = Depends(get_db)):
-        st = get_stage(db, sid)
-        ensure_editable(st.campaign)
-        src_id = as_id(first(form, "from_stage"), MAX)
-        src = db.get(Stage, src_id) if src_id else None
-        if src is None or src.id == st.id:
-            raise ctx.NotFound()
-        C.copy_questions(db, src, st)
-        db.commit()
-        return ctx.redirect(f"/admin/stages/{st.id}#s-q")
-
-    # =================================================================== questions of a stage
-    def qtypes_page(request: Request, db: Session, st: Stage, error: str | None = None, status: int = 200):
-        lang, t = lang_t(request)
-        has_date = C.has_date_question(db, st.id)
-        types = [{"k": k, "name": t(f"qtype.{k}"), "desc": t(f"qtype_desc.{k}"), "new": k in NEW_TYPES,
-                  "disabled": k == "date" and has_date} for k in TYPES]
-        return render(request, "admin5/qtypes.html", {
-            "st": st, "c": st.campaign, "types": types, "error": error,
-            "cname": C.campaign_name(st.campaign, lang), "stage_title": C.stage_title(st, lang)},
-            status=status)
-
-    def qform_page(request: Request, db: Session, st: Stage, mode: str, qtype: str, values: dict, options: list,
-                   errors: dict, q: Question | None = None, status: int = 200):
-        lang, t = lang_t(request)
-        list_items = []
-        if qtype in LIST_TYPES:
-            list_items = [L.label(i, lang) for i in L.items(db, qtype, include_hidden=False)]
-        if mode == "new" and "roles" not in values:
-            values = {**values, "roles": C.default_roles(db, st)}
-        shape_editable = q is None or qstore.shape_editable(db, q)
-        if qtype in CHART_TYPES:
-            if q is not None:
-                indicator_groups = C.indicator_candidates(db, q, lang)
-            else:
-                try:
-                    min_value, max_value = int(values.get("min", "")), int(values.get("max", ""))
-                except (TypeError, ValueError):
-                    min_value = max_value = None
-                indicator_groups = C.indicator_candidates_for(
-                    db, st, qtype, lang, min_value=min_value, max_value=max_value)
-        else:
-            indicator_groups = []
-        linked_question = None
-        if q is not None and q.indicator_id is not None:
-            linked_question = next((other for other in C.indicator_members(db, q) if other.id != q.id), None)
-        return render(request, "admin5/qform.html", {
-            "stage_roles": C.stage_respondent_roles(db, st), "answer_roles": R.ANSWER_ROLES,
-            "st": st, "c": st.campaign, "mode": mode, "qtype": qtype, "values": values, "options": options,
-            "errors": errors, "q": q, "question_id": q.id if q else None, "list_items": list_items,
-            "action": f"/admin/questions/{q.id}" if q else f"/admin/stages/{st.id}/questions",
-            "cname": C.campaign_name(st.campaign, lang), "indicator_groups": indicator_groups,
-            "linked_question": linked_question, "shape_editable": shape_editable}, status=status)
-
-    @app.get("/admin/stages/{sid}/questions/new")
-    def question_new(request: Request, sid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
-        st = get_stage(db, sid)
-        ensure_editable(st.campaign)
-        qtype = qstore.valid_type(request.query_params.get("type"))
-        if qtype is None:
-            return qtypes_page(request, db, st)
-        err = C.can_add_type(db, st.id, qtype)
-        if err:
-            return qtypes_page(request, db, st, error=err, status=422)
-        options = qstore.blank_option_rows(3) if qtype in OPTION_TYPES else []
-        return qform_page(request, db, st, "new", qtype, qstore.empty_values(qtype), options, {})
-
-    @app.post("/admin/stages/{sid}/questions")
-    def question_create(request: Request, sid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
-                        db: Session = Depends(get_db)):
-        st = get_stage(db, sid)
-        ensure_editable(st.campaign)
-        qtype = qstore.valid_type(first(form, "type"))
-        if qtype is None:
-            return qtypes_page(request, db, st, error="error.invalid", status=422)
-        err = C.can_add_type(db, st.id, qtype)
-        if err:
-            return qtypes_page(request, db, st, error=err, status=422)
-        taken = set(db.scalars(select(Question.key)).all())
-        values, options, errors, data = qstore.parse_question_form(form, qtype, None, taken)
-        target_raw = first(form, "indicator_id")
-        target_id = as_id(target_raw, MAX) if target_raw else None
-        unlink = first(form, "unlink") == "1"
-        values["indicator_id"] = target_raw
-        probe = Question(type=qtype, stage_id=st.id, stage=st, min=data.get("min"), max=data.get("max"),
-                         options=data.get("options"), labels=data.get("labels") or {}, key=data.get("key") or "",
-                         position=0, required=False, hidden=False)
-        if not errors:
-            errors.update(C.validate_indicator_save(db, probe, data, target_id, unlink=unlink))
-        if errors:
-            if qtype in OPTION_TYPES:
-                options = options + qstore.blank_option_rows(max(0, 3 - len(options)))
-            return qform_page(request, db, st, "new", qtype, values, options, errors, status=422)
-        q = C.create_question(db, st, qtype, data)
-        if target_id is not None and not unlink:
-            target = db.get(Question, target_id)
-            if target is None or C.link_indicator(db, q, target):
-                db.rollback()
-                errors["indicator_id"] = "invalid"
-                return qform_page(request, db, st, "new", qtype, values, options, errors, status=422)
-        db.commit()
-        return ctx.redirect(f"/admin/stages/{st.id}#s-q")
-
-    @app.get("/admin/questions/{qid}/edit")
-    def question_edit(request: Request, qid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
-        q = get_question(db, qid)
-        ensure_editable(q.stage.campaign)
-        options = qstore.option_rows(q.options) + qstore.blank_option_rows(2) if q.type in OPTION_TYPES else []
-        return qform_page(request, db, q.stage, "edit", q.type, qstore.question_values(q), options, {}, q)
-
-    @app.post("/admin/questions/{qid}")
-    def question_update(request: Request, qid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
-                        db: Session = Depends(get_db)):
-        q = get_question(db, qid)
-        ensure_editable(q.stage.campaign)
-        editable = qstore.shape_editable(db, q)
-        values, options, errors, data = qstore.parse_question_form(form, q.type, q, set(),
-                                                                   shape_editable=editable)
-        target_raw = first(form, "indicator_id")
-        target_id = as_id(target_raw, MAX) if target_raw else None
-        unlink = first(form, "unlink") == "1"
-        values["indicator_id"] = target_raw
-        if not errors:
-            errors.update(C.validate_indicator_save(db, q, data, target_id, unlink=unlink))
-        if errors:
-            if q.type in OPTION_TYPES:
-                options = options + qstore.blank_option_rows(2)
-            return qform_page(request, db, q.stage, "edit", q.type, values, options, errors, q, status=422)
-        qstore.apply(q, data)
-        if unlink:
-            C.unlink_indicator(db, q)
-        elif target_id is not None:
-            target = db.get(Question, target_id)
-            if target is None or C.link_indicator(db, q, target):
-                db.rollback()
-                errors["indicator_id"] = "invalid"
-                return qform_page(request, db, q.stage, "edit", q.type, values, options, errors, q, status=422)
-        db.commit()
-        return ctx.redirect(f"/admin/stages/{q.stage_id}#s-q")
-
-    @app.post("/admin/questions/{qid}/move")
-    def question_move(request: Request, qid: int, user=Depends(require_admin), form: dict = Depends(ctx.csrf_form),
-                      db: Session = Depends(get_db)):
-        q = get_question(db, qid)
-        ensure_editable(q.stage.campaign)
-        direction = first(form, "direction")
-        if direction not in ("up", "down"):
-            return PlainTextResponse("Bad direction", status_code=400)
-        qstore.move(db, q, direction)
-        db.commit()
-        return ctx.redirect(f"/admin/stages/{q.stage_id}#s-q")
+        return ctx.redirect(f"/admin/projects/{c.id}")
 
     @app.post("/admin/questions/{qid}/visibility")
     def question_visibility(request: Request, qid: int, user=Depends(require_admin),
@@ -1100,29 +980,23 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         ensure_editable(q.stage.campaign)
         q.hidden = not q.hidden
         db.commit()
-        return ctx.redirect(f"/admin/stages/{q.stage_id}#s-q")
+        return ctx.redirect(f"/admin/stages/{q.stage_id}#questions")
 
-    # ---- Aperçu of a stage (existing preview frame mechanism)
-    def stage_preview_frame(request: Request, db: Session, st: Stage, values: dict, errors: dict,
-                            status: int = 200, valid: bool = False):
-        lang, t = lang_t(request)
-        raw = F.form_questions(db, st.id)
-        today = ctx.today()
-        bounds = {}
-        for q in raw:
-            if q["type"] == "date":
-                n = q.get("max_days_back")
-                n = 14 if n is None else n
-                bounds[q["id"]] = {"min": today - timedelta(days=n), "max": today, "n": n}
-        instruction = [p.strip() for p in C.tr(st.instruction, lang).split("\n\n") if p.strip()]
-        resp = render(request, "admin5/preview_frame.html", {
-            "preview_frame": True, "preview_valid": valid, "action": f"/admin/stages/{st.id}/preview/frame",
-            "questions": localize(raw, lang), "values": values, "errors": errors, "date_bounds": bounds,
-            "is_free": st.periodicity == P.FREE, "title": C.tr(st.name, lang), "instruction": instruction,
-            "subject_prefilled": False, "project_name": C.campaign_name(st.campaign, lang),
-            "student": db.get(__import__("app.db", fromlist=["Student"]).Student, st.campaign.student_id)
-            if st.campaign.student_id else None,
-        }, status=status)
+    # ---- Preview uses the respondent's actual model and template in read-only mode.
+    def stage_preview_frame(request: Request, db: Session, st: Stage, user):
+        from . import routes_user9 as U9
+        roles = U9.preview_roles(db, st)
+        requested_role = request.query_params.get("role")
+        role = requested_role if requested_role in roles else (roles[0] if roles else R.TEACHER)
+        section_value = as_id(request.query_params.get("section"), 10_000)
+        section = section_value - 1 if section_value else 0
+        part = (as_id(request.query_params.get("part"), 1_000) or 1) - 1
+        model = U9._form_model(request, db, user, st, role, section_index=section,
+                               part_index=part, mode="preview")
+        if role == R.PARENT and len(model["sections"]) > 1 and request.query_params.get("section") is None:
+            model["show_parent_overview"] = True
+        model["preview_frame"] = True
+        resp = U9._render(request, "user9/fill.html", model)
         # Only this page may be framed, and only by our own pages (the preview screen).
         resp.headers["X-Frame-Options"] = "SAMEORIGIN"
         resp.headers["Content-Security-Policy"] = PREVIEW_CSP
@@ -1143,17 +1017,34 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     def stage_preview_frame_get(request: Request, sid: int, user=Depends(require_admin),
                                 db: Session = Depends(get_db)):
         st = get_stage(db, sid)
-        return stage_preview_frame(request, db, st, F.new_form_values(db, st.id, user.email, "teacher",
-                                                                        ctx.today()), {})
+        return stage_preview_frame(request, db, st, user)
 
     @app.post("/admin/stages/{sid}/preview/frame")
     def stage_preview_frame_post(request: Request, sid: int, user=Depends(require_admin),
                                  form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         st = get_stage(db, sid)
-        form.pop("anonymous", None)
-        _answers, errors = validate_answers(F.form_questions(db, st.id), form, today=ctx.today())
-        values = {k: (v if len(v) > 1 else v[0]) for k, v in form.items() if v and all(isinstance(x, str) for x in v)}
-        return stage_preview_frame(request, db, st, values, errors, status=422 if errors else 200, valid=not errors)
+        # Preview is view-only: nothing is stored, but Continue / Previous part / Next part still move
+        # through the questionnaire exactly like the respondent's buttons do.
+        from . import routes_user9 as U9
+        roles = U9.preview_roles(db, st)
+        role = form.get("role", [""])[0] or request.query_params.get("role") or ""
+        role = role if role in roles else (roles[0] if roles else R.TEACHER)
+        action = (form.get("action") or [""])[0]
+        section = (as_id((form.get("section") or [""])[0], 10_000) or 1) - 1
+        part = (as_id((form.get("part") or [""])[0], 1_000) or 1) - 1
+        model = U9._form_model(request, db, user, st, role, section_index=section, part_index=part,
+                               mode="preview")
+        sections = model["sections"]
+        section = min(max(section, 0), max(len(sections) - 1, 0))
+        parts = len(sections[section]["parts"]) if sections else 1
+        if action == "back" and part > 0:
+            section, part = section, part - 1
+        elif action == "continue" and part + 1 < parts:
+            part += 1
+        elif action == "continue" and section + 1 < len(sections):
+            section, part = section + 1, 0
+        target = f"/admin/stages/{sid}/preview/frame?role={role}&section={section + 1}"
+        return ctx.redirect(target + (f"&part={part + 1}" if part else ""))
 
     # ---- round-2 questionnaire URLs → the Journal de suivi stage editor (assumption 20)
     @app.get("/admin/questions")
@@ -1759,7 +1650,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                     raise ctx.NotFound()
                 from . import access
                 access.require_manage(db, pid, user.email)
-                return ctx.redirect(f"/admin/campaigns/{pid}/absences")
+                return ctx.redirect(f"/admin/projects/{pid}/absences")
             return ctx.redirect("/admin/students")
         return absences_page(request, db)
 
@@ -1926,7 +1817,6 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         L.set_hidden(db, it, not it.hidden)
         db.commit()
         return ctx.redirect(f"/admin/settings#{kind}-h")
-
 
 def _first_field(line: str) -> str:
     return re.split(r"[;,\t]", line.strip(), maxsplit=1)[0].strip()

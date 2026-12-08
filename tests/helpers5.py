@@ -53,6 +53,7 @@ def campaign(db, name, start, stages, status="running", final_thanks=None):
                    end_date=s.get("end"), periodicity=s.get("per", "weekly"),
                    school_days_only=s.get("school", True), reminders_on=s.get("reminders", True),
                    late_days=s.get("late_days", 3), max_reminders=s.get("max_reminders", 2),
+                   due_weekday=s.get("due", 4),
                    instruction={"fr": s.get("instruction", "Remplissez chaque semaine.\nMerci."),
                                 "lt": "Pildykite kas savaitę.", "en": ""},
                    thanks={"fr": s.get("thanks", ""), "lt": "", "en": ""})
@@ -91,3 +92,22 @@ def entry(db, email, stage, period_key, answers, created=datetime(2026, 12, 2, 1
 
 def sd(stage):
     return C.stage_dates(stage)
+
+
+def copy_all_questions(db, src, dst, *, link_to_originals: bool = False) -> int:
+    """Copy every question of ``src`` into ``dst`` through the live "Reuse questions" path (app.reuse10, the
+    engine behind POST /admin/stages/{sid}/reuse). Returns the number of copies."""
+    from app import qstore, reuse10
+    record = reuse10.execute(db, dst, qstore.ordered(db, src.id), "fr", link_to_originals=link_to_originals)
+    return len(record["copies"])
+
+
+def link_questions(db, q, target) -> str | None:
+    """Link ``q`` with ``target`` through the live link model (app.links.link, as the question editor does).
+    Returns None, or the refusal code (other_project, same_questionnaire, other_type, ...)."""
+    from app import links
+    try:
+        links.link(db, q, [target])
+    except links.LinkError as exc:
+        return exc.code
+    return None

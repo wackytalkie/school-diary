@@ -142,22 +142,6 @@ def entry_author_role(db: Session, entry: Entry, settings, cache: dict | None = 
     return role
 
 
-def accounts_with_role(db: Session, role: str, settings, include_blocked: bool = False) -> list[Account]:
-    """Accounts (not admins) whose role is ``role``, ordered by name/e-mail."""
-    rmap = roles_map(db)
-    admins = A.admin_emails(db, settings)
-    out = []
-    for acc in db.scalars(select(Account).order_by(Account.email)).all():
-        if norm(acc.email) in admins:
-            continue
-        if acc.blocked and not include_blocked:
-            continue
-        if rmap.get(norm(acc.email), TEACHER) == role:
-            out.append(acc)
-    out.sort(key=lambda a: ((a.name or a.email).lower(), a.email))
-    return out
-
-
 def eligible_respondents(db: Session, settings, project_id: int | None = None) -> list[tuple[Account, str]]:
     """(account, role) for the stage editor's Répondants list: teachers, the student and parents, not blocked, no
     admin, no readers (mockup 27: "Les lecteurs et les comptes bloqués n'apparaissent pas ici"). Administrators
@@ -231,16 +215,6 @@ def set_prefs(db: Session, email: str, default_subject_id: int | None, anonymous
     return row
 
 
-def get_subjects(db: Session, email: str, include_hidden: bool = True, project_id: int | None = None):
-    from .schedules import teacher_subjects
-    return teacher_subjects(db, email, include_hidden, project_id=project_id)
-
-
-def set_subjects(db: Session, email: str, subject_ids, *, admin: bool, project_id: int | None = None):
-    from .schedules import set_teacher_subjects
-    return set_teacher_subjects(db, email, subject_ids, admin=admin, project_id=project_id)
-
-
 # --------------------------------------------------------------------------- access
 
 def is_respondent(db: Session, stage_id: int, email: str) -> bool:
@@ -268,60 +242,6 @@ def read_campaign_ids(db: Session, email: str) -> set[int]:
     if not ids:
         return set()
     return set(db.scalars(select(Campaign.id).where(Campaign.id.in_(ids), Campaign.status != "draft")).all())
-
-
-def visible_campaign_ids(db: Session, email: str, role: str) -> set[int]:
-    """Campaigns a user may open (admin: all; reader: granted and not draft; respondents (teacher, student,
-    parent): where they answer a stage, campaign not draft — a parent's reader tabs: :func:`read_campaign_ids`)."""
-    from . import access
-    if access.is_owner(db, email):
-        return access.visible_project_ids(db, email)
-    ids = access.visible_project_ids(db, email)
-    if role == READER:
-        ids |= reader_campaign_ids(db, email)
-    else:
-        sids = respondent_stage_ids(db, email)
-        legacy = set(db.scalars(select(Stage.campaign_id).where(Stage.id.in_(sids))).all()) if sids else set()
-        ids |= {cid for cid in legacy if access.is_unmigrated_legacy(db, cid)}
-    if not ids:
-        return set()
-    return set(db.scalars(select(Campaign.id).where(Campaign.id.in_(ids), Campaign.status != "draft")).all())
-
-
-def can_read_campaign(db: Session, campaign_id: int, email: str, role: str) -> bool:
-    """Read-only campaign pages (calendar, fill table, charts, entries): admin, granted readers and granted
-    parents (R6.3)."""
-    from . import access
-    if access.is_owner(db, email) or not access.is_unmigrated_legacy(db, campaign_id):
-        return access.can_read_project(db, campaign_id, email)
-    if role in READ_ROLES:
-        return campaign_id in read_campaign_ids(db, email)
-    return False
-
-
-def can_view_entry(db: Session, entry: Entry, viewer_email: str, viewer_role: str, viewer_user_id: int | None) -> bool:
-    """Admin: every entry. Teacher/student: own entries. Reader: entries of granted campaigns. Parent: own entries
-    and entries of granted campaigns (reader rules)."""
-    from . import access
-    if entry.stage_id is not None:
-        stage = db.get(Stage, entry.stage_id)
-        if stage is not None:
-            if can_read_campaign(db, stage.campaign_id, viewer_email, viewer_role):
-                return True
-            if access.is_unmigrated_legacy(db, stage.campaign_id):
-                return bool(viewer_role in RESPONDENT_ROLES and viewer_user_id == entry.user_id)
-            member = access.membership(db, stage.campaign_id, viewer_email)
-            return bool(member and member.role in RESPONDENT_ROLES and viewer_user_id == entry.user_id)
-    if viewer_role == ADMIN:
-        return access.is_owner(db, viewer_email)
-    if viewer_user_id is not None and entry.user_id == viewer_user_id and viewer_role in RESPONDENT_ROLES:
-        return True
-    if viewer_role in READ_ROLES:
-        if entry.stage_id is None:
-            return False
-        stage = db.get(Stage, entry.stage_id)
-        return stage is not None and stage.campaign_id in read_campaign_ids(db, viewer_email)
-    return False
 
 
 def author_role(db: Session, entry: Entry, settings, cache: dict | None = None) -> str:

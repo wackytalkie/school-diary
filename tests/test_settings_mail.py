@@ -373,7 +373,8 @@ def test_build_message_unit(app, db, settings):
     m = build_message(e, e.user, load_all(db), "en", t, settings, to="x@mail.demo.edu")
     assert "15.01.2026 00:30" in m["Subject"] and "Alice" in m["Subject"]
     body = text_part(m)
-    assert "Overall mood: 2" in body and "Was there an incident?: Yes" in body and "old_q: legacy" in body
+    assert "Overall mood: 2" in body and "Was there an incident?: Yes" in body
+    assert "Archived question: legacy" in body and "old_q" not in body
     assert m["To"] == "x@mail.demo.edu" and m["Message-ID"].endswith("@example.org>")
 
 
@@ -404,7 +405,7 @@ def test_privacy_and_login_mention_email_notifications(client, lang, word):
 
 def test_admin_nav_links(admin):
     page = admin.get("/admin").text
-    for href in ('href="/admin"', 'href="/admin/teachers"', 'href="/admin/campaigns"', 'href="/admin/settings"'):
+    for href in ('href="/admin"', 'href="/admin/teachers"', 'href="/admin/projects"', 'href="/admin/settings"'):
         assert href in page
     assert page.count('href="/admin/teachers"') == 1
     assert 'href="/admin/questions"' not in page   # round 5: Questionnaire tab removed (R5.6)

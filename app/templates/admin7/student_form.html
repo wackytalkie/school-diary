@@ -2,7 +2,7 @@
 {% set title = student.name if student else t('r7c.admin.student_new') %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}{% include "admin7/_owner_banner.html" %}
-<nav class="crumbs"><a href="/admin/students">{{ t(r7key('admin.students.title')) }}</a><span>/</span><span>{{ title }}</span></nav>
+<nav class="crumbs"><a href="/admin/students">{{ t(r7key('admin.students.title')) }}</a><span>›</span><span>{{ title }}</span></nav>
 <div class="page-head stacked"><h1>{{ title }}</h1></div>
 {% if errors %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p>{{ t('qform.has_errors') }}</p></div>{% endif %}
 <form id="student-form" method="post" action="{{ '/admin/students/' ~ student.id if student else '/admin/students/new' }}" class="card settings-section student-form" novalidate>
@@ -15,7 +15,7 @@
   <p class="hint">{{ t('r7e.admin.student_hint') }}</p>
 </form>
 {% if student %}<section class="card settings-section student-projects"><header class="section-head"><h2>{{ t('r7c.admin.student_projects') }}</h2></header>
-  <ul class="project-link-list">{% for row in projects %}<li><a href="/admin/campaigns/{{ row.project.id }}">{{ row.project.name.get(lang) or row.project.name.get('fr') }}</a><span aria-hidden="true"> · </span><span class="muted tnum">{{ row.dates }}</span></li>{% else %}<li class="muted">{{ t('r7c.admin.student_no_projects') }}</li>{% endfor %}</ul>
+  <ul class="project-link-list">{% for row in projects %}<li><a href="/admin/projects/{{ row.project.id }}">{{ row.project.name.get(lang) or row.project.name.get('fr') }}</a><span aria-hidden="true"> · </span><span class="muted tnum">{{ row.dates }}</span></li>{% else %}<li class="muted">{{ t('r7c.admin.student_no_projects') }}</li>{% endfor %}</ul>
 </section><p class="hint student-absence-note">{{ t('r7e.admin.student_absence_note') }}</p>{% endif %}
 <div class="form-actions"><button class="btn primary" type="submit" form="student-form">{{ ic.icon('check') }}{{ t('r7e.admin.student_create') if not student else t('form.save') }}</button><a class="btn secondary" href="/admin/students">{{ t('form.cancel') }}</a></div>
 {% endblock %}

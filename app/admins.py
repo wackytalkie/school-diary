@@ -71,6 +71,13 @@ def is_added_admin(db: Session, email: str | None, settings) -> bool:
     return row is not None and row.added_by is not None
 
 
+def is_legacy_global_admin(db: Session, email: str | None) -> bool:
+    """Owner-added administrator of the pre-project (R6) model: an ``Administrator`` row with ``added_by``.
+    Project admins (``ProjectMember.is_admin``) are not global administrators."""
+    row = _row(db, norm(email))
+    return row is not None and row.added_by is not None
+
+
 def is_admin(db: Session, email: str | None, settings) -> bool:
     """Database owner or administrator of at least one project."""
     return is_owner(email, settings, db) or is_added_admin(db, email, settings)
@@ -117,12 +124,6 @@ def info(db: Session, email: str, settings) -> AdminInfo | None:
     row = _row(db, e)
     return AdminInfo(e, is_owner(e, settings, db), row.added_by if row else None, row.added_at if row else None,
                      bool(row and row.also_parent))
-
-
-def list_admins(db: Session, settings) -> list[AdminInfo]:
-    """Owners first, then added administrators by e-mail."""
-    return sorted((info(db, e, settings) for e in admin_emails(db, settings)),
-                  key=lambda a: (not a.owner, a.email))
 
 
 # --------------------------------------------------------------------------- mutations (owner only)

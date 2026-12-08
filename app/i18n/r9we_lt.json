@@ -1,0 +1,5 @@
+{
+  "wk.mail.week_range": "Savaitė nuo {start} iki {end}",
+  "wk.mail.digest_filled_late": "Užpildyta pavėluotai · {date}",
+  "wk.mail.digest_sub_late": " · iš jų pavėluotai: {n}"
+}

@@ -164,7 +164,7 @@ def test_custom_reminders_aggregate_and_stop_at_max(db, app):
     assert db.scalar(select(SentMail).where(SentMail.email == "teacher@school.demo.edu", SentMail.kind == "reminder"))
 
 
-def test_indicator_candidates_include_incompatible_reasons_and_save_validation(db):
+def test_link_compatibility_reasons(db):
     c, (a, b) = campaign(db, "Indicateurs", date(2026, 12, 1), [
         {"start": date(2026, 12, 1), "end": date(2026, 12, 7), "questions": [
             {"key": "scale5", "min": 1, "max": 5},
@@ -174,14 +174,11 @@ def test_indicator_candidates_include_incompatible_reasons_and_save_validation(d
             {"key": "choice_ac", "type": "choice", "options": opts("a", "c")}]},
     ])
     qs = {q.key: q for q in db.scalars(select(Question)).all()}
-    groups = C.indicator_candidates(db, qs["scale5"], "fr")
-    item = next(i for g in groups for i in g["items"] if i["question"].key == "scale10")
-    assert not item["compatible"] and item["reason_code"] == "other_scale"
-    groups = C.indicator_candidates(db, qs["choice_ab"], "fr")
-    item = next(i for g in groups for i in g["items"] if i["question"].key == "choice_ac")
-    assert item["reason_code"] == "other_options"
-    assert C.validate_indicator_save(db, qs["scale5"], {"min": 1, "max": 5}, qs["scale10"].id) == {
-        "max": "other_scale", "indicator_id": "other_scale"}
+    # the live link picker (routes_q9) uses proposed_incompatibility on the editor's values
+    assert C.proposed_incompatibility("scale", {"min": 1, "max": 5}, qs["scale10"]) == "other_scale"
+    assert C.proposed_incompatibility("choice", {"options": qs["choice_ab"].options}, qs["choice_ac"]) \
+        == "other_options"
+    assert C.proposed_incompatibility("scale", {"min": 1, "max": 10}, qs["scale10"]) is None
 
 
 def test_question_scale_changes_only_before_it_has_answers(db):

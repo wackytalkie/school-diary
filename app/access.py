@@ -138,34 +138,10 @@ def can_read_project(db: Session, project_id: int, email: str | None) -> bool:
     return is_owner(db, email) or bool(row and (row.is_admin or row.read_access or row.role == "reader"))
 
 
-def can_answer_stage(db: Session, stage_id: int, email: str | None) -> bool:
-    stage = db.get(Stage, stage_id)
-    if stage is None:
-        return False
-    row = membership(db, stage.campaign_id, email)
-    return bool(row and row.role in RESPONDENT_ROLES and
-                db.get(StageRespondent, (stage_id, norm(email))) is not None)
-
-
-def require_visible(db: Session, project_id: int, email: str | None) -> ProjectMember | None:
-    row = membership(db, project_id, email)
-    if not (is_owner(db, email) or row is not None):
-        raise AccessError("project_forbidden")
-    return row
-
-
 def require_manage(db: Session, project_id: int, email: str | None) -> ProjectMember | None:
     row = membership(db, project_id, email)
     if not (is_owner(db, email) or (row is not None and row.is_admin)):
         raise AccessError("project_admin_required")
-    return row
-
-
-def require_read(db: Session, project_id: int, email: str | None) -> ProjectMember | None:
-    row = membership(db, project_id, email)
-    if not (is_owner(db, email) or (row is not None and
-            (row.is_admin or row.read_access or row.role == "reader"))):
-        raise AccessError("project_read_required")
     return row
 
 
@@ -374,6 +350,35 @@ def add_member(db: Session, project_id: int, email: str, role: str, by_email: st
     else:
         row.role, row.is_admin = role, bool(is_admin)
         row.read_access = bool(read_access)
+    db.flush()
+    return row
+
+
+def add_member_from_link(db: Session, project_id: int, email: str, role: str, *,
+                         link_id: int, read_access: bool, trends_access: bool,
+                         joined_at=None) -> ProjectMember:
+    """Apply a previously validated invitation link without granting admin.
+
+    The creator need not still administer the project when the address is
+    confirmed.  This path is intentionally separate from admin-driven
+    :func:`add_member`; callers must supply a real project-scoped link.
+    """
+    email = norm(email)
+    if role not in ROLES:
+        raise ValueError("invalid_role")
+    if role == "student" and _student_count(db, project_id, email):
+        raise ValueError("student_exists")
+    row = db.get(ProjectMember, (project_id, email))
+    now = joined_at or utcnow()
+    if row is None:
+        row = ProjectMember(project_id=project_id, email=email, role=role,
+                            is_admin=False, read_access=bool(read_access),
+                            trends_access=bool(trends_access), added_by=None,
+                            added_at=now, joined_link_id=link_id, joined_at=now)
+        db.add(row)
+    elif row.joined_link_id is None:
+        # Existing membership is never silently downgraded or relabelled.
+        return row
     db.flush()
     return row
 

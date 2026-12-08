@@ -1,0 +1,10 @@
+{
+  "wk.trends.label": "Savaitiniai klausimynai:",
+  "wk.trends.days": "Dienos",
+  "wk.trends.summaries": "Savaitės apžvalgos",
+  "wk.trends.both": "Abu, greta",
+  "wk.trends.series": "{name} · savaitės apžvalgos",
+  "wk.trends.note": "Dienos: pirmiausia apskaičiuojamas kiekvieno respondento savaitės dienų klausimynų vidurkis, tada – visų respondentų vidurkis. Savaitės apžvalgos rodomos atskirai (tuščiaviduriais žymekliais) ir su dienomis niekada nemaišomos.",
+  "wk.trends.late": "Išsiųsta pavėluotai",
+  "wk.trends.open_week": "Dar neišsiųsta, išsiųsti dar galima"
+}

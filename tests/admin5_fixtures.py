@@ -3,9 +3,9 @@ from datetime import date, datetime
 
 import pytest
 
-from app import campaigns as C
 from tests.conftest import csrf
 from tests.helpers5 import account, campaign, entry, opts
+from tests.reader_grants import grant_reader
 
 NOW = datetime(2027, 1, 14, 10, 0)      # naive UTC = 12:00 Vilnius, Thursday 14.01.2027
 SAM, JORDAN, KID, MORGAN, JAMIE = ("sam@school.demo.edu", "jordan@school.demo.edu", "kid@school.demo.edu", "morgan@school.demo.edu",
@@ -50,7 +50,7 @@ def world(app, db):
     k, (ks,) = campaign(db, "Auto-évaluation", date(2026, 12, 14), [
         {"name": "Mon auto-évaluation", "end": date(2027, 1, 31), "per": "daily", "resp": [KID],
          "questions": [{"key": "feel", "required": True}]}])
-    C.grant_reader(db, c, MORGAN, app.state.settings)
+    grant_reader(db, c, MORGAN, app.state.settings)
     db.commit()
     entry(db, SAM, s1, "once", {"humeur_init": 3}, created=datetime(2026, 12, 2, 14))
     entry(db, SAM, s2, "2027-W02", {"humeur": 4, "devoirs": True, "ambiance": "calm"},

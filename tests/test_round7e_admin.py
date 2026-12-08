@@ -30,7 +30,7 @@ def test_open_ended_questionnaire_overview_never_formats_none(admin, db, project
     project_world["s2"].end_date = None
     db.commit()
 
-    page = admin.get(f"/admin/campaigns/{project_world['c'].id}")
+    page = admin.get(f"/admin/projects/{project_world['c'].id}")
 
     assert page.status_code == 200
     assert "sans date de fin" in page.text
@@ -41,12 +41,12 @@ def test_stage_picker_and_post_are_limited_to_project_members(admin, db, project
     account(db, outsider, "Nadia Petit")
     db.commit()
 
-    page = admin.get(f"/admin/campaigns/{project_world['c'].id}/stages/new")
+    page = admin.get(f"/admin/projects/{project_world['c'].id}/stages/new")
     assert page.status_code == 200
     assert outsider not in page.text
     assert 'type="date" id="start-date" name="start_date"' in page.text
 
-    rejected = post(admin, f"/admin/campaigns/{project_world['c'].id}/stages", {
+    rejected = post(admin, f"/admin/projects/{project_world['c'].id}/stages", {
         "name_fr": "Intrus", "start_date": "2027-02-01", "end_date": "2027-02-05",
         "periodicity": "once", "respondents": outsider,
     })
@@ -55,7 +55,7 @@ def test_stage_picker_and_post_are_limited_to_project_members(admin, db, project
 
 def test_new_questionnaire_route_allows_an_explicit_overlapping_start(admin, db, project_world):
     project = project_world["c"]
-    response = post(admin, f"/admin/campaigns/{project.id}/stages", {
+    response = post(admin, f"/admin/projects/{project.id}/stages", {
         "name_fr": "Questionnaire chevauchant",
         "name_lt": "", "name_en": "",
         "instruction_fr": "", "instruction_lt": "", "instruction_en": "",
@@ -80,13 +80,13 @@ def test_role_change_has_non_mutating_continue_step_and_affected_list(admin, db,
         StageRespondent.email == SAM))
     assert before is not None
 
-    first = post(admin, f"/admin/campaigns/{cid}/members/{SAM}/role", {"role": "parent"})
+    first = post(admin, f"/admin/projects/{cid}/members/{SAM}/role", {"role": "parent"})
     assert first.status_code == 200
     assert "Confirmer le changement de rôle" in first.text
     assert "Questionnaires affectés" in first.text
     assert access.membership(db, cid, SAM).role == "teacher"
 
-    applied = post(admin, f"/admin/campaigns/{cid}/members/{SAM}/role", {
+    applied = post(admin, f"/admin/projects/{cid}/members/{SAM}/role", {
         "role": "parent", "phase": "apply",
     })
     assert applied.status_code == 303
@@ -97,7 +97,7 @@ def test_role_change_has_non_mutating_continue_step_and_affected_list(admin, db,
 
 
 def test_new_project_calendar_and_student_required_fields(admin, project_world):
-    project = admin.get("/admin/campaigns/new")
+    project = admin.get("/admin/projects/new")
     assert project.status_code == 200
     assert 'id="calendar"' in project.text
     assert 'name="holiday_series"' in project.text
@@ -123,10 +123,11 @@ def test_obsolete_screen_reader_sentences_and_reader_key_are_gone(admin, project
     assert "Aussi parent" not in stage.text
     assert "Le début est le lendemain" not in stage.text
 
-    members = admin.get(f"/admin/campaigns/{project_world['c'].id}/members")
+    members = admin.get(f"/admin/projects/{project_world['c'].id}/members")
     assert "c6a.role_pl_reader" not in members.text
 
-    overview = admin.get(f"/admin/campaigns/{project_world['c'].id}")
+    overview = admin.get(f"/admin/projects/{project_world['c'].id}")
     assert "Chaque étape commence le lendemain" not in overview.text
     assert "Chaque questionnaire commence le lendemain" not in overview.text
-    assert "questionnaires peuvent se chevaucher" in overview.text
+    assert "questionnaires peuvent se chevaucher" not in overview.text
+    assert 'class="a9-summary-grid"' in overview.text

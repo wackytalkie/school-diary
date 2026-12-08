@@ -1,4 +1,5 @@
-{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}{% import "_ui.html" as ui with context %}
+{% extends "admin5/_layout.html" %}{% import "_icons.html" as ic %}{% import "_ui.html" as ui with context %}{% import "user5/_cards.html" as cards_m with context %}
+{% block head_extra %}{{ super() }}<link rel="stylesheet" href="/static/r5-user.css">{% endblock %}
 {% block title %}{{ t('admin.title') }}{% endblock %}
 {% block content %}{% include "admin7/_owner_banner.html" %}
 <div class="page-head">
@@ -74,7 +75,7 @@
           <span class="edited">{% if e.observed_differs or ob.dated %}{{ t('c5a.observed', date=e.day.strftime('%d.%m')) }} · {% endif %}{{ t('c5a.saved', date=e.created_local.strftime('%d.%m'), time=e.created_local.strftime('%H:%M')) }}{% if e.updated_local %} · {{ t('entries.edited', time=e.updated_local.strftime('%d.%m.%Y %H:%M')) }}{% endif %}</span>
         </div>
       </header>
-      {{ ui.answers(e.answers_display) }}
+      {{ cards_m.entry_answers(e) }}
     </article>
     {% endfor %}
   </section>

@@ -9,7 +9,7 @@
 
 <section class="card settings-section flush" aria-labelledby="st-h">
   <header class="section-head card-head s5-8"><div><h2 id="st-h">{{ t('r7.admin.questionnaires') }}</h2></div>
-    {% if cv.status not in ('finished', 'cancelled') %}<a class="btn primary" href="/admin/campaigns/{{ cv.id }}/stages/new">{{ ic.icon('plus') }}{{ t('c5a.add_stage') }}</a>{% endif %}</header>
+    <div class="row-actions"><a class="btn secondary" href="/admin/projects/{{ cv.id }}?view=library">{{ t('r8a.library.title') }}</a>{% if cv.status not in ('finished', 'cancelled') %}<a class="btn primary" href="/admin/projects/{{ cv.id }}/stages/new">{{ ic.icon('plus') }}{{ t('c5a.add_stage') }}</a>{% endif %}</div></header>
   <div class="table-wrap">
   <table class="data stages r7-card-table">
     <thead><tr><th scope="col" class="num">{{ t('qform.option_pos') }}</th><th scope="col">{{ t('c5a.th_stage') }}</th><th scope="col">{{ t('c5a.th_period') }}</th><th scope="col">{{ t('c5a.th_per') }}</th><th scope="col" class="num">{{ t('c5a.th_resp') }}</th><th scope="col">{{ t('c5a.th_status') }}</th><th scope="col" class="end"><span class="visually-hidden">{{ t('teachers.actions') }}</span></th></tr></thead>
@@ -37,7 +37,7 @@
 <section class="card settings-section" aria-labelledby="fin-h">
   <header class="section-head"><h2 id="fin-h">{{ t('c5a.final_h') }}</h2><p class="section-sub">{{ t('r7.admin.final_intro') }}</p></header>
   {% if final_errors %}<div class="alert danger" role="alert">{{ ic.icon('alert') }}<p class="alert-title">{{ t('qform.has_errors') }}</p></div>{% endif %}
-  <form method="post" action="/admin/campaigns/{{ cv.id }}/final-thanks" novalidate>
+  <form method="post" action="/admin/projects/{{ cv.id }}/final-thanks" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="lang-areas">
     {% for l in ('fr', 'lt', 'en') %}{% set fe = final_errors.get('final_' ~ l) %}

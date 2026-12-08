@@ -1,0 +1,19 @@
+{% extends "admin9/_layout.html" %}
+{% set r9a_prefix = 'r9a.' %}{% set r9c_prefix = 'r9c.' %}
+{% block title %}{{ t('r9a.del.crumb') }}{% endblock %}
+{% block content %}
+<nav class="a9-crumbs" aria-label="{{ t('r9a.common.breadcrumb') }}"><a href="/admin/projects">{{ t(r9c_prefix ~ 'nav.project') }}</a><span aria-hidden="true">›</span><a href="/admin/projects/{{ project.id }}">{{ project_name }}</a><span aria-hidden="true">›</span><a href="/admin/projects/{{ project.id }}/settings">{{ t('r9a.settings.title') }}</a><span aria-hidden="true">›</span><strong aria-current="page">{{ t('r9a.del.crumb') }}</strong></nav>
+<header class="page-head9"><div><h1>{{ t('r9a.del.title', name=project_name) }}</h1><p>{{ t('r9a.status.draft') }}{% if student %} · {{ student.label }}{% endif %}{% if dates %} · {{ dates }}{% endif %}</p></div></header>
+<section class="card a10-confirm"><h2>{{ t('r9a.del.what') }}</h2><ul class="a10-facts del">
+<li><i aria-hidden="true">×</i><div><strong>{{ t('r9a.del.project') }}</strong><small>{{ t('r9a.del.project_text') }}</small></div></li>
+{% if drafts %}<li><i aria-hidden="true">×</i><div><strong>{{ pl('r9a.del.drafts', drafts|length) }}</strong>{% for line in drafts %}<small>{{ line }}</small>{% endfor %}</div></li>{% endif %}
+{% if member_names %}<li><i aria-hidden="true">×</i><div><strong>{{ pl('r9a.del.members', member_names|length) }}</strong><small>{{ t('r9a.del.members_text', names=member_names|join(', ')) }}</small></div></li>{% endif %}
+{% if pending_names %}<li><i aria-hidden="true">×</i><div><strong>{{ pl('r9a.del.pending', pending_names|length) }}</strong><small>{{ pl('r9a.del.pending_text', pending_names|length, names=pending_names|join(', ')) }}</small></div></li>{% endif %}
+</ul><h2>{{ t('r9a.del.stays') }}</h2><ul class="a10-facts keep">
+<li><i aria-hidden="true">✓</i><div><strong>{{ t('r9a.del.accounts') }}</strong><small>{{ t('r9a.del.accounts_text') }}</small></div></li>
+{% if student %}<li><i aria-hidden="true">✓</i><div><strong>{{ t('r9a.del.student', student=student.name) }}</strong><small>{{ t('r9a.del.student_text') }}</small></div></li>{% endif %}
+</ul><div class="alert danger" role="note"><p><span class="alert-title">{{ t('r9a.del.warning_lead') }}</span> {{ t('r9a.del.warning') }}</p></div></section>
+<form class="card a10-confirm-form" method="post" action="/admin/projects/{{ project.id }}/delete" data-enhance="a10-name-confirm" novalidate><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="fld{% if error %} has-error{% endif %}"><label for="confirm-name">{{ t('r9a.del.confirm_label') }} <strong data-name>{{ project_name }}</strong></label><input id="confirm-name" name="confirm" autocomplete="off" value="{{ typed }}" aria-describedby="confirm-hint"{% if error %} aria-invalid="true"{% endif %}>{% if error %}<p class="error">{{ t(error) }}</p>{% endif %}<p class="hint" id="confirm-hint">{{ t('r9a.del.confirm_hint') }}</p></div>
+<div class="a9-form-actions"><a class="btn secondary" href="/admin/projects/{{ project.id }}/settings">{{ t('r9a.del.keep') }}</a><button class="btn danger-fill" type="submit">{{ t('r9a.del.submit') }}</button></div></form>
+{% endblock %}

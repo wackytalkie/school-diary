@@ -5,6 +5,7 @@
 {% import "_icons.html" as ic %}
 {% import "_ui.html" as ui with context %}
 {% import "user5/_fields.html" as fm with context %}
+{% import "user5/_cards.html" as cards_m with context %}
 {% set journal = is_free and mode != 'view' %}
 {% block title %}{% if journal %}{{ t('form.title_edit') if mode == 'edit' else t('form.title_new') }}{% else %}{{ title }}{% endif %}{% endblock %}
 {% block content %}
@@ -40,7 +41,7 @@
   <article class="entry card answers-card">
     <header class="entry-head"><div class="entry-meta"><time class="entry-time">{{ a.when }}</time></div>
       {% if a.editable %}<div class="entry-actions"><a class="btn secondary sm" href="/entries/{{ a.entry.id }}/edit">{{ ic.icon('edit') }}<span class="btn-label">{{ t('c5u.edit_answers') }}</span></a></div>{% endif %}</header>
-    {{ ui.answers(a.answers) }}
+    {{ cards_m.stage_answers(a.answers, questions, a.entry.answers or {}) }}
   </article>
   {% endfor %}
   <div class="form-actions"><a class="btn secondary" href="{{ cancel }}">{{ t('c5u.st_back') if student else t('c5u.back_home') }}</a></div>

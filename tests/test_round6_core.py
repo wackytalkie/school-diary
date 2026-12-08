@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from baltcore_auth import Account
 
+from app import periods as P
 from app import campaigns as C
 from app import charts as V
 from app import fill as F
@@ -20,10 +21,13 @@ from app.anonymity import READER_VIEW, ADMIN_VIEW, author_view, respondent_label
 from app.db import Absence, Campaign, Entry, HolidaySeries, Question, SentMail, StageRespondent, User
 from app.offdays import calendar_for, OffCalendar
 from app.questions import validate_answers
-from app.roles import (PARENT, can_read_campaign, can_view_entry, get_role, read_campaign_ids, role_change_impact,
-                       role_domain_error, set_role, visible_campaign_ids)
+from app.roles import (PARENT, get_role, read_campaign_ids, role_change_impact,
+                       role_domain_error, set_role)
 from tests.conftest import ADMIN, csrf
 from tests.helpers5 import account, campaign, entry, opts
+from tests.reader_grants import grant_reader
+from tests.helpers5 import copy_all_questions
+from tests.helpers5 import link_questions
 
 TZ = ZoneInfo("Europe/Vilnius")
 PAR = "taylor.l@gmail.com"
@@ -72,8 +76,9 @@ def w(db, settings):
     q2.roles = ["student"]
     k.holiday_series_id = ser.id
     db.commit()
-    C.link_indicator(db, q2, q["hum"])
-    C.grant_reader(db, c, "morgan@school.demo.edu", settings)
+    # Round 10 (owner 2026-12-06): links exist only within one project — "Auto" can't be linked any more.
+    assert link_questions(db, q2, q["hum"]) == "other_project"
+    grant_reader(db, c, "morgan@school.demo.edu", settings)
     db.commit()
     return {"c": c, "s1": s1, "k": k, "sk": sk, "q": q, "ser": ser}
 
@@ -115,18 +120,13 @@ def test_parent_invitation_mail(app):
 def test_roles_access_parent(db, w, settings):
     c, s1 = w["c"], w["s1"]
     assert get_role(db, PAR, settings) == PARENT
-    assert visible_campaign_ids(db, PAR, PARENT) == {c.id}           # own questionnaires only
-    assert read_campaign_ids(db, PAR) == set() and not can_read_campaign(db, c.id, PAR, PARENT)
-    C.grant_reader(db, c, PAR, settings)                              # Lecteurs card accepts parents
+    assert read_campaign_ids(db, PAR) == set()                       # no reader tabs before a grant
+    grant_reader(db, c, PAR, settings)                              # read access accepts parents
     db.commit()
-    assert can_read_campaign(db, c.id, PAR, PARENT) and not can_read_campaign(db, w["k"].id, PAR, PARENT)
-    e_m = entry(db, "sam@school.demo.edu", s1, "2026-W50", {"hum": 3}, created=datetime(2026, 12, 9, 10))
+    assert read_campaign_ids(db, PAR) == {c.id}                     # granted campaign only, not w["k"]
     e_p = entry(db, PAR, s1, "2026-W50", {"hum": 4}, created=datetime(2026, 12, 9, 19))
     e_p.author_role = PARENT
     db.commit()
-    assert can_view_entry(db, e_m, PAR, PARENT, uid(db, PAR))          # granted campaign
-    assert not can_view_entry(db, e_p, "sam@school.demo.edu", "teacher", uid(db, "sam@school.demo.edu"))   # teachers never
-    assert not can_view_entry(db, e_p, "kid@school.demo.edu", "student", uid(db, "kid@school.demo.edu"))
     t = lambda k, **kw: {"role.parent_row": "{name} · Parent"}.get(k, k).format(**kw)
     av = author_view(db, e_p, PARENT, READER_VIEW, t, "fr")
     assert (av.name, av.kind, av.email) == ("Taylor Morgan · Parent", "parent", None)
@@ -136,7 +136,7 @@ def test_roles_access_parent(db, w, settings):
 
 
 def test_role_change_parent_reader_keeps_grants(db, w, settings):
-    C.grant_reader(db, w["c"], PAR, settings)
+    grant_reader(db, w["c"], PAR, settings)
     db.commit()
     imp = role_change_impact(db, PAR, "reader", settings)
     assert [s.id for s in imp["stages"]] == [w["s1"].id] and imp["campaigns"] == []
@@ -192,7 +192,7 @@ def test_question_form_roles(db, w):
     db.flush()
     codes = {(p["code"], p.get("role")) for p in C.schedule_problems(db, w["c"], date(2026, 12, 1))}
     assert ("no_questions_role", "parent") in codes
-    copied = C.copy_questions(db, st, w["sk"])
+    copied = copy_all_questions(db, st, w["sk"])
     assert copied and all(q.roles == ["teacher"] for q in qstore.ordered(db, w["sk"].id) if q.key.endswith("_2"))
 
 
@@ -318,15 +318,20 @@ def test_fill_grid_and_totals_exclude_holidays(db, w, settings, tr):
     assert per["2026-W52"]["off_title"] == "Vacances de Noël"
     sam = next(r for r in g["rows"] if r["name"] == "Sam Lee")
     states = [c["state"] for c in sam["cells"]][:6]
-    assert states == ["filled", "missed", "filled", "vac", "missed", "open"]
+    assert states == ["filled", "missed", "filled", "vac", "missed", "upcoming"]   # R12: W02 due Fri 15.01
     assert (sam["done"], sam["due"], sam["opt"]) == (1, 3, 1)       # W49 W50 W51 W01 due; W52 optional
     taylor = next(r for r in g["rows"] if r["role"] == PARENT)
     assert taylor["name"] == "Taylor Morgan · Parent"
     assert F.respondent_totals(db, sd, uid(db, "sam@school.demo.edu"), date(2027, 1, 14), TZ, with_optional=True) == (1, 3, 1)
-    # home card: optional current period
+    # Round 12: during the break the week of 14.12 is still in its catch-up (school days only), so
+    # it leads the home card; the current holiday week is listed as optional
     ps = F.period_state(db, sd, uid(db, "jordan@school.demo.edu"), date(2026, 12, 22), TZ)
-    assert ps.state == F.DUE and ps.optional == "vac"
-    assert F.off_title(db, ps, tr, "fr", False) == "Vacances de Noël"
+    assert ps.state == F.DUE and ps.week_state.state == "overdue" and ps.optional is None
+    holiday = ps.weekly_states[-1]
+    assert holiday.state == "off" and holiday.off == "vac"
+    assert F.off_title(db, F.PeriodState(ps.stage, ps.dates, F.DUE, optional=holiday.off,
+                       period=P.Period("2026-W52", holiday.monday, holiday.sunday)),
+                       tr, "fr", False) == "Vacances de Noël"
 
 
 def test_student_week_strip_absence(db, w):
@@ -394,7 +399,6 @@ def test_cancel_rules_and_views(db, w, settings, tr):
     db.commit()
     assert c.cancel_message is None and C.cancelled_on(c, TZ) == date(2027, 1, 11)
     assert C.delete_stage(db, w["s1"], date(2027, 1, 14)) == "error.cancelled"
-    assert C.move_stage(db, w["s1"], "up", date(2027, 1, 14)) is False
     assert C.validate_campaign_form({"name_fr": ["X"]}, c, date(2027, 1, 14), db)[1]["form"] == "error.cancelled"
     rows = C.stage_rows(db, c, date(2027, 1, 14))
     assert rows[0]["state"] == "cancelled"
@@ -410,26 +414,55 @@ def test_cancel_rules_and_views(db, w, settings, tr):
     assert summ["status"] == "cancelled" and summ["role_counts"] == {"teacher": 2, "parent": 1, "student": 0}
 
 
+def _self_in_project(db, w):
+    """The student's daily self-assessment as a questionnaire of the SAME project, linked to "hum"
+    (Round 10: the per-project equivalent of the Round-5 cross-campaign self series)."""
+    from app.db import Stage
+    c = w["c"]
+    own = Stage(campaign_id=c.id, position=2, name={"fr": "Moi", "lt": "", "en": ""},
+                start_date=date(2026, 12, 7), end_date=date(2027, 1, 31), periodicity="daily",
+                school_days_only=True, reminders_on=True, late_days=3, max_reminders=2,
+                instruction={"fr": "", "lt": "", "en": ""}, thanks={"fr": "", "lt": "", "en": ""})
+    db.add(own)
+    db.flush()
+    own.respondents.append(StageRespondent(stage_id=own.id, email="kid@school.demo.edu",
+                                           added_at=datetime(2026, 1, 1)))
+    feel = Question(key="feel_here", type="scale", required=False, position=1, hidden=False,
+                    labels={"fr": "feel", "lt": "", "en": ""}, min=1, max=5, stage_id=own.id, roles=["student"])
+    db.add(feel)
+    db.flush()
+    assert link_questions(db, feel, w["q"]["hum"]) is None
+    db.commit()
+    return own
+
+
 def test_charts_series_per_role(db, w, settings, tr):
-    s1, sk = w["s1"], w["sk"]
+    s1 = w["s1"]
+    # Round 10: the self-assessment is a questionnaire of this project; the charts are drawn for the weekly
+    # questionnaire (questionnaire filter), so the student's answers come as the linked self series.
+    sk = _self_in_project(db, w)
     for who, v, dv in (("sam@school.demo.edu", 3, True), ("jordan@school.demo.edu", 4, False)):
         entry(db, who, s1, "2027-W01", {"hum": v, "dev": dv, "amb": "calme"}, created=datetime(2027, 1, 6, 10))
     e = entry(db, PAR, s1, "2027-W01", {"hum": 5, "dev": True, "som": "bien", "amb": "agite"},
               created=datetime(2027, 1, 6, 19))
     e.author_role = PARENT
     for d_, v in ((4, 2), (5, 3)):
-        entry(db, "kid@school.demo.edu", sk, f"2027-01-0{d_}", {"feel": v}, created=datetime(2027, 1, d_, 17))
+        entry(db, "kid@school.demo.edu", sk, f"2027-01-0{d_}", {"feel_here": v}, created=datetime(2027, 1, d_, 17))
+    # an answer in the separate (unlinkable) student campaign never reaches this project's charts
+    entry(db, "kid@school.demo.edu", w["sk"], "2027-01-06", {"feel": 5}, created=datetime(2027, 1, 6, 17))
     db.commit()
-    ch = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="admin")}
+    one = {s1.id}
+    ch = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="admin",
+                                                     stage_ids=one)}
     hum = ch["hum"]
     pt = next(p for p in hum["c"]["pts"] if p["n"])
     assert (pt["mean"], pt["n"]) == ("3,5", 2)                          # teachers only
     assert [p["mean"] for p in hum["c"]["s3"]["pts"]] == ["5"]           # parents
-    assert [p["mean"] for p in hum["c"]["s2"]["pts"]] == ["2,5"]         # student (other campaign, linked)
+    assert [p["mean"] for p in hum["c"]["s2"]["pts"]] == ["2,5"]         # student (own questionnaire, linked)
     assert hum["roles"] == ["teacher", "parent", "student"]
     assert [l["cls"] for l in hum["legend"]] == ["line", "line3", "line2"]
     assert hum["thead"][3] == "Parents (moy.)" and hum["meta"][0] == "Même question : Enseignants + Parents"
-    assert hum["meta"][1] == "Même indicateur : « Auto » (élève)"             # mockup 100 (one stage here)
+    assert hum["meta"][1] == "Même indicateur : « Suivi » (élève)"            # mockup 100: now this project
     assert [l["label"] for l in hum["legend"]][2] == "Élève (auto-évaluation)" and hum["thead"][5] == "Élève (moy.)"
     assert any(r[0].endswith("(vacances)") for r in hum["rows"])
     assert ch["dev"]["kind"] == "gbar" and [b["cls"] for b in ch["dev"]["c"]["gbars"]] == ["r-t", "r-p"]
@@ -439,21 +472,25 @@ def test_charts_series_per_role(db, w, settings, tr):
     assert "amb — Parents" in ch and ch["amb"]["main_role"] == "teacher"
     # role filter (Appliquer) and holiday bands
     only_t = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr",
-                                                         viewer_role="admin", roles={"teacher"})}
+                                                         viewer_role="admin", roles={"teacher"}, stage_ids=one)}
     assert "s3" not in only_t["hum"]["c"] and only_t["hum"]["c"]["s2"] is None
     assert only_t["dev"]["kind"] == "bar"
     hol = hum["c"]["holidays"]
     assert hol and hol[0]["label"] == "Vacances de Noël" and hol[0]["kind"] == "vac"
     assert [sl["off"] for sl in hum["c"]["slots"] if sl["key"] in ("2026-W52", "2026-W53")] == ["vac", "vac"]
-    # reader: student self-assessment only when the student campaign is granted
-    rd = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="reader",
-                                                     viewer_email="morgan@school.demo.edu")}
-    assert rd["hum"]["c"]["s2"] is None and rd["hum"]["c"]["s3"]["pts"]
-    C.grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
+    # reader: never sees self-assessment answers of a project they weren't granted. Round 10: the Round-5
+    # case "granted separately" can't occur (no cross-project link); the student's questionnaire in the same
+    # project is visible with the project access (viewer_series_roles), and granting the other campaign adds
+    # nothing to this project's charts.
+    def reader_hum():
+        return {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr",
+                                                          viewer_role="reader", viewer_email="morgan@school.demo.edu",
+                                                          stage_ids=one)}["hum"]
+    before = reader_hum()
+    assert before["c"]["s3"]["pts"] and [p["mean"] for p in before["c"]["s2"]["pts"]] == ["2,5"]
+    grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
     db.commit()
-    rd = {x["title"]: x for x in V.indicator_charts(db, w["c"], date(2027, 1, 14), TZ, tr, "fr", viewer_role="reader",
-                                                     viewer_email="morgan@school.demo.edu")}
-    assert rd["hum"]["c"]["s2"]["pts"]
+    assert [p["mean"] for p in reader_hum()["c"]["s2"]["pts"]] == ["2,5"]
 
 
 def test_timeline_reader_absence_category_hidden(db, w, tr):

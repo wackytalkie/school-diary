@@ -102,7 +102,7 @@ def test_admin_signs_in_from_gmail(client, login, db):
     r = login(client, ADMIN)
     assert r.status_code == 303
     r = client.get("/")
-    assert r.status_code == 303 and r.headers["location"] == "/admin/campaigns"
+    assert r.status_code == 303 and r.headers["location"] == "/admin/projects"
     assert client.get("/admin").status_code == 200
     assert client.get("/admin/teachers").status_code == 200
     assert user_by_email(db, ADMIN) is not None
@@ -114,7 +114,7 @@ def test_admin_in_teacher_domain_is_admin_only(settings, login):
     app2 = create_app(settings.with_(admin_emails=frozenset({"boss@school.demo.edu"})))
     with TestClient(app2, follow_redirects=False) as c:
         assert login(c, "boss@school.demo.edu").status_code == 303
-        assert c.get("/").headers["location"] == "/admin/campaigns"
+        assert c.get("/").headers["location"] == "/admin/projects"
         r = c.get("/entries")
         assert r.status_code == 403 and r.context["reason"] == "forbidden"
         assert c.get("/admin").status_code == 200
@@ -147,14 +147,14 @@ def test_admin_cannot_open_teacher_pages(admin):
 
 # ---- anonymous ------------------------------------------------------------------
 
-@pytest.mark.parametrize("path", ["/entries", "/entries/new", "/entries/1/edit", "/admin", "/admin/teachers",
-                                  "/admin/export.csv", "/admin/export.xlsx", "/admin/settings"])
+# the /admin* pages: tests/test_admin5_access_misc.py::test_anonymous_redirected_to_login
+@pytest.mark.parametrize("path", ["/entries", "/entries/new", "/entries/1/edit"])
 def test_anonymous_redirected_home(client, path):
     r = client.get(path)
     assert r.status_code == 303 and r.headers["location"] == "/"
 
 
-@pytest.mark.parametrize("path", ["/entries", "/entries/1", "/entries/1/delete", "/admin/teachers/1/block",
+@pytest.mark.parametrize("path", ["/fill/1", "/entries/1", "/entries/1/delete", "/admin/teachers/1/block",
                                   "/admin/teachers/invite", "/admin/teachers/1/link", "/admin/settings/login"])
 def test_anonymous_post_redirected_home(client, path):
     r = client.post(path, data={"csrf_token": "x"})
@@ -201,7 +201,9 @@ def test_blocked_user_post_rejected(teacher, admin, db):
     acc = account_by_email(db, TEACHER_A)
     token = csrf(teacher)
     admin.post(f"/admin/teachers/{acc.id}/block", data={"csrf_token": csrf(admin)})
-    r = teacher.post("/entries", data={"mood": "3", "incident": "no", "csrf_token": token})
+    from tests.conftest import legacy_fill_path
+    path = legacy_fill_path(teacher)
+    r = teacher.post(path, data={"mood": "3", "incident": "no", "csrf_token": token})
     assert r.status_code == 303 and r.headers["location"] == "/"
     db.expire_all()
     from app.db import Entry

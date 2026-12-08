@@ -3,7 +3,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "app"
-POPUPS = ("project-switcher", "dyn-dd", "dyn-view-menu", "dyn-save", "hint-details", "r7-hint")
+# live popup menus: project switcher, trends picker / save menu (trends9/page.html), hint popovers
+POPUPS = ("project-switcher", "trends9-picker", "trends9-save", "hint-details")
 
 
 def test_every_popup_details_is_in_the_exclusive_group():

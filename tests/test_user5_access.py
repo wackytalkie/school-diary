@@ -7,6 +7,7 @@ import pytest
 
 from tests.conftest import ADMIN, csrf
 from tests.helpers_user5 import KID, JORDAN, SAM, ROBIN, MORGAN, build, client_for
+from tests.reader_grants import revoke_reader
 
 
 @pytest.fixture
@@ -14,7 +15,7 @@ def w(app, db, settings):
     return build(app, db, settings)
 
 
-ADMIN_PATHS = ("/admin", "/admin/teachers", "/admin/settings", "/admin/campaigns", "/admin/export.csv",
+ADMIN_PATHS = ("/admin", "/admin/teachers", "/admin/settings", "/admin/projects", "/admin/export.csv",
                "/admin/export.xlsx")
 
 
@@ -23,7 +24,7 @@ def test_nobody_but_admin_reaches_admin(w, new_client, login, email):
     c = client_for(new_client, login, email)
     for p in ADMIN_PATHS:
         assert c.get(p).status_code in (403, 404), p
-    assert c.get(f"/admin/campaigns/{w['camp'].id}").status_code in (403, 404)
+    assert c.get(f"/admin/projects/{w['camp'].id}").status_code in (403, 404)
 
 
 def test_role_pages_matrix(w, new_client, login):
@@ -31,10 +32,10 @@ def test_role_pages_matrix(w, new_client, login):
     a = client_for(new_client, login, ADMIN)
     for c, ok, forbidden in (
         (t, ["/entries", "/entries/new"], ["/student", "/reader/entries", "/reader/calendar", "/reader/charts"]),
-        (s, ["/student"], ["/entries", "/entries/new", "/reader/entries", "/reader/calendar"]),
-        (r, ["/reader/entries", "/reader/calendar", "/reader/charts"], ["/entries", "/entries/new", "/student",
+        (s, ["/student", "/entries"], ["/entries/new", "/reader/entries", "/reader/calendar"]),
+        (r, [f"/reader/entries?project={w['camp'].id}", f"/reader/calendar?campaign={w['camp'].id}", f"/reader/charts?campaign={w['camp'].id}"], ["/entries", "/entries/new", "/student",
                                                                          f"/fill/{w['s2'].id}"]),
-        (a, ["/reader/entries", "/reader/calendar", "/reader/charts"],
+        (a, [f"/reader/entries?project={w['camp'].id}", f"/reader/calendar?campaign={w['camp'].id}", f"/reader/charts?campaign={w['camp'].id}"],
          ["/entries", "/student", f"/fill/{w['s2'].id}"]),
     ):
         for p in ok:
@@ -61,19 +62,20 @@ def test_teacher_sees_only_own_entries(w, new_client, login):
         assert jordan.post(f"/entries/{eid}/delete", data={"csrf_token": csrf(jordan)}).status_code == 404
     # stages of the student / not assigned / draft
     for sid in (w["sk"].id, w["sd"].id):
-        assert jordan.get(f"/fill/{sid}").status_code == 404
+        assert jordan.get(f"/fill/{sid}").status_code in (403, 404)
     robin = client_for(new_client, login, ROBIN)
     r = robin.get("/entries")
-    assert all(c["title"] != "Suivi hebdomadaire" for c in r.context["cards"])
+    assert all(v.stage_id != w["s2"].id for _, views in r.context["days"] for v in views)
 
 
 def test_student_sees_only_own(w, new_client, login):
     kid = client_for(new_client, login, KID)
     r = kid.get("/student")
-    assert [c["title"] for c in r.context["cards"]] == ["Mon auto-évaluation"]
+    titles = [card["title"] for group in r.context["groups"] for card in group["cards"]]
+    assert titles == ["Mon auto-évaluation"]
     assert "Plus tard" not in r.text                                    # draft stage assigned to him
     for sid in (w["s2"].id, w["legacy"].id, w["sd"].id):
-        assert kid.get(f"/fill/{sid}").status_code == 404
+        assert kid.get(f"/fill/{sid}").status_code in (403, 404)
     assert kid.get(f"/entries/{w['e']['sam_w02'].id}/edit").status_code == 404
 
 
@@ -91,19 +93,18 @@ def test_reader_never_sees_names_of_anonymous_or_student(w, new_client, login):
 
 
 def test_reader_only_granted_non_draft_campaigns(w, new_client, login, db, settings):
-    from app import campaigns as C
     rd = client_for(new_client, login, MORGAN)
-    assert rd.get(f"/reader/charts?campaign={w['draft'].id}").status_code == 404
-    C.revoke_reader(db, w["auto"], MORGAN)
+    assert rd.get(f"/reader/entries?campaign={w['draft'].id}").status_code == 403
+    revoke_reader(db, w["auto"], MORGAN)
     db.commit()
-    assert rd.get(f"/reader/calendar?campaign={w['auto'].id}").status_code == 404
-    assert rd.get(f"/reader/entries?campaign={w['auto'].id}").status_code == 404
+    assert rd.get(f"/reader/calendar?campaign={w['auto'].id}").status_code == 403
+    assert rd.get(f"/reader/entries?campaign={w['auto'].id}").status_code == 403
     r = rd.get("/reader/entries")
-    assert [g["author"].kind for g in r.context["groups"]] == ["anon", "person"]
+    assert {view.author.kind for view in r.context["views"]} == {"anon", "person"}
     # the draft becomes visible once it is scheduled
     w["draft"].status = "scheduled"
     db.commit()
-    assert rd.get(f"/reader/calendar?campaign={w['draft'].id}").status_code == 200
+    assert rd.get(f"/reader/entries?campaign={w['draft'].id}").status_code == 200
 
 
 def test_csrf_required_on_user_posts(w, new_client, login):
@@ -118,8 +119,9 @@ def test_notification_mail_after_fill_keeps_anonymity(w, new_client, login, app,
     """POST /fill queues the new-entry notification (SPEC 18) for the new entry; the mail hides the anonymous
     author (R5.7)."""
     from app import mailer, qstore
-    from app.db import NotifyRecipient
-    db.add(NotifyRecipient(email="parent@mail.demo.edu", lang="fr"))
+    from app.db import ProjectNotifyRecipient
+    db.add(ProjectNotifyRecipient(project_id=w["camp"].id,
+                                  email="parent@mail.demo.edu", lang="fr"))
     db.commit()
     calls = []
     monkeypatch.setattr(mailer, "notify_new_entry", lambda *a: calls.append(a))

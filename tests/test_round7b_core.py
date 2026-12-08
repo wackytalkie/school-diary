@@ -259,10 +259,13 @@ def test_copy_project_copies_structure_only(db):
     db.add(ProjectMember(project_id=source.id, email=ADMIN_A, role="teacher", is_admin=True))
     stage = Stage(campaign_id=source.id, position=1, name={"fr": "Q"}, start_date=date(2027, 1, 2),
                   end_date=date(2027, 1, 30), periodicity="custom", late_days=4, max_reminders=3,
-                  instruction={}, thanks={})
+                  reminder_time="15:25", instruction={}, thanks={})
     db.add(stage); db.flush()
     q = Question(key="mood_copy_source", type="scale", labels={"fr": "Mood"}, min=1, max=5,
-                 position=1, stage_id=stage.id, indicator_id=999)
+                 position=1, stage_id=stage.id, indicator_id=999, link_key="mood_link",
+                 chart_direction="none",
+                 yes_no_labels={"yes": {"fr": "Oui personnalisé", "lt": "Taip", "en": "Custom yes"},
+                                "no": {"fr": "Non personnalisé", "lt": "Ne", "en": "Custom no"}})
     db.add(q)
     db.add(StageRespondent(stage_id=stage.id, email=TEACHER))
     db.add(ScheduleVersion(stage_id=stage.id, email=TEACHER, subject_id=None, row_key="person",
@@ -273,8 +276,12 @@ def test_copy_project_copies_structure_only(db):
     assert copied.status == "draft" and copied.student_id == s2.id
     assert len(copied.stages) == 1 and copied.stages[0].start_date is None and copied.stages[0].end_date is None
     assert copied.stages[0].late_days == 4 and copied.stages[0].max_reminders == 3
+    assert copied.stages[0].reminder_time == "15:25"
     copied_q = db.scalar(select(Question).where(Question.stage_id == copied.stages[0].id))
     assert copied_q.indicator_id is None
+    # Round 10: independent copy — no link back to the source project.
+    assert copied_q.link_key is None and q.link_key == "mood_link" and copied_q.chart_direction == "none"
+    assert copied_q.yes_no_labels == q.yes_no_labels
     assert copied.stages[0].respondents == []
     assert db.scalars(select(ScheduleVersion).where(ScheduleVersion.stage_id == copied.stages[0].id)).all() == []
     members = db.scalars(select(ProjectMember).where(ProjectMember.project_id == copied.id)).all()
@@ -364,10 +371,10 @@ def test_project_admin_route_is_scoped(new_client, login, db):
     db.commit()
     client = new_client()
     assert login(client, ADMIN_A).status_code == 303
-    assert client.get(f"/admin/campaigns/{a.id}").status_code == 200
-    assert client.get(f"/admin/campaigns/{b.id}").status_code == 403
-    assert client.get(f"/admin/campaigns/{b.id}/charts").status_code == 403
-    assert client.get(f"/admin/campaigns/{b.id}/fill").status_code == 403
+    assert client.get(f"/admin/projects/{a.id}").status_code == 200
+    assert client.get(f"/admin/projects/{b.id}").status_code == 403
+    assert client.get(f"/admin/projects/{b.id}/charts").status_code == 403
+    assert client.get(f"/admin/projects/{b.id}/fill").status_code == 403
     assert client.get(f"/admin?project={b.id}").status_code == 403
     assert client.get(f"/admin/absences?project={b.id}").status_code == 403
 
@@ -387,7 +394,7 @@ def test_teacher_cannot_open_another_projects_reader_or_admin_data(new_client, l
     assert client.get(f"/reader/calendar?campaign={b.id}").status_code == 403
     assert client.get(f"/reader/charts?campaign={b.id}").status_code == 403
     assert client.get(f"/fill/{stage.id}").status_code == 404
-    assert client.get(f"/admin/campaigns/{b.id}").status_code == 403
+    assert client.get(f"/admin/projects/{b.id}").status_code == 403
 
 
 def test_startup_migrates_a_raw_round6_database_twice(tmp_path, settings):

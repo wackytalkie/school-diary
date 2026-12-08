@@ -170,11 +170,6 @@ def test_export_xlsx_unknown_question_raw_id(admin, seeded):
     assert row[0] == seeded["b1"] and row[-1] == "legacy"
 
 
-def test_export_requires_admin(teacher, client):
-    assert teacher.get("/admin/export.csv").status_code == 403
-    assert client.get("/admin/export.xlsx").status_code == 303
-
-
 def test_xlsx_export_survives_control_chars_and_keeps_dash_text(admin, db):
     # An entry stored before input cleaning (or imported) with characters openpyxl rejects.
     add_entry(db, TEACHER_A, datetime(2026, 2, 2, 10, 0), {"mood": 3, "incident": False,

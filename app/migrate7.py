@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from .db import AccountPref, AccountSubject, Campaign, Stage
+from .db import AccountPref, AccountSubject, Campaign
 
 log = logging.getLogger(__name__)
 

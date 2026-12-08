@@ -1,0 +1,31 @@
+{% extends "admin9/_layout.html" %}
+{% set r9a_prefix = 'r9a.' %}{% set r9c_prefix = 'r9c.' %}
+{% block title %}{{ t(r9a_prefix ~ 'projects.title') }}{% endblock %}
+{% macro badge_class(status) %}{{ {'draft': 'warn', 'running': 'ok', 'scheduled': 'accent'}.get(status, 'neutral') }}{% endmacro %}
+{% block content %}
+<nav class="a9-crumbs" aria-label="{{ t(r9a_prefix ~ 'common.breadcrumb') }}"><strong aria-current="page">{{ t(r9c_prefix ~ 'nav.projects') }}</strong></nav>
+{% include "admin9/_notice10.html" %}
+<header class="page-head9"><div><h1>{{ t(r9a_prefix ~ 'projects.title') }}</h1><p>{{ t(r9a_prefix ~ 'projects.subtitle') }}</p></div><a class="btn primary" href="/admin/projects/new">{{ t(r9a_prefix ~ 'projects.create') }}</a></header>
+{% if archived_rows %}<nav class="a9-invite-tabs" aria-label="{{ t('r9a.arch.tabs_label') }}"><a href="/admin/projects"{% if tab == 'active' %} class="active" aria-current="page"{% endif %}>{{ t('r9a.arch.tab_active') }} <span>({{ rows|length }})</span></a><a href="/admin/projects?tab=archived"{% if tab == 'archived' %} class="active" aria-current="page"{% endif %}>{{ t('r9a.arch.tab_archived') }} <span>({{ archived_rows|length }})</span></a></nav>{% endif %}
+{% if tab == 'archived' %}
+<p class="a10-archived-note">{{ t('r9a.arch.note') }}</p>
+<section class="a9-project-grid">
+{% for row in archived_rows %}<article class="card a9-project-card">
+  <div class="a9-card-top"><div><span class="a9-kicker">{{ t(r9a_prefix ~ 'status.' ~ row.project.status) }}</span><h2>{{ row.name }}</h2></div><span class="badge neutral">{{ t('r9a.status.archived') }}</span></div>
+  <p>{{ row.student.label if row.student else '—' }} · {{ row.period if row.project.start_date else t(r9a_prefix ~ 'common.no_dates') }}<br><span class="a10-card-meta">{{ row.archive_meta }}</span></p>
+  <div class="a9-project-stats"><span><strong>{{ row.questionnaires }}</strong> {{ t(r9a_prefix ~ 'projects.questionnaires') }}</span><span><strong>{{ row.members }}</strong> {{ t(r9a_prefix ~ 'projects.members') }}</span><span><strong>{{ row.submissions }}</strong> {{ t(r9a_prefix ~ 'projects.submissions') }}</span></div>
+  <div class="a9-card-actions"><a class="btn primary" href="/admin/projects/{{ row.project.id }}">{{ t(r9a_prefix ~ 'projects.open') }}</a><form method="post" action="/admin/projects/{{ row.project.id }}/restore"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn secondary" type="submit">{{ t('r9a.arch.restore') }}</button></form></div>
+</article>{% endfor %}
+</section>
+{% else %}
+<section class="a9-project-grid">
+{% for row in rows %}<article class="card a9-project-card">
+  <div class="a9-card-top"><div><span class="a9-kicker">{{ t(r9a_prefix ~ 'projects.needs_setup') if row.project.status == 'draft' else t(r9a_prefix ~ 'status.' ~ row.project.status) }}</span><h2>{{ row.name }}</h2></div><span class="badge {{ badge_class(row.project.status) }}">{{ t(r9a_prefix ~ 'status.' ~ row.project.status) }}</span></div>
+  <p>{{ row.student.label if row.student else '—' }} · {{ row.period if row.project.start_date else t(r9a_prefix ~ 'common.no_dates') }}</p>
+  {% if row.project.status == 'draft' %}<div class="a9-progress-row"><strong>{{ t(r9a_prefix ~ 'step.next_' ~ (row.readiness.next_recommended_step or 'review_and_launch')) }}</strong><span>{{ t(r9a_prefix ~ 'projects.setup_steps', n=row.done) }}</span></div><div class="progress"><span class="bar"><span class="a9-progress-{{ row.done }}"></span></span></div>{% else %}<div class="a9-project-stats"><span><strong>{{ row.questionnaires }}</strong> {{ t(r9a_prefix ~ 'projects.questionnaires') }}</span><span><strong>{{ row.members }}</strong> {{ t(r9a_prefix ~ 'projects.members') }}</span><span><strong>{{ row.submissions }}</strong> {{ t(r9a_prefix ~ 'projects.submissions') }}</span></div>{% endif %}
+  <div class="a9-card-actions"><a class="btn primary" href="/admin/projects/{{ row.project.id }}">{{ t(r9a_prefix ~ 'projects.continue') if row.project.status == 'draft' else t(r9a_prefix ~ 'projects.open') }}</a>{% if row.project.status != 'draft' %}<a class="btn secondary" href="/admin/projects/{{ row.project.id }}/charts">{{ t(r9a_prefix ~ 'projects.trends') }}</a>{% endif %}</div>
+</article>{% else %}<div class="card a9-zero"><div class="a9-zero-icon">＋</div><div><h2>{{ t(r9a_prefix ~ 'projects.empty_title') }}</h2><p>{{ t(r9a_prefix ~ 'projects.empty_text') }}</p></div><a class="btn secondary" href="/admin/projects/new">{{ t(r9a_prefix ~ 'projects.create') }}</a></div>{% endfor %}
+</section>
+{% if rows %}<section class="card a9-zero"><div class="a9-zero-icon">＋</div><div><h2>{{ t(r9a_prefix ~ 'projects.another_title') }}</h2><p>{{ t(r9a_prefix ~ 'projects.another_text') }}</p></div><a class="btn secondary" href="/admin/projects/new">{{ t(r9a_prefix ~ 'projects.create') }}</a></section>{% endif %}
+{% endif %}
+{% endblock %}

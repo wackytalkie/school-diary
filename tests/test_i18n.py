@@ -21,7 +21,7 @@ DYNAMIC = {
     "c5a.role_": ["teacher", "reader", "student", "parent"],
     # round 6, admin pages (agent B)
     "c6a.fc_": ["vac", "ferie", "absent"],
-    "c6a.tag_": ["vac", "ferie", "absent"],
+    "c6a.tag_": ["vac"],
     "c6a.ph_": ["lt", "fr"],
     "c6a.ph_title_": ["lt", "fr"],
     "c6a.ph_rule_": ["lt", "fr"],
@@ -32,8 +32,20 @@ DYNAMIC = {
     "qtype.": ["scale", "yesno", "choice", "checks", "text", "date", "time", "moment", "subject"],
     "c5a.problem_": ["not_draft", "no_stages", "past_start", "no_end", "end_before_start", "no_respondents",
                      "no_questions", "no_final_thanks"],
-    "c5a.ind_err_": ["self", "not_chartable", "type", "scale", "same_stage"],
     "r7b.projects.action_": ["manage", "read", "open"],
+    "r9t.lens.": [item + suffix for item in ("overview", "roles", "time", "heatmap", "dose")
+                   for suffix in ("", ".hint")],
+    "r9t.card.": [item + suffix for item in ("overview", "roles", "time", "heatmap", "dose")
+                   for suffix in ("", ".body")],
+    "r9t.reason.": ["overview", "roles", "time", "heatmap", "dose"],
+    "r8d.role.": ["teacher", "parent", "student"],
+    "r9t.signal.": ["improving", "steady", "watch"],
+    "r9t.signal.body.": ["improving", "steady", "watch"],
+    "r9t.field.": ["questionnaires", "categories", "groups", "questions", "subjects",
+                    "roles", "authors", "moments", "weekdays", "schedule_times",
+                    "time_of_day"],
+    "r11.links.": ["active", "expired", "revoked"],
+    "r11.join.": ["expired_title", "revoked_title", "expired_body", "revoked_body"],
 }
 BACKEND_KEYS = ["answer.yes", "answer.no", "teachers.result_none", "teachers.result_one", "teachers.result_few",
                 "teachers.result_many"] + [p + s for p, ss in DYNAMIC.items() if p != "weekday." for s in ss]
@@ -44,6 +56,10 @@ def catalog(code):
         out = json.load(fh)
     overlay = {}
     for path in sorted(I18N.glob(f"r7*_{code}.json")):
+        values = json.loads(path.read_text(encoding="utf-8"))
+        assert not (set(overlay) & set(values)), path.name
+        overlay.update(values)
+    for path in sorted(I18N.glob(f"r9*_{code}.json")):
         values = json.loads(path.read_text(encoding="utf-8"))
         assert not (set(overlay) & set(values)), path.name
         overlay.update(values)
@@ -82,7 +98,8 @@ def test_no_empty_translations():
 def test_non_dynamics_catalogs_do_not_reuse_foreign_prose():
     """Catch copied locale blocks while allowing format-only strings whose words come entirely from data."""
     catalogs = {code: catalog(code) for code in LANG_CODES}
-    format_only = {"c5u.past_entries", "m5.abs_dates", "m5.kicker", "mail.subject", "tl.cell", "tl.stage"}
+    format_only = {"m5.abs_dates", "m5.kicker", "mail.subject", "tl.cell", "tl.stage",
+                   "r9r.date.full", "r9r.date.short"}
     leaks = []
     for key, fr_value in catalogs["fr"].items():
         if key.startswith(("r7d.", "dyn.")) or key in format_only or len(fr_value) <= 20:
@@ -104,16 +121,14 @@ def test_non_dynamics_catalogs_do_not_reuse_foreign_prose():
 
 def test_help_popovers_and_checkbox_spacing_are_global_css_rules():
     admin_css = (APP_DIR / "static" / "r5-admin.css").read_text(encoding="utf-8")
-    user_css = (APP_DIR / "static" / "r5-user.css").read_text(encoding="utf-8")
     base_css = (APP_DIR / "static" / "style.css").read_text(encoding="utf-8")
     assert ".hint-details > p { position: absolute" in admin_css
-    assert "details.r7-hint > .r7-hint-body { position: absolute" in user_css
-    assert "font-size: .875rem" in admin_css and "font-size: .875rem" in user_css
+    assert "font-size: .875rem" in admin_css      # the r7-hint popover went with the old charts panel
     assert ".hint-line { display: flex; align-items: center" in admin_css
     assert 'label:has(> input[type="checkbox"]:not(.switch)) { column-gap: 8px; }' in base_css
     assert ".members-access { display: block; margin-bottom: 24px; }" in admin_css
     assert ".rights-options { min-height: 40px; display: flex; flex-direction: column" in admin_css
-    for template in ("admin_teachers.html", "admin7/absences.html"):
+    for template in ("admin_teachers.html",):          # the only live page using the hint-line header
         markup = (APP_DIR / "templates" / template).read_text(encoding="utf-8")
         assert '<div class="section-sub hint-line">' in markup or '<div class="page-sub hint-line">' in markup
         assert '<p class="section-sub">' not in markup and '<p class="page-sub">' not in markup

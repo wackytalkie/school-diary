@@ -1,0 +1,10 @@
+{
+  "wk.trends.label": "Questionnaires hebdomadaires :",
+  "wk.trends.days": "Jours",
+  "wk.trends.summaries": "Bilans de semaine",
+  "wk.trends.both": "Les deux, côte à côte",
+  "wk.trends.series": "{name} · bilans de semaine",
+  "wk.trends.note": "Jours : on calcule d’abord, pour chaque répondant, la moyenne de ses questionnaires du jour sur la semaine, puis la moyenne entre répondants. Les bilans de semaine forment une série à part (marqueurs vides) et ne sont jamais mélangés aux jours.",
+  "wk.trends.late": "Envoyé en retard",
+  "wk.trends.open_week": "Pas encore envoyé, l’envoi est encore possible"
+}

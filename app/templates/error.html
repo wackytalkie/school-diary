@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{#- Round-9 error page (403 / 404 / 500 and every access refusal). One explanation, one next action.
+    Context: status (int), reason (403 reason code or ''), next_url, next_label_key. No technical details. -#}
+{% set err = 'r9a.err.' %}
+{#- Texts exist for 403 / 404 / 500 / login: other 4xx refusals read as 403, every 5xx as 500. -#}
+{% set kind = 'login' if reason == 'login_required' else 'edit_closed' if reason == 'edit_closed' else ('404' if status == 404 else ('500' if status >= 500 else '403')) %}
+{% set known = ('forbidden', 'project_forbidden', 'project_admin_required', 'owner_required', 'student_owner_required',
+                'project_read_required', 'archived', 'charts_required', 'closed', 'project_required', 'student_forbidden') %}
+{% set why = reason if reason in known else 'forbidden' %}
+{% block title %}{{ t(err ~ 'title_' ~ kind) }}{% endblock %}
+{% block main_class %}err9-main{% endblock %}
+{% block content %}
+<header class="page-head9 err9-head">
+  <span class="err9-icon" aria-hidden="true">{% if kind == '404' %}?{% elif kind == '500' %}!{% else %}<svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>{% endif %}</span>
+  <div>
+    <span class="kicker">{{ t(err ~ 'kicker', code=status) }}</span>
+    <h1>{{ t(err ~ 'title_' ~ kind) }}</h1>
+    <p role="alert">{{ t(err ~ 'why_' ~ why) if kind == '403' else t(err ~ 'text_' ~ kind) }}</p>
+  </div>
+</header>
+<section class="card err9-next">
+  <p>{{ t(err ~ 'next_' ~ kind) }}</p>
+  <a class="btn primary" href="{{ next_url }}">{{ t(next_label_key) }}</a>
+</section>
+{% endblock %}

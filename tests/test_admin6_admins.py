@@ -256,7 +256,7 @@ def test_remove_owner_refused_and_access(admin, added, others, adm, db):
 # --------------------------------------------------------------------------- stage editor (173) and tabs (169)
 
 def test_stage_editor_parent_admin_badge(admin, adm):
-    r = admin.get(f"/admin/stages/{adm['s2'].id}")
+    r = admin.get(f"/admin/stages/{adm['s2'].id}?section=respondents")
     t = r.text
     i = t.index(ADD)
     item = t[t.rindex("<label", 0, i):t.index("</label>", i)]
@@ -267,11 +267,12 @@ def test_stage_editor_parent_admin_badge(admin, adm):
 
 def test_mes_questionnaires_tab(new_client, login, added, admin, adm, db):
     nav = lambda r: r.text.split("<main")[0]
-    assert 'href="/fill"' not in nav(added.get("/admin/campaigns"))         # not "Aussi parent"
-    assert 'href="/fill"' not in nav(admin.get("/admin/campaigns"))
+    assert 'href="/fill"' not in nav(added.get("/admin/projects"))         # not "Aussi parent"
+    assert 'href="/fill"' not in nav(admin.get("/admin/projects"))
     c = new_client()
     assert login(c, ADD).status_code == 303
-    r = c.get("/admin/campaigns")
+    r = c.get("/admin/projects")
     n = nav(r)
-    assert 'href="/fill"' in n and "Remplir" in n and "Gestion :" not in n
-    assert n.index('href="/fill"') < n.index('href="/admin/settings"')
+    assert 'href="/fill"' in n and "Aujourd’hui" in n and "Gestion :" not in n
+    # Today comes first; global settings (/admin/settings) are owner-only and not offered to an added admin.
+    assert n.index('href="/fill"') < n.index('href="/admin/teachers"') and 'href="/admin/settings"' not in n

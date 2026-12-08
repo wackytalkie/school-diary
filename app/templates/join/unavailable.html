@@ -1,0 +1,9 @@
+{% extends "auth/_auth_layout.html" %}
+{% import "auth/_icons.html" as aic %}
+{% block title %}{{ t('r11.join.' ~ reason ~ '_title') }}{% endblock %}
+{% block card %}
+<span class="confirm-icon danger">{{ aic.icon('lock') }}</span>
+<h1 class="auth-after-icon">{{ t('r11.join.' ~ reason ~ '_title') }}</h1>
+<p class="login-intro">{{ t('r11.join.' ~ reason ~ '_body', date=t('r11.date.with_year', date=fmt_weekday(link.valid_until), year=link.valid_until.year)) }}</p>
+<a class="back-link" href="/">← {{ t('auth.back_to_login') }}</a>
+{% endblock %}

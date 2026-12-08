@@ -1,0 +1,6 @@
+{#- Round 10 one-shot notice after delete / archive / restore (sheet 09). ``notice`` = {kind, name, id?}. -#}
+{% if notice %}<div class="a10-toast" role="status"><span aria-hidden="true">✓</span><div>
+{% if notice.kind == 'archived' %}<strong>{{ t('r9a.arch.done', name=notice.name) }}</strong><p>{{ t('r9a.arch.done_text') }}</p>
+{% elif notice.kind == 'restored' %}<strong>{{ t('r9a.arch.restored', name=notice.name) }}</strong><p>{{ t('r9a.arch.restored_text') }}</p>
+{% else %}<strong>{{ t('r9a.del.done', name=notice.name) }}</strong>{% endif %}</div>
+{% if notice.kind == 'archived' and notice.id %}<form method="post" action="/admin/projects/{{ notice.id }}/restore"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="undo"><button class="btn ghost sm" type="submit">{{ t('r9a.arch.undo') }}</button></form>{% endif %}</div>{% endif %}

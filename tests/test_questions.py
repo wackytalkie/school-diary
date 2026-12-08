@@ -13,7 +13,8 @@ def form(**kw):
 
 
 def t(key, **_):
-    return {"answer.yes": "Oui", "answer.no": "Non"}.get(key, key)
+    return {"answer.yes": "Oui", "answer.no": "Non",
+            "r8f.unknown_question": "Question archivée"}.get(key, key)
 
 
 def test_dummy_questionnaire_loads():
@@ -75,9 +76,11 @@ def test_required_missing_key():
 def test_localize_contract():
     loc = localize(Q, "en")
     mood = loc[0]
-    assert set(mood) == {"id", "type", "required", "label", "min", "max", "min_label", "max_label",
-                         "options", "max_length", "max_days_back"}  # max_days_back: round 5 (date questions)
+    assert set(mood) == {"id", "type", "required", "label", "prompt_hint", "min", "max",
+                         "min_label", "max_label", "options", "max_length",
+                         "max_days_back", "scale_labels"}  # scale_labels: per-point wording + old-end fallback
     assert mood["label"] == "Overall mood" and mood["max_label"] == "Very good"
+    assert mood["scale_labels"] == {1: "Very bad", 2: "", 3: "", 4: "", 5: "Very good"}
     assert loc[2]["options"] == [{"id": "lesson", "label": "During the lesson"},
                                  {"id": "break", "label": "During the break"},
                                  {"id": "other", "label": "Other"}]
@@ -94,7 +97,7 @@ def test_form_values_roundtrip():
 def test_answers_display_unknown_ids_and_options():
     disp = answers_display(Q, {"mood": 2, "incident": True, "context": "gone", "zzz": "old", "aaa": False}, "fr", t)
     assert disp == [("Humeur générale", "2"), ("Y a-t-il eu un incident ?", "Oui"), ("Moment", "gone"),
-                    ("aaa", "Non"), ("zzz", "old")]
+                    ("Question archivée", "Non"), ("Question archivée", "old")]
 
 
 @pytest.mark.parametrize("data", [
@@ -135,5 +138,11 @@ def test_replacement_questionnaire_needs_no_code_change(settings, tmp_path, logi
         login(c, "alice@school.demo.edu")
         r = c.get("/entries/new")
         assert [q["id"] for q in r.context["questions"]] == ["homework"]
-        assert c.post("/entries", data={"homework": "yes", "csrf_token": csrf(c)}).status_code == 303
-        assert c.post("/entries", data={"mood": "3", "homework": "yes", "csrf_token": csrf(c)}).status_code == 422
+        from tests.conftest import legacy_fill_path
+        path = legacy_fill_path(c)                      # the live journal form (routes_user9)
+        assert c.post(path, data={"homework": "yes", "csrf_token": csrf(c)}).status_code == 303
+        # a key of the replaced questionnaire is not a question any more: never stored
+        assert c.post(path, data={"mood": "3", "homework": "yes", "csrf_token": csrf(c)}).status_code == 303
+        from app.db import Entry
+        with app2.state.sessionmaker() as s2:
+            assert [e.answers for e in s2.query(Entry).order_by(Entry.id)] == [{"homework": True}] * 2

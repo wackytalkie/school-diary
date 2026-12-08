@@ -35,9 +35,12 @@ class Translations:
                     own = json.load(fh)
             overlay: dict[str, str] = {}
             sources: dict[str, str] = {}
-            # Round 7 work is split between disjoint workers. Their catalogs stay as overlays until the rename
-            # phase merges them. A key may override the base catalog, but two overlays defining it is ambiguous.
-            for extra in sorted(self.directory.glob(f"r7*_{code}.json")):
+            # Parallel round catalogs stay as overlays until their merge. A
+            # key may override the base catalog, but two overlay files may not
+            # define the same key: ownership prefixes keep workers disjoint.
+            extras = sorted(self.directory.glob(f"r7*_{code}.json"))
+            extras += sorted(self.directory.glob(f"r9*_{code}.json"))
+            for extra in extras:
                 with open(extra, encoding="utf-8") as fh:
                     values = json.load(fh)
                 duplicate = set(overlay) & set(values)

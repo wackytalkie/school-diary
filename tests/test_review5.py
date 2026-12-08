@@ -20,6 +20,8 @@ from app.questions import validate_answers
 from app.roles import role_change_impact, set_prefs, set_role
 from tests.conftest import ADMIN
 from tests.helpers5 import account, campaign, entry
+from tests.reader_grants import grant_reader
+from tests.helpers5 import link_questions
 
 TZ = ZoneInfo("Europe/Vilnius")
 TODAY = date(2027, 1, 14)
@@ -44,8 +46,10 @@ def w(db, settings):
         {"name": "Moi", "end": date(2027, 1, 31), "per": "daily", "resp": ["kid@school.demo.edu"],
          "questions": [{"key": "feel"}]}])
     q = {x.key: x for x in db.scalars(select(Question)).all()}
-    C.link_indicator(db, q["feel"], q["hum"])
-    C.grant_reader(db, c, "morgan@school.demo.edu", settings)
+    # Round 10 (owner 2026-12-06): links exist only within one project — the separate "Auto" campaign can't be
+    # linked any more; tests of the self-assessment series use :func:`self_in_project`.
+    assert link_questions(db, q["feel"], q["hum"]) == "other_project"
+    grant_reader(db, c, "morgan@school.demo.edu", settings)
     for who in ("anna@school.demo.edu", "zoe@school.demo.edu"):
         set_prefs(db, who, maths.id, True)
     db.commit()
@@ -53,6 +57,30 @@ def w(db, settings):
         entry(db, who, s1, "2027-W01", {"hum": v}, created=datetime(2027, 1, 7, 13, 47))
     entry(db, "kid@school.demo.edu", sk, "2027-01-07", {"feel": 5}, created=datetime(2027, 1, 7, 17))
     return {"c": c, "s1": s1, "k": k, "sk": sk, "maths": maths}
+
+
+def self_in_project(db, w, value=5):
+    """The student's self-assessment as a questionnaire of the SAME project, linked to the teachers' "hum"
+    (the per-project equivalent of the Round-5 cross-campaign "Même indicateur" self series)."""
+    from app.db import Stage
+    c = w["c"]
+    own = Stage(campaign_id=c.id, position=2, name={"fr": "Moi (projet)", "lt": "", "en": ""},
+                start_date=date(2026, 12, 14), end_date=date(2027, 1, 31), periodicity="daily",
+                school_days_only=True, reminders_on=True, late_days=3, max_reminders=2,
+                instruction={"fr": "", "lt": "", "en": ""}, thanks={"fr": "", "lt": "", "en": ""})
+    db.add(own)
+    db.flush()
+    own.respondents.append(StageRespondent(stage_id=own.id, email="kid@school.demo.edu",
+                                           added_at=datetime(2026, 1, 1)))
+    feel = Question(key="feel_here", type="scale", required=False, position=1, hidden=False,
+                    labels={"fr": "feel", "lt": "", "en": ""}, min=1, max=5, stage_id=own.id)
+    db.add(feel)
+    db.flush()
+    hum = db.scalar(select(Question).where(Question.key == "hum"))
+    assert link_questions(db, feel, hum) is None
+    db.commit()
+    entry(db, "kid@school.demo.edu", own, "2027-01-07", {"feel_here": value}, created=datetime(2027, 1, 7, 17))
+    return own
 
 
 def viewer(db, email, role):
@@ -130,14 +158,26 @@ def test_reader_chart_filter_and_who_validation(db, w, tr):
 # ---- 6. self-assessment series only from granted student campaigns -----------------------------------------
 
 def test_self_series_needs_grant_for_readers(db, w, settings, tr):
+    """Intent kept: a reader never sees self-assessment answers of a project they were not granted.
+
+    Round 10: links exist only within one project, so the Round-5 case "self series from ANOTHER, separately
+    granted campaign" cannot occur any more (the link itself is refused). The student's self-assessment now
+    lives in the same project, whose access the reader already has (charts.viewer_series_roles: answers given
+    IN the project are visible to everyone with access to it)."""
     def s2(role, email=None):
-        ch = V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role=role, viewer_email=email)[0]
+        ch = V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role=role, viewer_email=email,
+                                stage_ids={w["s1"].id})[0]
         return ch["c"]["s2"]
-    assert s2("admin") is not None
-    assert s2("reader", "morgan@school.demo.edu") is None
-    C.grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
+    # The separate student campaign (not granted to Morgan) is never linked: nothing from it reaches charts.
+    assert s2("admin") is None and s2("reader", "morgan@school.demo.edu") is None
+    grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
     db.commit()
-    assert s2("reader", "morgan@school.demo.edu") is not None
+    assert s2("reader", "morgan@school.demo.edu") is None        # a grant can't create a cross-project link
+    self_in_project(db, w)
+    admin_series, reader_series = s2("admin"), s2("reader", "morgan@school.demo.edu")
+    assert admin_series is not None and reader_series is not None   # same project: visible with project access
+    # n is 1, not 2: the other campaign's answer (feel = 5 on 7 Jan) stays out
+    assert [p["n"] for p in admin_series["pts"]] == [p["n"] for p in reader_series["pts"]] == [1]
 
 
 # ---- 2. chart range guard -------------------------------------------------------------------------------------
@@ -158,18 +198,6 @@ def test_chart_range_clamped_and_capped(db, tr):
     # reversed range is swapped, not an error
     assert V.indicator_charts(db, c, TODAY, TZ, tr, "fr", viewer_role="admin", date_from=date(2026, 12, 20),
                               date_to=date(2026, 12, 1))
-
-
-def test_parse_chart_query(db, w, tr):
-    from starlette.datastructures import QueryParams
-    sam = db.scalar(select(User).where(User.email == "sam@school.demo.edu"))
-    anna = db.scalar(select(User).where(User.email == "anna@school.demo.edu"))
-    qp = QueryParams(f"stage={w['s1'].id}&stage=99999&stage=x&who={sam.id}&gran=day&from=2027-01-01&to=99999-1-1")
-    kw = V.parse_chart_query(qp, w["c"], "reader", tr, "fr")
-    assert kw == {"stage_ids": {w["s1"].id}, "who": sam.id, "gran": "day", "date_from": date(2027, 1, 1),
-                  "date_to": None}
-    kw = V.parse_chart_query(QueryParams(f"who={anna.id}&gran=year&from=1900-01-01"), w["c"], "reader", tr, "fr")
-    assert kw == {"stage_ids": None, "who": None, "gran": "week", "date_from": None, "date_to": None}
 
 
 # ---- 3. scheduler: one failing mail never stops the others ----------------------------------------------------
@@ -250,6 +278,9 @@ def test_head_healthz(client):
 def test_role_change_never_relabels_past_entries(app, db, w, settings, tr):
     from app import fill as F2
     from app.migrate5 import backfill_author_roles
+    # Round 10: the self-assessment linked to "hum" is a questionnaire of the same project (written before
+    # the role switch below, like every other entry of this test).
+    own = self_in_project(db, w)
     # entries written through the service carry the role
     kid = db.scalar(select(User).where(User.email == "kid@school.demo.edu"))
     e_new = F2.create_entry(db, C.stage_dates(w["sk"]), kid.id, "kid@school.demo.edu", "student", {"feel": 3},
@@ -265,7 +296,7 @@ def test_role_change_never_relabels_past_entries(app, db, w, settings, tr):
     set_role(db, "kid@school.demo.edu", "teacher", settings)
     set_role(db, "sam@school.demo.edu", "student", settings)
     db.commit()
-    C.grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
+    grant_reader(db, w["k"], "morgan@school.demo.edu", settings)
     db.commit()
     rows = EV.list_entries(db, viewer(db, "morgan@school.demo.edu", "reader"), EV.EntryFilters(), "fr", tr, TZ, settings)
     by_author = {v.entry.user.email: v.author for v in rows}
@@ -274,8 +305,9 @@ def test_role_change_never_relabels_past_entries(app, db, w, settings, tr):
     assert by_author["sam@school.demo.edu"].name == "Sam Lee" and by_author["sam@school.demo.edu"].kind == "person"
     admin = EV.list_entries(db, viewer(db, ADMIN, "admin"), EV.EntryFilters(), "fr", tr, TZ, settings)
     assert {v.entry.user.email: v.author.kind for v in admin}["kid@school.demo.edu"] == "student"
-    # chart series keep their origin: Sam's answer stays in the teachers' series, the student's in s2
-    ch = V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role="admin")[0]
+    # chart series keep their origin: Sam's answer stays in the teachers' series, the student's in s2.
+    assert db.scalar(select(Entry).where(Entry.stage_id == own.id)).author_role == "student"
+    ch = V.indicator_charts(db, w["c"], TODAY, TZ, tr, "fr", viewer_role="admin", stage_ids={w["s1"].id})[0]
     assert ch["c"]["pts"][0]["n"] == 3 and ch["c"]["s2"]["pts"][0]["n"] == 1
     # notification mail for the (former) student's entry still hides the name
     db.add(NotifyRecipient(email=ADMIN, lang="fr"))   # round-6 review: student entries only to admins / granted

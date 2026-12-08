@@ -1,0 +1,17 @@
+{% extends "q9/_layout.html" %}{% from "q9/_layout.html" import crumbs, csrf with context %}
+{% block title %}{{ t(rq ~ 'path.title') }}{% endblock %}
+{% block content %}
+{{ crumbs(project, project_name, current=t(rq ~ 'path.create')) }}
+<header class="page-head9"><div><h1>{{ t(rq ~ 'path.title') }}</h1><p>{{ t(rq ~ 'path.subtitle') }}</p></div></header>
+<section class="q9-path-grid">
+  <article class="card q9-path card-highlight9"><span class="badge accent">{{ t(rq ~ 'recommended') }}</span><div class="q9-path-icon" aria-hidden="true">☑</div><h2>{{ t(rq ~ 'path.guided') }}</h2><p>{{ t(rq ~ 'path.guided_intro') }}</p>
+    <ol><li>{{ t(rq ~ 'path.guided_1') }}</li><li>{{ t(rq ~ 'path.guided_2') }}</li><li>{{ t(rq ~ 'path.guided_3') }}</li><li>{{ t(rq ~ 'path.guided_4') }}</li><li>{{ t(rq ~ 'path.guided_5') }}</li></ol>
+    <form method="post" action="/admin/projects/{{ project.id }}/questionnaires/new">{{ csrf() }}<input type="hidden" name="mode" value="guided"><button class="btn primary" type="submit">{{ t(rq ~ 'path.start_guided') }}</button></form>
+  </article>
+  <article class="card q9-path"><div class="q9-path-icon" aria-hidden="true">☷</div><h2>{{ t(rq ~ 'path.manual') }}</h2><p>{{ t(rq ~ 'path.manual_intro') }}</p>
+    <ul><li>{{ t(rq ~ 'path.manual_1') }}</li><li>{{ t(rq ~ 'path.manual_2') }}</li><li>{{ t(rq ~ 'path.manual_3') }}</li></ul>
+    <form method="post" action="/admin/projects/{{ project.id }}/questionnaires/new">{{ csrf() }}<input type="hidden" name="mode" value="manual"><button class="btn secondary" type="submit">{{ t(rq ~ 'path.open_manual') }}</button></form>
+  </article>
+</section>
+<aside class="q9-callout q9-path-hint"><strong>{{ t(rq ~ 'path.switch_lead') }}</strong> {{ t(rq ~ 'path.switch_body') }}</aside>
+{% endblock %}

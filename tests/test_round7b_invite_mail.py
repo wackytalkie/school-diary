@@ -20,7 +20,7 @@ def outbox(app, settings):
 
 def test_new_account_project_invitation_names_project_and_role(admin, db, modern, outbox):
     c = modern["c"]
-    r = post(admin, f"/admin/campaigns/{c.id}/members/invite",
+    r = post(admin, f"/admin/projects/{c.id}/members/invite",
              {"list": "fresh.teacher@school.demo.edu", "role": "teacher", "lang": "fr"})
     assert r.status_code == 200
     msgs = [m for m in outbox if m["To"] == "fresh.teacher@school.demo.edu"]
@@ -32,7 +32,10 @@ def test_new_account_project_invitation_names_project_and_role(admin, db, modern
     for text in ("Invitation", "vous invite au projet", "Élève:", "Rôle:", "Dates:"):
         assert text in body
     assert body.count("Élève:") == 1
-    assert "Rôle: Enseignant(e)" in body and " → " in body
+    assert "Alex Morgan vous invite au projet" in body
+    assert f"Élève: {modern['student'].label}" in body
+    assert "Rôle: Enseignant(e)" in body
+    assert "Dates: du 23 nov. 2026 au 7 févr. 2027" in body   # Fix10 D30 short date family (cross-year: both years)
     html = msgs[0].get_body(("html",)).get_content()
     assert "background-color:#F7F8FA" in html
     assert "border-radius:12px" in html and 'href="' in html

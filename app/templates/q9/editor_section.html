@@ -1,0 +1,124 @@
+{% extends "q9/_layout.html" %}
+{% from "q9/_layout.html" import crumbs, csrf, initials with context %}
+{% block title %}{{ stage_name }}{% endblock %}
+{% macro field_error(field) -%}{% if error_texts.get(field) %}<p class="error" id="err-{{ field }}" role="alert">{{ error_texts[field] }}</p>{% endif %}{%- endmacro %}
+{% macro field_invalid(field) -%}{% if error_texts.get(field) %} aria-invalid="true" aria-describedby="err-{{ field }}"{% endif %}{%- endmacro %}
+{% block content %}
+{% set wk = 'wk.admin.' %}{% set is_weekly = stage.periodicity == 'weekly' %}
+{{ crumbs(project, project_name, stage=stage) }}
+<header class="page-head9">
+  {% include "q9/_heading.html" %}
+  <div class="q9-head-actions"><a class="btn secondary" href="/admin/stages/{{ stage.id }}/preview">{{ t(rq ~ 'preview') }}</a></div>
+</header>
+<div class="q9-editor-shell">
+  <aside class="card q9-editor-side">
+    <h2>{{ t(rq ~ 'questionnaire') }}</h2>
+    <a href="/admin/stages/{{ stage.id }}">{{ t(rq ~ 'questions.nav') }} <span>{{ questions|length }}</span></a>
+    <a{% if section == 'respondents' %} class="active"{% endif %} href="?section=respondents">{{ t(rq ~ 'respondents_frequency') }}</a>
+    <a{% if section == 'schedule' %} class="active"{% endif %} href="?section=schedule">{{ t(rq ~ 'review.schedule') }}</a>
+    <a{% if section == 'messages' %} class="active"{% endif %} href="?section=messages">{{ t(rq ~ 'messages') }}</a>
+    <a{% if section == 'review' %} class="active"{% endif %} href="?section=review">{{ t(rq ~ 'review') }}</a>
+    <div class="q9-side-status"><strong>{{ t(rq ~ 'draft') if stage.setup_state == 'draft' else t(rq ~ 'ready') }}</strong><span>{{ t(rq ~ 'manual.not_visible') if stage.setup_state == 'draft' else t(rq ~ 'manual.ready_hint') }}</span></div>
+  </aside>
+  <section class="card q9-editor-main">
+  {% if read_only %}<div class="alert warn" role="status">{{ t('r11q.read_only') if questionnaire_archived else t(rq ~ 'read_only') }}</div>{% endif %}
+  {% if error_texts %}<div class="alert danger" role="alert"><strong>{{ t('qform.has_errors') }}</strong><ul>{% for message in error_texts.values() %}<li>{{ message }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if notice_text %}<div class="alert danger" role="alert">{{ notice_text }}</div>{% endif %}
+  {% if section == 'respondents' %}
+    <div class="q9-editor-head"><div><h2>{{ t(rq ~ 'respondents_frequency') }}</h2><p>{{ t(rq ~ 'who.subtitle') }}</p></div></div>
+    <form method="post" action="/admin/stages/{{ stage.id }}/manual" id="respondents-form">
+      {{ csrf() }}<input type="hidden" name="section" value="respondents">
+      <div class="q9-respondent-groups">
+      {% for group in respondent_groups %}
+        <section class="q9-respondent-group">
+          <h3 class="resp-group">{{ t(rq ~ 'role_group.' ~ group.role) }} <span class="muted small">{{ group.selected }} / {{ group.people|length }}</span></h3>
+          <div class="q9-person-picks">
+          {% for person in group.people %}
+            <label class="q9-person"><input type="checkbox" name="respondents" value="{{ person.email }}"{% if person.email in selected_respondents %} checked{% endif %}><span class="q9-avatar role-{{ person.role }}">{{ initials(person.name) }}</span><span><strong>{{ person.name }}</strong><small>{{ t(rq ~ 'role.' ~ person.role) }} · {{ person.email }}{% if person.is_admin %} <span class="badge accent outline">{{ t(rq ~ 'project_admin') }}</span>{% endif %}</small></span></label>
+          {% endfor %}
+          </div>
+        </section>
+      {% endfor %}
+      </div>
+      {{ field_error('respondents') }}
+      <fieldset class="q9-choice-field">
+        <legend>{{ t(rq ~ 'frequency') }}</legend>
+        <div class="q9-choice-row">{% for item in ('once','daily','weekly','custom') %}<label class="q9-radio-card"><input type="radio" name="periodicity" value="{{ item }}"{% if (values.get('periodicity') or stage.periodicity) == item %} checked{% endif %}{% if not editable.periodicity %} disabled{% endif %}><span><strong>{{ t(rq ~ 'frequency.' ~ item) }}</strong><small>{{ t(rq ~ 'frequency.' ~ item ~ '_hint') }}</small></span></label>{% endfor %}</div>
+        {% if state == 'current' and editable.periodicity %}<p class="hint">{{ t(rq ~ 'frequency.editable_until_answer') }}</p>{% elif has_answers and not editable.periodicity %}<p class="hint">{{ t(rq ~ 'frequency.locked') }}</p>{% endif %}{{ field_error('periodicity') }}
+      </fieldset>
+      {% if not read_only %}<div class="q9-form-actions"><button class="btn primary" type="submit">{{ t('form.save') }}</button></div>{% endif %}
+    </form>
+  {% elif section == 'schedule' %}
+    <div class="q9-editor-head"><div><h2>{{ t(rq ~ 'review.schedule') }}</h2><p>{{ t(rq ~ 'schedule.subtitle', frequency=t(rq ~ 'frequency.' ~ stage.periodicity)) }}</p></div></div>
+    {% if errors.schedule and not error_texts %}<div class="alert danger" role="alert">{{ t(errors.schedule) }}</div>{% endif %}
+    <form method="post" action="/admin/stages/{{ stage.id }}/manual" id="schedule-form">
+      {{ csrf() }}<input type="hidden" name="section" value="schedule">
+      <div class="q9-form-grid two">
+        <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.start') }}</label><input type="date" name="start_date" value="{{ values.start_date if 'start_date' in values else (schedule_start.isoformat() if schedule_start else '') }}"{% if not editable.start_date %} disabled{% endif %}>{{ field_error('start_date') }}{% if state == 'current' and editable.start_date %}<small>{{ t(rq ~ 'frequency.editable_until_answer') }}</small>{% elif has_answers and not editable.start_date %}<small>{{ t(rq ~ 'schedule.start_locked') }}</small>{% endif %}</div>
+        <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.end') }}</label><input type="date" name="end_date" value="{{ values.end_date if 'end_date' in values else (stage.end_date.isoformat() if stage.end_date else '') }}"{% if not editable.end_date %} disabled{% endif %}>{{ field_error('end_date') }}</div>
+        {% if is_weekly %}
+        {% set due = values.due_weekday|int if 'due_weekday' in values else due_weekday %}{% set mode = values.period_mode if 'period_mode' in values else stage.period_mode %}
+        <div class="fld"><label class="flabel" for="due-weekday">{{ t(wk ~ 'due_day') }}</label><select id="due-weekday" name="due_weekday"{{ field_invalid('due_weekday') }}>{% for day in range(7) %}<option value="{{ day }}"{% if day == due %} selected{% endif %}>{{ t(rq ~ 'weekday.' ~ day) }}</option>{% endfor %}</select>{{ field_error('due_weekday') }}<small>{{ t(wk ~ 'due_day_hint') }}</small></div>
+        <div class="fld"><label class="flabel" for="period-mode">{{ t(wk ~ 'covers') }}</label><select id="period-mode" name="period_mode"{{ field_invalid('period_mode') }}>{% for item in period_modes %}<option value="{{ item }}"{% if item == mode %} selected{% endif %}>{{ t(wk ~ 'covers.' ~ item) }}</option>{% endfor %}</select>{{ field_error('period_mode') }}<small>{{ t(wk ~ 'covers_hint') }}</small></div>
+        <div class="fld"><label class="flabel" for="reminder-time">{{ t(rq ~ 'schedule.reminder_time') }}</label><input id="reminder-time" type="text" inputmode="numeric" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" placeholder="16:00" name="reminder_time" value="{{ values.reminder_time if 'reminder_time' in values else (stage.reminder_time or '16:00') }}"{{ field_invalid('reminder_time') }}>{{ field_error('reminder_time') }}</div>
+        {% else %}
+        <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.reminder_time') }}</label><input type="text" inputmode="numeric" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" placeholder="16:00" name="reminder_time" value="{{ stage.reminder_time or '16:00' }}"></div>
+        {% endif %}
+        <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.breaks') }}</label>{% set school_days = values.school_days_only if 'school_days_only' in values else stage.school_days_only %}<select name="school_breaks"{% if not editable.school_days_only %} disabled{% endif %}><option value="exclude"{% if school_days %} selected{% endif %}>{{ t(rq ~ 'schedule.exclude_breaks') }}</option><option value="include"{% if not school_days %} selected{% endif %}>{{ t(rq ~ 'schedule.include_breaks') }}</option></select></div>
+        {% if is_weekly %}
+        <div class="fld"><label class="flabel" for="late-days">{{ t(rq ~ 'schedule.available') }}</label><input id="late-days" type="number" name="late_days" min="0" max="366" required value="{{ values.late_days if 'late_days' in values else stage.late_days }}"{{ field_invalid('late_days') }}>{{ field_error('late_days') }}<small>{{ t(wk ~ 'available_hint') }}</small></div>
+        <div class="fld"><label class="flabel" for="max-reminders">{{ t(rq ~ 'schedule.max_reminders') }}</label><input id="max-reminders" type="number" name="max_reminders" min="0" max="366" required value="{{ values.max_reminders if 'max_reminders' in values else stage.max_reminders }}"{{ field_invalid('max_reminders') }}>{{ field_error('max_reminders') }}<small>{{ t(wk ~ 'max_reminders_hint') }}</small></div>
+        <div class="fld"><label class="flabel" for="max-days-back">{{ t(wk ~ 'days_back') }}</label><input id="max-days-back" type="number" name="max_days_back" min="0" max="366" required value="{{ values.max_days_back if 'max_days_back' in values else stage.max_days_back }}"{{ field_invalid('max_days_back') }}>{{ field_error('max_days_back') }}<small>{{ t(wk ~ 'days_back_hint') }}</small></div>
+      </div>
+      <label class="q9-toggle-row"><span><strong>{{ t(rq ~ 'schedule.reminder') }}</strong><small>{{ t(rq ~ 'schedule.reminder_hint') }}</small></span><input type="checkbox" class="switch" name="reminders_on" value="1"{% if (values.reminders_on if 'reminders_on' in values else stage.reminders_on) %} checked{% endif %}></label>
+      <div id="custom-schedule" class="q9-details"><strong>{{ t(rq ~ 'schedule.advanced') }}</strong><p>{{ t(rq ~ 'schedule.advanced_hint') }}</p><a class="btn secondary" href="?section=respondents">{{ t(rq ~ 'respondents_frequency') }}</a></div>
+      {% set due_name = t(wk ~ 'on.' ~ weekly_rule.due) %}
+      <div class="q9-callout"><strong>{% if weekly_rule.span == 0 %}{{ t(wk ~ 'rule_same_day', due=due_name) }}{% elif weekly_rule.span < 7 %}{{ t(wk ~ 'rule_until', due=due_name, until=t(wk ~ 'until.' ~ weekly_rule.until)) }}{% else %}{{ pl(wk ~ 'rule_long', stage.late_days, due=due_name) }}{% endif %}</strong>{% if stage.period_mode != 'week' %} {{ t(wk ~ 'rule_extra') }}{% endif %}</div>
+        {% else %}
+        <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.available') }}</label><input type="number" name="late_days" min="0" max="366" value="{{ values.late_days if 'late_days' in values else stage.late_days }}">{{ field_error('late_days') }}<small>{{ t(rq ~ 'schedule.available_hint') }}</small></div>
+        <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.max_reminders') }}</label><input type="number" name="max_reminders" min="0" max="366" value="{{ values.max_reminders if 'max_reminders' in values else stage.max_reminders }}">{{ field_error('max_reminders') }}</div>
+      </div>
+      <label class="q9-toggle-row"><span><strong>{{ t(rq ~ 'schedule.reminder') }}</strong><small>{{ t(rq ~ 'schedule.reminder_hint') }}</small></span><input type="checkbox" class="switch" name="reminders_on" value="1"{% if (values.reminders_on if 'reminders_on' in values else stage.reminders_on) %} checked{% endif %}></label>
+      {% if stage.periodicity == 'custom' %}
+      <section class="q9-custom-schedules">
+        <h3>{{ t(rq ~ 'schedule.advanced') }}</h3>
+        <p>{{ t(rq ~ 'schedule.advanced_hint') }}</p>
+        <input type="hidden" name="schedule_count" value="{{ schedule_rows|length }}">
+        {% if schedule_rows|length == 1 %}<input type="hidden" name="effective_from" value="{{ today if schedule_rows[0].version and schedule_rows[0].version.effective_from < today else schedule_rows[0].version.effective_from if schedule_rows[0].version else stage.start_date }}">{% endif %}
+        {% for row in schedule_rows %}{% set version=row.version %}{% set prefix='schedule_' ~ loop.index0 ~ '_' %}
+        <fieldset class="q9-details"{% if row.disabled %} disabled{% endif %}>
+          <input type="hidden" name="{{ prefix }}email" value="{{ row.email }}">
+          <input type="hidden" name="{{ prefix }}subject_id" value="{{ row.subject_id or '' }}">
+          <label class="q9-check"><input type="checkbox" name="{{ prefix }}active" value="1" checked> <strong>{{ row.name }}</strong>{% if row.subject %} · {{ row.subject.labels.get(lang) or row.subject.labels.get('fr') }}{% endif %}</label>
+          {% if row.disabled %}<p class="q9-schedule-blocked">{{ t(rq ~ 'schedule.no_subjects') }} <a href="/admin/projects/{{ project.id }}/members?subjects={{ row.email|urlencode }}">{{ t(rq ~ 'schedule.assign_subjects') }}</a></p>{% endif %}
+          {% if not row.disabled %}
+          <div class="q9-check-row">{% for day in range(5) %}<label class="q9-check"><input type="checkbox" name="{{ prefix }}weekdays" value="{{ day }}"{% if not version or day in version.weekdays %} checked{% endif %}>{{ t(rq ~ 'weekday.' ~ day) }}</label>{% endfor %}</div>
+          <div class="q9-form-grid two">
+            <div class="fld"><label class="flabel">{{ t('r7.admin.effective_from') }}</label><input type="date" name="{{ prefix }}effective_from" value="{{ today if version and version.effective_from < today else version.effective_from if version else stage.start_date }}"></div>
+            <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.time_mode') }}</label><select name="{{ prefix }}time_mode"><option value="morning"{% if not version or version.time_mode == 'morning' %} selected{% endif %}>{{ t('r7.admin.morning') }}</option><option value="afternoon"{% if version and version.time_mode == 'afternoon' %} selected{% endif %}>{{ t('r7.admin.afternoon') }}</option><option value="exact"{% if version and version.time_mode == 'exact' %} selected{% endif %}>{{ t('r7.admin.exact_time') }}</option></select></div>
+            <div class="fld"><label class="flabel">{{ t('r7.admin.exact_time') }}</label><input type="text" inputmode="numeric" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" placeholder="08:30" name="{{ prefix }}exact_time" value="{{ version.exact_time if version and version.exact_time else '' }}"></div>
+            <div class="fld"><label class="flabel">{{ t(rq ~ 'schedule.reminder_delay') }}</label><input type="number" name="{{ prefix }}reminder_delay" min="1" max="366" value="{{ version.reminder_delay if version else 1 }}"><small>{{ t(rq ~ 'schedule.reminder_delay_hint') }}</small></div>
+          </div>
+          {% endif %}
+        </fieldset>
+        {% endfor %}
+      </section>
+      {% else %}
+      <div id="custom-schedule" class="q9-details"><strong>{{ t(rq ~ 'schedule.advanced') }}</strong><p>{{ t(rq ~ 'schedule.advanced_hint') }}</p><a class="btn secondary" href="?section=respondents">{{ t(rq ~ 'respondents_frequency') }}</a></div>
+      {% endif %}
+      <div class="q9-callout"><strong>{{ t(rq ~ 'schedule.expected', n=expected_count) }}</strong> {{ t(rq ~ 'schedule.expected_hint') }}</div>
+      {% endif %}
+      {% if not read_only %}<div class="q9-form-actions"><button class="btn primary" type="submit">{{ t('form.save') }}</button></div>{% endif %}
+    </form>
+  {% elif section == 'messages' %}
+    <div class="q9-editor-head"><div><h2>{{ t(rq ~ 'messages') }}</h2></div></div>
+    <form method="post" action="/admin/stages/{{ stage.id }}/manual">{{ csrf() }}<input type="hidden" name="section" value="messages"><h3>{{ t(rq ~ 'name') }}</h3><div class="q9-form-grid three">{% for code in ('fr','lt','en') %}<div class="fld"><label class="flabel">{{ t(rq ~ 'language.' ~ code) }}</label><input name="name_{{ code }}" value="{{ values['name_' ~ code] if ('name_' ~ code) in values else stage.name.get(code,'') }}" required>{{ field_error('name_' ~ code) }}</div>{% endfor %}</div><h3>{{ t(rq ~ 'instructions') }}</h3><div class="q9-form-grid three">{% for code in ('fr','lt','en') %}<div class="fld"><label class="flabel">{{ t(rq ~ 'language.' ~ code) }}</label><textarea name="instruction_{{ code }}" maxlength="500">{{ values['instruction_' ~ code] if ('instruction_' ~ code) in values else stage.instruction.get(code,'') }}</textarea>{{ field_error('instruction_' ~ code) }}</div>{% endfor %}</div><h3>{{ t(rq ~ 'thanks') }}</h3><div class="q9-form-grid three">{% for code in ('fr','lt','en') %}<div class="fld"><label class="flabel">{{ t(rq ~ 'language.' ~ code) }}</label><textarea name="thanks_{{ code }}">{{ values['thanks_' ~ code] if ('thanks_' ~ code) in values else stage.thanks.get(code,'') }}</textarea>{{ field_error('thanks_' ~ code) }}</div>{% endfor %}</div>{% if not read_only %}<div class="q9-form-actions"><button class="btn primary" type="submit">{{ t('form.save') }}</button></div>{% endif %}</form>
+  {% else %}
+    <div class="q9-editor-head"><div><h2>{{ t(rq ~ 'review') }}</h2><p>{{ t(rq ~ 'review.subtitle') }}</p></div></div>
+    <div class="q9-review-grid"><section><h3>{{ t(rq ~ 'questionnaire') }}</h3><p>{{ pl(rq ~ 'questions.count', questions|length) }} · {{ pl('r11q.respondents', selected_respondents|length) }}</p>{% if not read_only %}<a class="btn ghost" href="?section=messages">{{ t(rq ~ 'edit') }}</a>{% endif %}</section><section><h3>{{ t(rq ~ 'review.schedule') }}</h3><p>{% if stage.start_date and stage.end_date %}{{ fmt_range(stage.start_date, stage.end_date) }}{% elif stage.start_date %}{{ fmt_day(stage.start_date, year=True) }} – {{ t(rq ~ 'schedule.open_ended') }}{% else %}—{% endif %} · {% if is_weekly %}{{ t(rq ~ 'r10.freq.weekly_on', day=t(rq ~ 'r10.weekdays.' ~ due_weekday)) }}{% else %}{{ t(rq ~ 'frequency.' ~ stage.periodicity) }}{% endif %}</p>{% if not read_only %}<a class="btn ghost" href="?section=schedule">{{ t(rq ~ 'edit') }}</a>{% endif %}</section></div>
+    <div class="q9-callout"><strong>{{ t(rq ~ 'schedule.expected', n=expected_count) }}</strong></div>
+    {% if not read_only %}<div class="q9-form-actions"><a class="btn danger" href="/admin/stages/{{ stage.id }}/{{ 'archive' if has_answers else 'delete' }}">{{ t('r11q.archive_action') if has_answers else t('r11q.delete_action') }}</a></div>{% endif %}
+  {% endif %}
+  </section>
+</div>
+{% endblock %}

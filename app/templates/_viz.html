@@ -46,7 +46,7 @@
   {# today #}
   {% if tl.today_x %}
   <line class="tl-today" x1="{{ tl.today_x }}" x2="{{ tl.today_x }}" y1="{{ tl.y_week + 8 }}" y2="{{ tl.y_flag }}"/>
-  <g class="tl-today-flag"><rect x="{{ tl.today_x - 56 }}" y="{{ tl.y_flag }}" width="112" height="20" rx="10"/><text x="{{ tl.today_x }}" y="{{ tl.y_flag + 14 }}" text-anchor="middle">{{ tl.today_label }}</text></g>
+  <g class="tl-today-flag">{% set fw = [112, (tl.today_label|length) * 6.6 + 22]|max %}<rect x="{{ tl.today_x - fw / 2 }}" y="{{ tl.y_flag }}" width="{{ fw }}" height="20" rx="10"/><text x="{{ tl.today_x }}" y="{{ tl.y_flag + 14 }}" text-anchor="middle">{{ tl.today_label }}</text></g>
   {% endif %}
 </svg>
 </div>

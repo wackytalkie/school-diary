@@ -7,3 +7,5 @@ backup.log
 .venv/
 Claude outputs/
 .DS_Store
+.deploy-tag
+_codex/

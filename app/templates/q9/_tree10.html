@@ -1,0 +1,46 @@
+{% set rq = "r9q." %}
+{#- Round 10 shared tree (Reuse questions / Link similar question). Rows are nested <details> so branches open and
+close without JS; checkboxes inside <summary> labels never toggle the branch. ``mode`` = reuse | link. -#}
+{% macro chev() -%}<span class="pk-chev" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg></span>{%- endmacro %}
+{% macro title(node) -%}{% if node.code %}<span class="pk-code">{{ node.code }} ·</span> {% endif %}<span class="pk-label">{% for part, hit in node.parts %}{% if hit %}<mark>{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}</span>{%- endmacro %}
+{% macro counts_base(node, mode) -%}
+{%- set rr = 'r9q.r10.' -%}
+{%- if node.kind == 'project' -%}{{ pl(rr ~ 'tree.n_questionnaires', node.children|length) }} · {% elif node.kind == 'stage' %}{{ t(rq ~ 'questionnaire') }} · {% elif node.kind == 'category' %}{{ t(rq ~ 'structure.category') }} · {% else %}{{ t(rq ~ 'structure.group') }} · {% endif -%}
+{%- if node.total == 0 %}{{ t(rq ~ 'questions.empty') }}{% elif mode == 'link' %}{{ pl(rr ~ 'tree.n_chartable', node.total) }}{% else %}{{ pl(rq ~ 'questions.count', node.total) }}{% endif -%}
+{%- if mode == 'link' and node.linked %} · {{ t(rr ~ 'tree.already_linked_n', n=node.linked) }}{% endif -%}
+{%- endmacro %}
+{% macro counts(node, tree, mode) -%}
+{%- set base = counts_base(node, mode) -%}<small data-base="{{ base }}">{{ base }}{% if tree.search and node.shown and node.shown < node.total %} · {{ pl('r9q.r10.tree.n_matches', node.shown) }}{% endif %}</small>
+{%- endmacro %}
+{% macro meta(node) -%}
+{%- set m = node.meta -%}{{ t(rq ~ 'type.' ~ m.type) }}{% if m.scale %} {{ m.scale }}{% elif m.type == 'change' %} {{ t(rq ~ 'meta.change_range') }}{% endif %}{% if m.unit %} · {{ m.unit }}{% endif %} · {% for role in m.roles %}{{ t(rq ~ 'role.' ~ role) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if m.hidden %} · {{ t(rq ~ 'hidden') }}{% endif %}
+{%- endmacro %}
+{% macro question(node, tree, mode, picker=None) -%}
+{%- set m = node.meta -%}{%- set q = node.obj -%}{%- set rr = 'r9q.r10.' -%}
+{%- set ticked = q.id in tree.selected or m.linked -%}
+<div class="pk-row pk-question d{{ node.depth }}{% if mode == 'link' and m.linked %} is-linked{% endif %}{% if picker and q.id in picker.bad %} has-error{% endif %}" role="treeitem" aria-level="{{ node.depth + 1 }}" data-q="{{ q.id }}" data-stage="{{ m.stage_id }}"{% if m.problem %} data-problem{% endif %}{% if mode == 'link' and m.relink %} data-relink{% endif %}{% if node.hidden %} hidden{% endif %}><span class="pk-chev-space"></span>
+<label class="pk-hit"><input type="checkbox" name="{{ 'link_pick' if mode == 'link' else 'pick' }}" value="{{ q.id }}"{% if mode == 'link' %} form="q9-qform"{% endif %}{% if ticked %} checked{% endif %}{% if not m.selectable %} disabled{% endif %}><span class="pk-text"><span class="pk-title">{{ title(node) }}</span><small>{{ meta(node) }}{% if mode == 'link' and m.note %}<span class="pk-soft pk-note"> · {{ m.note }}</span>{% endif %}{% if mode == 'link' and m.group_others %} · {{ pl(rr ~ 'link.group_others', m.group_others) }}{% endif %}</small>
+{%- if m.reason == 'date_taken' %}<small class="pk-soft">{{ t(rr ~ 'tree.date_taken') }}</small>{% endif -%}
+{%- if mode == 'link' and m.error %}<span class="pk-error" data-err="problem"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5v4M8 10.8v.2"/></svg><span>{{ m.error }}</span></span>{% endif -%}
+{%- if mode == 'link' and not m.problem %}<span class="pk-error" data-err="same"{% if not (picker and q.id in picker.same) %} hidden{% endif %}><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5v4M8 10.8v.2"/></svg><span>{{ m.same_error }}</span></span>{% endif -%}
+</span></label>{% if mode == 'link' and m.linked %}<span class="badge neutral">{{ t(rr ~ 'link.already_linked') }}</span>{% endif %}
+{%- if mode == 'link' and m.relink %}{% set confirmed = picker and q.id in picker.relinked %}<div class="pk-relink{% if confirmed %} is-confirmed{% endif %}" data-relink-box><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5v4M8 10.8v.2"/></svg><div><p>{{ m.warn }}</p><p class="pk-relink-done">{{ t(rr ~ 'link.relinked') }}</p><button class="btn secondary sm" type="submit" form="q9-qform" name="link_confirm" value="{{ q.id }}" formnovalidate data-relink>{{ t(rr ~ 'link.relink') }}</button></div><input type="hidden" name="link_relink" value="{{ q.id }}" form="q9-qform"{% if not confirmed %} disabled{% endif %}></div>{% endif %}</div>
+{%- endmacro %}
+{% macro branch(node, tree, mode, picker=None) -%}
+{%- if node.is_question %}{{ question(node, tree, mode, picker) }}{% elif not node.children %}
+<div class="pk-row pk-{{ node.kind }} d{{ node.depth }}" role="treeitem" aria-level="{{ node.depth + 1 }}"{% if node.hidden %} hidden{% endif %}><span class="pk-chev-space"></span><span class="pk-hit no-check"><span class="pk-text"><span class="pk-title">{{ title(node) }}{% if node.tag %} <span class="badge neutral">{{ t(rq ~ 'r10.tree.' ~ node.tag) }}</span>{% endif %}</span>{{ counts(node, tree, mode) }}</span></span></div>
+{%- else %}
+<details class="pk-node" data-key="{{ node.key }}"{% if node.open %} open{% endif %}{% if node.hidden %} hidden{% endif %}><summary class="pk-row pk-{{ node.kind }} d{{ node.depth }}" role="treeitem" aria-level="{{ node.depth + 1 }}">{{ chev() }}
+{%- if mode == 'reuse' and node.selectable_ids %}<label class="pk-hit"><input type="checkbox" name="node" value="{{ node.key }}" data-node{% if node.state == 'all' %} checked{% elif node.state == 'partial' %} data-mixed aria-checked="mixed"{% endif %} aria-label="{{ t('r9q.r10.tree.select_all', name=node.label) }}">
+{%- else %}<span class="pk-hit no-check">{% endif -%}
+<span class="pk-text"><span class="pk-title">{{ title(node) }}{% if node.tag %} <span class="badge neutral">{{ t(rq ~ 'r10.tree.' ~ node.tag) }}</span>{% endif %}</span>{{ counts(node, tree, mode) }}</span>
+{%- if mode == 'reuse' and node.selectable_ids %}</label>{% else %}</span>{% endif %}</summary>
+{%- for child in node.children %}{{ branch(child, tree, mode, picker) }}{% endfor %}</details>
+{%- endif %}
+{%- endmacro %}
+{% macro search_box(tree, mode, name, clear_action) -%}
+{%- set rr = 'r9q.r10.' -%}
+<div class="pk-search"><label class="flabel" for="pk-search-{{ mode }}">{{ t(rr ~ 'tree.search_label') }}</label><div class="pk-search-row"><input id="pk-search-{{ mode }}" type="search" name="{{ name }}"{% if mode == 'link' %} form="q9-qform"{% endif %} value="{{ tree.search }}" placeholder="{{ t(rr ~ 'tree.search_placeholder') }}" data-pk-search autocomplete="off"><noscript><button class="btn secondary" type="submit"{% if mode == 'link' %} form="q9-qform"{% endif %} name="action" value="{{ 'link_search' if mode == 'link' else 'update' }}">{{ t(rr ~ 'tree.search_button') }}</button></noscript></div>
+<p class="pk-result" data-pk-result{% if not tree.search %} hidden{% endif %}><span data-pk-result-text>{% if tree.search %}{{ pl(rr ~ 'tree.n_match_query', tree.matches, query=tree.search) }}{% endif %}</span> · <button class="pk-linkbtn" type="submit"{% if mode == 'link' %} form="q9-qform" formnovalidate{% endif %} name="action" value="{{ clear_action }}" data-pk-clear>{{ t(rr ~ 'tree.clear_search') }}</button>{% if mode == 'reuse' %}<span class="pk-rule" data-pk-rule>{{ t(rr ~ 'tree.search_rule') }}</span>{% endif %}</p></div>
+<p class="pk-scope">{{ t(rr ~ 'tree.scope') }}</p>
+{%- endmacro %}

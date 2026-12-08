@@ -144,5 +144,6 @@ def test_new_teacher_joins_legacy_journal(app, db, login, new_client):
     login(c2, "newbie@school.demo.edu", name="New Teacher")
     db.expire_all()
     assert "newbie@school.demo.edu" not in {r.email for r in C.legacy_stage(db).respondents}
-    r = c2.post("/entries", data={"mood": "3", "incident": "no", "csrf_token": csrf(c2)})
+    from tests.conftest import legacy_fill_path
+    r = c2.post(legacy_fill_path(c2), data={"mood": "3", "incident": "no", "csrf_token": csrf(c2)})
     assert r.status_code == 403

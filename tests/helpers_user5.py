@@ -12,9 +12,10 @@ from sqlalchemy import select
 
 from app import campaigns as C
 from app import lists
-from app.db import StageRespondent
+from app.db import ProjectMember, StageRespondent
 from app.roles import set_prefs
 from tests.helpers5 import account, campaign, entry, opts
+from tests.reader_grants import grant_reader
 
 NOW = datetime(2027, 1, 14, 9, 30)          # UTC → 11:30 Vilnius, Thursday
 SAM, JORDAN, ROBIN = "sam@school.demo.edu", "jordan@school.demo.edu", "robin@school.demo.edu"
@@ -60,9 +61,19 @@ def build(app, db, settings) -> dict:
     legacy = C.legacy_stage(db)
     for e in (SAM, JORDAN):
         legacy.respondents.append(StageRespondent(stage_id=legacy.id, email=e, added_at=datetime(2026, 9, 1)))
-    C.grant_reader(db, camp, MORGAN, settings)
-    C.grant_reader(db, auto, MORGAN, settings)
-    C.grant_reader(db, draft, MORGAN, settings)
+    # Round-9 authorization is membership-backed; mirror the production
+    # migration for these older fixture campaigns.
+    for project, members in ((camp, ((SAM, "teacher"), (JORDAN, "teacher"), (ROBIN, "teacher"))),
+                             (auto, ((KID, "student"),)),
+                             (draft, ((SAM, "teacher"), (KID, "student")))):
+        for email, role in members:
+            db.add(ProjectMember(project_id=project.id, email=email, role=role))
+    for project in (camp, auto, draft):
+        db.add(ProjectMember(project_id=project.id, email=MORGAN, role="reader"))
+    db.flush()
+    grant_reader(db, camp, MORGAN, settings)
+    grant_reader(db, auto, MORGAN, settings)
+    grant_reader(db, draft, MORGAN, settings)
     db.commit()
     e = {
         "sam_s1": entry(db, SAM, s1, "once", {"obs_humeur": 3}, created=datetime(2026, 12, 2, 15, 5)),

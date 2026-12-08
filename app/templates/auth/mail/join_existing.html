@@ -1,0 +1,8 @@
+{% extends "auth/mail/_layout.html" %}
+{% block subject %}{{ t('r11.mail.already_registered.subject', project=project) }}{% endblock %}
+{% block preheader %}{{ t('r11.mail.existing.heading') }}{% endblock %}
+{% block heading %}{{ t('r11.mail.existing.heading') }}{% endblock %}
+{% block body %}{{ t('r11.mail.existing.body', project=project) }}{% endblock %}
+{% block button_href %}{{ join_url }}{% endblock %}
+{% block button %}{{ t('r11.mail.existing.button') }}{% endblock %}
+{% block footnote %}{{ t('r11.mail.existing.footnote') }}{% endblock %}

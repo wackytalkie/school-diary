@@ -1,43 +1,14 @@
 {# Round 7 shared navigation. ``nav7`` comes only from app.nav.nav_context. #}
 {% import "_icons.html" as ic %}
 {%- set path = request.url.path if request else '/' -%}
-{%- set answer_role = user.answer_role if user else '' -%}
-{%- set parent_project = namespace(found=false, id=none) -%}
-{%- for project in nav7.projects or [] -%}{%- if project.role == 'parent' and not parent_project.found -%}{%- set parent_project.found = true -%}{%- set parent_project.id = project.id -%}{%- endif -%}{%- endfor -%}
 <nav class="tabs" aria-label="{{ t('nav.main') }}">
-  <div class="container tabs-row nav7-row">
-    {% if nav7.show_fill %}
-    <div class="nav7-fill-row">
-      <a href="/fill" class="tab nav7-fill"{% if path in ('/fill', '/student', '/parent', '/entries/new') or path.startswith('/fill/') %} aria-current="page"{% endif %}>
-        {{ ic.icon('edit') }}<span>{{ t('nav.fill') }}{% if nav7.fill_count %} ({{ nav7.fill_count }}){% endif %}</span>
-      </a>
-    </div>
-    {% endif %}
-    {% if answer_role == 'teacher' and nav7.projects and not nav7.is_reader and not nav7.management_tabs %}
-    <a href="/entries{% if nav7.project_id %}?project={{ nav7.project_id }}{% endif %}" class="tab"{% if path.startswith('/entries') %} aria-current="page"{% endif %}>{{ t('nav.my_entries') }}</a>
-    {% elif answer_role == 'parent' and (nav7.project_id or not nav7.projects) and (not user.is_admin or parent_project.found) %}
-    <a href="/absences{% if nav7.project_id %}?project={{ nav7.project_id }}{% endif %}" class="tab"{% if path.startswith('/absences') %} aria-current="page"{% endif %}>{{ t('nav.student_absences') }}</a>
-    {% endif %}
-    {% if nav7.nav_separator %}<span class="nav7-divider" aria-hidden="true"></span>{% endif %}{% if nav7.zone_split %}<span class="nav7-zone-label">{{ t('nav.management') }}</span>{% endif %}
-    {% if path == '/projects' and answer_role == 'reader' %}<a href="/projects" class="tab" aria-current="page">{{ t('nav.my_projects') }}</a>{% endif %}
+  {#- Fix10: project-admin tabs wrap on mobile like the mockup; every other tab row stays one scrollable line. -#}
+  {%- set nav7_scroll = 'project' not in (nav7.management_tabs|map(attribute='id')|list) %}
+  <div class="container tabs-row nav7-row{{ ' nav7-scroll' if nav7_scroll }}"{% if nav7_scroll %} data-enhance="nav7-scroll"{% endif %}>
     {% for item in nav7.management_tabs %}
-      {%- set active =
-        (item.id == 'projects' and (path == '/projects' or path.startswith('/admin/campaigns') or path.startswith('/admin/stages/') or path.startswith('/admin/questions/'))) or
-        (item.id == 'students' and path.startswith('/admin/students')) or
-        (item.id == 'summary' and (path == '/admin' or path == '/admin/')) or
-        (item.id == 'users' and (path.startswith('/admin/teachers') or path.startswith('/admin/users'))) or
-        (item.id == 'absences' and path.startswith('/admin/absences')) or
-        (item.id == 'settings' and (path.startswith('/admin/settings') or path.startswith('/admin/owner/') or path.endswith('/settings'))) or
-        (item.id == 'entries' and (path == '/entries' or path.startswith('/entries/') or path == '/reader' or path.startswith('/reader/entries'))) or
-        (item.id == 'calendar' and path.startswith('/reader/calendar')) or
-        (item.id == 'charts' and (path.startswith('/reader/charts') or path.endswith('/charts')))
-        or (item.id == 'overview' and (path == '/admin/campaigns/' ~ nav7.project_id or path.startswith('/admin/campaigns/' ~ nav7.project_id ~ '/fill') or path.startswith('/admin/stages/') or path.startswith('/admin/questions/')))
-        or (item.id == 'members' and (path.endswith('/members') or '/members/' in path))
-        or (item.id == 'absences' and (path.endswith('/absences') or path == '/absences'))
-      -%}
-      {%- set rq = ('?campaign=' ~ reader_campaign) if '?' not in item.url and item.id in ('calendar', 'charts') and reader_campaign is defined and reader_campaign else '' -%}
-    {% if not (item.id == 'entries' and item.url.startswith('/entries') and answer_role != 'teacher') and not (path == '/projects' and answer_role == 'reader') %}<a href="{{ item.url }}{{ rq }}" class="tab"{% if active %} aria-current="page"{% endif %}>{{ t(item.label_key) }}</a>{% endif %}
+      <a href="{{ item.url }}" class="tab"{% if r9_active_tab(path, item.id, nav7.project_id) %} aria-current="page"{% endif %}>{{ t(item.label_key) }}{% if item.id == 'today' and nav7.fill_count %} ({{ nav7.fill_count }}){% endif %}</a>
+      {#- A7: the global admin tab row always offers Students right after Projects (also on /fill with a project chosen). -#}
+      {% if item.id == 'projects' and nav7.manages_any and not nav7.owner %}<a href="/admin/students" class="tab"{% if path.startswith('/admin/students') %} aria-current="page"{% endif %}>{{ t('nav.students') }}</a>{% endif %}
     {% endfor %}
-    {% if not nav7.project_id and nav7.manages_any and not nav7.owner %}<a href="/admin/students" class="tab"{% if path.startswith('/admin/students') %} aria-current="page"{% endif %}>{{ t('nav.students') }}</a>{% endif %}
   </div>
 </nav>

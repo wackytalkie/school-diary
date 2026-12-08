@@ -1,5 +1,6 @@
 """R5.3 new question types: validation, display, admin form parsing, one date per stage, copy, lists."""
 from datetime import date
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from app import lists, qstore
 from app.db import ListItem
 from app.questions import answers_display, answers_to_form_values, display_value, validate_answers
 from tests.helpers5 import account, campaign, opts
+from tests.helpers5 import copy_all_questions
 
 TODAY = date(2027, 1, 14)
 
@@ -83,13 +85,17 @@ def test_checks_required_and_multiple_values():
 
 
 def test_display_of_new_types():
-    assert display_value(QS[0], "2027-01-14", "fr", t) == "Jeudi 14.01.2027"
+    # Fix10 (D30): dates use the shared short family with the year (stored answer dates may be old).
+    from app.i18n import Translations
+    tf = Translations(str(Path(__file__).resolve().parents[1] / "app" / "i18n")).translator("fr")
+    assert display_value(QS[0], "2027-01-14", "fr", tf) == "jeu. 14 janv. 2027"
+    assert "14.01.2027" not in display_value(QS[0], "2027-01-14", "fr", tf)
     assert display_value(QS[2], 2, "fr", t) == "Midi"
     assert display_value(QS[4], ["bav", "aide"], "fr", t) == "Bavardage, Aide"
     assert display_value(QS[4], ["gone"], "fr", t) == "gone"
     assert display_value(None, ["a", "b"], "fr", t) == "a, b"
-    disp = answers_display(QS, {"d": "2027-01-14", "c": [], "h": "10:40"}, "fr", t)
-    assert disp == [("Date", "Jeudi 14.01.2027"), ("Heure", "10:40")]      # empty checks list not shown
+    disp = answers_display(QS, {"d": "2027-01-14", "c": [], "h": "10:40"}, "fr", tf)
+    assert disp == [("Date", "jeu. 14 janv. 2027"), ("Heure", "10:40")]      # empty checks list not shown
     assert answers_to_form_values({"c": ["bav"], "m": 2}) == {"c": ["bav"], "m": "2"}
 
 
@@ -121,12 +127,12 @@ def test_stage_question_rules(db):
         {"end": date(2027, 1, 31), "per": "weekly", "resp": ["t1@school.demo.edu"]}], status="draft")
     assert C.can_add_type(db, s1.id, "date") == "error.one_date"
     assert C.can_add_type(db, s2.id, "date") is None
-    assert C.copy_questions(db, s1, s2) == 3
+    assert copy_all_questions(db, s1, s2) == 3
     db.commit()
     keys = [q.key for q in qstore.ordered(db, s2.id)]
     assert keys == ["obs_2", "hum_2", "beh_2"]                 # keys unique across stages
     assert C.can_add_type(db, s2.id, "date") == "error.one_date"
-    assert C.copy_questions(db, s1, s2) == 2                   # second date question skipped
+    assert copy_all_questions(db, s1, s2) == 2                   # second date question skipped
     loaded = qstore.load_all(db, s1.id)
     assert loaded[0]["max_days_back"] == 14 and loaded[2]["options"][0]["id"] == "bav"
 

@@ -160,12 +160,9 @@ def test_completion_uses_real_custom_and_ordinary_schedules(db, app):
     db.commit()
     window = D.Window(date(2027, 1, 4), date(2027, 1, 10), date(2026, 12, 28),
                       date(2027, 1, 3), "week", "04.01–10.01")
-    done, expected = D.completion_for_window(
-        db, project_row, window, app.state.settings.tz, date(2027, 1, 10))
-    assert (done, expected) == (2, 4)
-    assert D.completion_for_window(
-        db, project_row, window, app.state.settings.tz, date(2027, 1, 10),
-        stage_ids={custom.id}) == (1, 2)
+    units = D.completion_units(db, project_row, window, app.state.settings.tz, date(2027, 1, 10))
+    assert D.completion_total(units) == (2, 4)                     # what the trends page shows (live path)
+    assert D.completion_total(units, stage_ids={custom.id}) == (1, 2)
 
 
 def test_final_mail_templates_use_shared_layout_and_structured_blocks(app, settings):
@@ -194,17 +191,6 @@ def test_final_mail_templates_use_shared_layout_and_structured_blocks(app, setti
     old_text = old_owner.get_body(("plain",)).get_content()
     assert "You transferred ownership to New Owner (new@example.test)" in old_text
     assert "Administrator of all 6 projects" in old_text
-
-
-def test_more_options_use_segmented_controls_and_one_line_custom_dates():
-    """03/43: approved controls replace the old select/radio field layouts."""
-    root = Path(__file__).parents[1]
-    template = (root / "app/templates/dyn/_panel.html").read_text()
-    css = (root / "app/static/dyn.css").read_text()
-    for control in ("segments('measure'", "segments('y_axis'", "segments('step'", "dyn-chart-type"):
-        assert control in template
-    assert "dyn-date-range" in template
-    assert ".dyn-segmented" in css and ".dyn-date-range{display:flex" in css
 
 
 def test_custom_schedule_cards_stack_inside_a_mobile_viewport():

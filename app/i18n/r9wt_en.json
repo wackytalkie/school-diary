@@ -1,0 +1,10 @@
+{
+  "wk.trends.label": "Weekly questionnaires:",
+  "wk.trends.days": "Days",
+  "wk.trends.summaries": "Week summaries",
+  "wk.trends.both": "Both, side by side",
+  "wk.trends.series": "{name} · week summaries",
+  "wk.trends.note": "Days: each respondent’s day questionnaires are averaged into one value per week first, then the respondents. Week summaries are a separate series (hollow markers) and are never mixed with days.",
+  "wk.trends.late": "Sent late",
+  "wk.trends.open_week": "Not sent yet, can still be sent"
+}

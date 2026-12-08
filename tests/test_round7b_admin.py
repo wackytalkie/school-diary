@@ -14,6 +14,7 @@ from app import access
 from app.db import Campaign, ProjectMember, Student
 from tests.admin5_fixtures import SAM, MORGAN, post, world  # noqa: F401
 from tests.conftest import ADMIN, provision_account
+from tests.helpers_round9 import only_round9_scripts
 
 
 @pytest.fixture
@@ -41,11 +42,11 @@ def modern(db, world):
 
 
 def test_owner_project_and_student_screens_match_multi_project_structure(admin, modern):
-    projects = admin.get("/admin/campaigns")
+    projects = admin.get("/admin/projects")
     assert projects.status_code == 200
     assert "Tous les projets" in projects.text
     assert modern["student"].label in projects.text
-    assert 'href="/admin/campaigns/new"' in projects.text
+    assert 'href="/admin/projects/new"' in projects.text
     assert "Définissez un mot de passe de secours" in projects.text
 
     students = admin.get("/admin/students")
@@ -53,7 +54,7 @@ def test_owner_project_and_student_screens_match_multi_project_structure(admin, 
     assert "Tous les élèves suivis" in students.text
     assert 'href="/admin/students/new"' in students.text
     assert 'class="data r7-card-table students7"' in students.text
-    assert "<script" not in students.text
+    assert only_round9_scripts(students.text)
 
     global_settings = admin.get("/admin/settings")
     assert global_settings.status_code == 200
@@ -69,7 +70,7 @@ def test_new_student_and_project_post_through_core_services(admin, db, modern):
     card = db.scalar(select(Student).where(Student.name == "Camille Example"))
     assert card is not None and card.label == "Camille E. · 5e"
 
-    created = post(admin, "/admin/campaigns", {
+    created = post(admin, "/admin/projects", {
         "name_fr": "Projet Camille", "name_lt": "", "name_en": "",
         "student_id": str(card.id), "start_date": "2027-03-01",
         "public_holidays": "lt", "holiday_series": "",
@@ -83,23 +84,24 @@ def test_new_student_and_project_post_through_core_services(admin, db, modern):
 
 def test_members_page_partial_invite_role_subject_and_last_admin(admin, db, modern):
     cid = modern["c"].id
-    page = admin.get(f"/admin/campaigns/{cid}/members")
+    page = admin.get(f"/admin/projects/{cid}/members")
     assert page.status_code == 200
-    assert "Inviter dans le projet" in page.text
-    assert "Admin du projet" in page.text and "Accès lecture" in page.text
-    assert 'class="invite-grid"' in page.text
+    assert "Inviter des membres" in page.text
+    assert "Accès et notifications avancés" in page.text and "Gérer les accès" in page.text
+    assert 'class="card a9-member-list"' in page.text
+    assert f'href="/admin/projects/{cid}/members/invite"' in page.text
 
-    invited = post(admin, f"/admin/campaigns/{cid}/members/invite", {
+    invited = post(admin, f"/admin/projects/{cid}/members/invite", {
         "list": "new.teacher@school.demo.edu\nbad-address", "role": "teacher", "lang": "fr",
     })
     assert invited.status_code == 200
-    assert "1 personnes invitées" in invited.text
+    assert "1 personne invitée" in invited.text   # Fix10: correct singular (was "1 personnes invitées")
     assert "Lignes" in invited.text or "bad-address" in invited.text
     assert access.membership(db, cid, "new.teacher@school.demo.edu").role == "teacher"
 
     # Sam is the only explicit project admin: the service error must be shown,
     # not silently remove the final admin flag.
-    rejected = post(admin, f"/admin/campaigns/{cid}/members/access", {
+    rejected = post(admin, f"/admin/projects/{cid}/members/access", {
         "member_email": [SAM, MORGAN, "new.teacher@school.demo.edu"],
     })
     assert rejected.status_code == 422
@@ -109,17 +111,17 @@ def test_members_page_partial_invite_role_subject_and_last_admin(admin, db, mode
 
 @pytest.mark.parametrize("lang, expected, forbidden", [
     ("en", (
-        "Set a backup password", "List", "E-mail language", "Notification recipients",
-        "Save access", "Active", "Recipients are managed under",
+        "Set a backup password", "Members", "Invite members", "Advanced access and notifications",
+        "Active", "Project settings", "Notifications", "Save all changes",
     ), (
         "Définissez un mot de passe de secours", "Liste", "Langue de l'e-mail",
         "Destinataires des notifications", "Enregistrer les accès", "Actif",
         "hors domaines autorisés", "Les destinataires se gèrent dans",
     )),
     ("lt", (
-        "Nustatykite atsarginį slaptažodį", "Sąrašas", "El. laiško kalba",
-        "Pranešimų gavėjai", "Išsaugoti prieigą", "Aktyvus",
-        "Gavėjai tvarkomi skiltyje",
+        "Nustatykite atsarginį slaptažodį", "Nariai", "Kviesti narius",
+        "Išplėstinė prieiga ir pranešimai", "Aktyvūs", "Projekto nuostatos",
+        "Pranešimai", "Išsaugoti visus pakeitimus",
     ), (
         "Définissez un mot de passe de secours", "Liste", "Langue de l'e-mail",
         "Destinataires des notifications", "Enregistrer les accès", "Actif",
@@ -131,8 +133,8 @@ def test_members_and_project_settings_are_language_pure_and_owner_banner_is_sing
     """Regression: R7b copied French strings into EN/LT and admin pages rendered a second owner warning."""
     admin.cookies.set("lang", lang)
     cid = modern["c"].id
-    members = admin.get(f"/admin/campaigns/{cid}/members")
-    settings = admin.get(f"/admin/campaigns/{cid}/settings")
+    members = admin.get(f"/admin/projects/{cid}/members")
+    settings = admin.get(f"/admin/projects/{cid}/settings")
     assert members.status_code == settings.status_code == 200
     html = members.text + settings.text
     for text in expected:
@@ -141,36 +143,37 @@ def test_members_and_project_settings_are_language_pure_and_owner_banner_is_sing
         assert text not in html, (lang, text)
     assert members.text.count('class="alert warn owner-password-banner"') == 1
     assert settings.text.count('class="alert warn owner-password-banner"') == 1
-    assert 'class="rights-options"' in members.text
+    assert 'class="card a9-member-list"' in members.text
+    assert 'id="settings-form"' in settings.text
 
 
 def test_project_settings_domains_absences_and_copy_are_scoped(admin, db, modern):
     cid = modern["c"].id
     access.set_global_domains(db, "teacher", "example.test", ADMIN)
     db.commit()
-    settings = admin.get(f"/admin/campaigns/{cid}/settings")
+    settings = admin.get(f"/admin/projects/{cid}/settings")
     assert settings.status_code == 200
-    assert "fixé par le propriétaire" in settings.text
-    assert "Ce projet" in settings.text
-    assert "Sam Lee" in settings.text and "Morgan V." in settings.text
-    assert "Par défaut. Inclut les membres avec « Accès lecture »." in settings.text
-    assert "les séries et les filtres" in settings.text
+    assert "Domaines d’accès" in settings.text
+    assert "Accès aux résultats" in settings.text
+    assert 'name="domains_teacher"' in settings.text
+    assert 'name="charts_reader"' in settings.text
+    assert "Enregistrer toutes les modifications" in settings.text
 
-    bad = post(admin, f"/admin/campaigns/{cid}/settings", {
+    bad = post(admin, f"/admin/projects/{cid}/settings", {
         "section": "domains", "domains_teacher": "outside.test",
         "domains_parent": "", "domains_student": "", "domains_reader": "",
     })
     assert bad.status_code == 422
-    assert "doit être incluse" in bad.text
+    assert "Vérifiez la section ouverte" in bad.text
 
-    absence = post(admin, f"/admin/campaigns/{cid}/absences", {
+    absence = post(admin, f"/admin/projects/{cid}/absences", {
         "start": "2027-02-01", "end": "2027-02-02", "category": "maladie",
     })
     assert absence.status_code == 303
     assert len(__import__("app.holidays", fromlist=["list_absences"]).list_absences(
         db, modern["student"].id)) >= 1
 
-    copied = post(admin, f"/admin/campaigns/{cid}/copy", {
+    copied = post(admin, f"/admin/projects/{cid}/copy", {
         "name_fr": "Copie", "name_lt": "", "name_en": "",
         "student_id": str(modern["student"].id), "start_date": "2027-03-10",
     })
@@ -218,16 +221,16 @@ def test_other_project_admin_gets_403_for_every_project_management_surface(
     assert login(client, SAM, name="Sam").status_code == 303
     forbidden = modern["d"].id
     for path in ("members", "settings", "absences", "copy"):
-        assert client.get(f"/admin/campaigns/{forbidden}/{path}").status_code == 403
+        assert client.get(f"/admin/projects/{forbidden}/{path}").status_code == 403
     assert client.get("/admin/users").status_code == 403
     assert client.get("/admin/owner/transfer").status_code == 403
 
     made = post(client, "/admin/students/new", {"name": "Fresh Student", "class_label": "6e"})
-    assert made.status_code == 303 and made.headers["location"].startswith("/admin/campaigns/new")
+    assert made.status_code == 303 and made.headers["location"].startswith("/admin/projects/new")
     card = db.scalar(select(Student).where(Student.name == "Fresh Student"))
     form = client.get(made.headers["location"])
     assert form.status_code == 200 and f'value="{card.id}" selected' in form.text
-    project = post(client, "/admin/campaigns", {
+    project = post(client, "/admin/projects", {
         "name_fr": "Projet neuf", "name_lt": "", "name_en": "",
         "student_id": str(card.id), "start_date": "2027-04-01",
         "public_holidays": "lt", "holiday_series": "",

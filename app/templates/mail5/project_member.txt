@@ -1,7 +1,0 @@
-{{ hello }}
-
-{{ title }}
-{{ student_label }} : {{ student }}
-{% if subjects %}{{ subjects_label }} : {{ subjects|join(', ') }}
-{% endif %}
-{{ button }} : {{ url }}

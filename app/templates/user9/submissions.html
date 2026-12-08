@@ -1,0 +1,11 @@
+{% extends "user9/_layout.html" %}
+{% import "user9/_entry_row.html" as er with context %}
+{% block title %}{{ r9t('r9r.my_submissions') }}{% endblock %}
+{% block content %}
+<header class="page-head9"><div class="page-head9-copy">{% if project_id %}{{ er.crumbs(project_name, '/fill?project=' ~ project_id, r9t('r9r.my_submissions')) }}{% endif %}<h1>{{ r9t('r9r.my_submissions') }}</h1><p>{{ r9t('r9r.my_submissions_help') }}</p></div></header>
+{% if rows %}<div class="r9-result-line"><strong>{{ r9t('r9r.reader.showing', n=total) }}</strong>{% if project_archived %} <span class="badge neutral r9-archived-chip">{{ t('r9a.status.archived') }}</span>{% endif %}</div>{% endif %}
+{% for row in rows %}{% set view = row.view %}{% set actions %}{% if view.editable %}<a class="btn secondary" href="/entries/{{ view.id }}/edit">{{ t('entries.edit') }}</a>{% if can_delete %}<a class="btn ghost" href="/entries/{{ view.id }}/delete">{{ t('entries.delete') }}</a>{% endif %}{% endif %}{% endset %}
+{{ er.entry_row(row, t('r9a.arch.entry_row') if row.archived else r9t('r9r.edit_deadline_row', deadline=row.deadline) if view.editable else r9t('r9r.edit_closed_row'), open=loop.first, actions=actions|trim) }}
+{% else %}<section class="card empty-state"><p>{{ r9t('r9r.no_submissions') }}</p></section>{% endfor %}
+{% if has_more %}<div class="r9-load-more"><a class="btn secondary r9-load" href="/entries?{% if project_id %}project={{ project_id }}&amp;{% endif %}page={{ next_page }}#entry-{{ next_anchor }}">{{ pl('r9r.reader.load_more', [20, total - rows|length]|min) }}</a><span>{{ r9t('r9r.reader.loaded', loaded=rows|length, total=total) }}</span></div>{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_icons.html" as ic %}
+{% block head_extra %}{{ super() }}<link rel="stylesheet" href="/static/r5-user.css">{% endblock %}
 {% block title %}{% if mode == 'edit' %}{{ t('form.title_edit') }}{% else %}{{ t('form.title_new') }}{% endif %}{% endblock %}
 {% block content %}
 {% set vals = values or {} %}
@@ -8,22 +9,13 @@
   <h1>{% if mode == 'edit' %}{{ t('form.title_edit') }}{% else %}{{ t('form.title_new') }}{% endif %}</h1>
   <p class="page-sub">{{ t('form.required_note') }}</p>
 </div>
-{% if preview_valid %}
-<div class="alert ok" role="status">
-  {{ ic.icon('check') }}
-  <div>
-    <p class="alert-title">{{ t('preview.valid_title') }}</p>
-    <p>{{ t('preview.valid_text') }}</p>
-  </div>
-</div>
-{% endif %}
 {% if errs %}
 <div class="alert danger" role="alert">
   {{ ic.icon('alert') }}
   <p class="alert-title">{{ t('form.has_errors') }}</p>
 </div>
 {% endif %}
-<form method="post" action="{% if mode == 'preview' %}/admin/questions/preview/frame{% elif mode == 'edit' %}/entries/{{ entry_id }}{% else %}/entries{% endif %}" class="entry-form" novalidate{% if mode == 'preview' %} target="_self"{% endif %}>
+<form method="post" action="{% if mode == 'edit' %}/entries/{{ entry_id }}{% else %}/entries{% endif %}" class="entry-form" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for q in questions %}
   {% set v = vals.get(q.id) %}
@@ -39,18 +31,33 @@
         {% if q.required %}aria-required="true"{% endif %}
         {% if err %}aria-invalid="true"{% endif %}>{{ v if v is not none else '' }}</textarea>
       <p class="hint counter" id="q-{{ q.id }}-hint">{% if q.max_length %}{{ t('form.max_length', n=q.max_length) }}{% endif %}</p>
+    {% elif q.type == 'number' %}
+      <label for="q-{{ q.id }}" class="q-label">{{ q.label }}{{ req_mark }}</label>
+      <div class="r8n-number-control"><input type="number" inputmode="decimal" id="q-{{ q.id }}" name="{{ q.id }}" value="{{ '' if v == 'na' or v is none else v }}" step="{{ 1 if q.decimals == 0 else 0.1 if q.decimals == 1 else 0.01 }}"{% if q.min is not none %} min="{{ q.min }}"{% endif %}{% if q.max is not none %} max="{{ q.max }}"{% endif %}{% if err %} aria-invalid="true" aria-describedby="q-{{ q.id }}-err"{% endif %}><span class="r8n-unit">{{ q.unit_label }}</span></div>
+      {% if q.allow_na %}<label class="check r8n-na"><input type="checkbox" name="{{ q.id }}" value="na"{% if v == 'na' %} checked{% endif %}><span>{{ q.cant_assess_label }}</span></label>{% endif %}
     {% else %}
       <fieldset{% if err %} aria-describedby="q-{{ q.id }}-err"{% endif %}>
         <legend class="q-label">{{ q.label }}{{ req_mark }}</legend>
-        {% if q.type == 'scale' %}
-          <div class="scale">
-            <div class="segmented scale-seg">
+        {% if q.type in ('scale', 'change') %}
+          <div class="scale r8f-scale">
+            <div class="segmented scale-seg r8f-scale-seg">
+            {% if q.type == 'change' %}
+            {% for n in [-2, -1, 0, 1, 2] %}
+              <input type="radio" name="{{ q.id }}" value="{{ n }}" id="q-{{ q.id }}-{{ 'm' ~ (-n) if n < 0 else 'p' ~ n if n > 0 else 'z0' }}" class="seg-input"{% if v is not none and v|string == n|string %} checked{% endif %}>
+              <label class="seg r8f-value-seg" for="q-{{ q.id }}-{{ 'm' ~ (-n) if n < 0 else 'p' ~ n if n > 0 else 'z0' }}"><strong>{{ '+' ~ n if n > 0 else n }}</strong><span>{{ q.change_labels[n] }}</span></label>
+            {% endfor %}
+            {% else %}
             {% for n in range(q.min, q.max + 1) %}
               <input type="radio" name="{{ q.id }}" value="{{ n }}" id="q-{{ q.id }}-{{ n }}" class="seg-input"{% if v is not none and v|string == n|string %} checked{% endif %}>
               <label class="seg" for="q-{{ q.id }}-{{ n }}">{{ n }}{% if loop.first and q.min_label %}<span class="visually-hidden"> — {{ q.min_label }}</span>{% elif loop.last and q.max_label %}<span class="visually-hidden"> — {{ q.max_label }}</span>{% endif %}</label>
             {% endfor %}
+            {% endif %}
+            {% if q.allow_na %}
+              <input type="radio" name="{{ q.id }}" value="na" id="q-{{ q.id }}-na" class="seg-input"{% if v == 'na' %} checked{% endif %}>
+              <label class="seg r8f-value-seg r8f-na-seg" for="q-{{ q.id }}-na"><strong>{{ q.cant_assess_short }}</strong><span>{{ q.cant_assess_label }}</span></label>
+            {% endif %}
             </div>
-            {% if q.min_label or q.max_label %}
+            {% if q.type == 'scale' and (q.min_label or q.max_label) %}
             <div class="scale-ends" aria-hidden="true"><span>{{ q.min_label }}</span><span>{{ q.max_label }}</span></div>
             {% endif %}
           </div>
@@ -78,17 +85,13 @@
       </fieldset>
     {% endif %}
     {% if err %}
-    <p class="error" id="q-{{ q.id }}-err">{{ ic.icon('alert') }}{% set err_key = 'error.' ~ err %}{{ t(err_key) }}</p>
+    <p class="error" id="q-{{ q.id }}-err">{{ ic.icon('alert') }}{% if q.type == 'number' and err == 'out_of_range' %}{% if q.min is not none and q.max is not none %}{{ t('r8n.fill.range_both', min=q.min, max=q.max, unit=q.unit_label) }}{% elif q.min is not none %}{{ t('r8n.fill.range_min', min=q.min, unit=q.unit_label) }}{% else %}{{ t('r8n.fill.range_max', max=q.max, unit=q.unit_label) }}{% endif %}{% elif q.type == 'number' and err == 'decimal_places' %}{{ t('r8n.fill.decimals', n=q.decimals) }}{% else %}{% set err_key = 'error.' ~ err %}{{ t(err_key) }}{% endif %}</p>
     {% endif %}
   </div>
   {% endfor %}
-  <div class="form-actions">
-    <button type="submit" class="btn primary">{{ ic.icon('check') }}{{ t('form.save') }}</button>
-    {% if mode == 'preview' %}
-    <a class="btn secondary" href="/admin/questions/preview/frame" target="_self">{{ t('preview.reset') }}</a>
-    {% else %}
-    <a class="btn secondary" href="/entries">{{ t('form.cancel') }}</a>
-    {% endif %}
+  <div class="form-actions r8f-action-bar">
+    <button type="submit" class="btn primary">{{ t('r8f.save_entry') }}</button>
+    <a class="btn ghost" href="/entries">{{ t('form.cancel') }}</a>
   </div>
 </form>
 {% endblock %}

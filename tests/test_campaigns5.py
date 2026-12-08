@@ -4,9 +4,12 @@ from datetime import date
 from sqlalchemy import select
 
 from app import campaigns as C
-from app.db import Campaign, Question
+from app.db import Campaign, Question, Stage
 from app.roles import set_role
 from tests.helpers5 import account, campaign, entry
+from tests.reader_grants import grant_reader, readers, revoke_reader
+from app import links
+from tests.helpers5 import link_questions
 
 
 _N = [0]
@@ -104,7 +107,11 @@ def test_stage_form_rules(db, settings):
     c, (s1, s2, s3) = _mk(db, "running")
     today = date(2027, 1, 14)
     base = {"name_fr": ["Suivi"], "end_date": ["2027-01-31"], "periodicity": ["daily"], "respondents": ["t1@school.demo.edu"]}
-    # current stage: periodicity/start frozen, end must be ≥ today; questionnaires may overlap
+    # current stage without answers: periodicity can still change (owner, 2026-12-07)
+    v, errors, data = C.validate_stage_form(db, base, c, C.stage_dates(s2), today, settings)
+    assert errors == {} and data["periodicity"] == "daily"
+    # … with its first answer periodicity/start freeze; end must be ≥ today; questionnaires may overlap
+    entry(db, "t1@school.demo.edu", s2, "2027-W02", {})
     v, errors, data = C.validate_stage_form(db, base, c, C.stage_dates(s2), today, settings)
     assert errors == {} and data["periodicity"] == "weekly"
     v, errors, _ = C.validate_stage_form(db, {**base, "end_date": ["2027-01-10"]}, c, C.stage_dates(s2), today, settings)
@@ -137,7 +144,7 @@ def test_stage_form_rules(db, settings):
 
 def test_new_stage_and_apply(db, settings):
     c, stages = _mk(db, "draft")
-    v = C.new_stage_values(c)
+    v = C.new_stage_values(c, date(2026, 11, 30))
     assert v["start"] == date(2027, 2, 8) and v["end_date"] == "2027-02-14"
     form = {"name_fr": ["Suite"], "end_date": ["2027-02-21"], "periodicity": ["daily"], "school_days_only": ["1"],
             "reminders_on": ["1"], "respondents": ["t1@school.demo.edu", "T2@school.demo.edu"], "instruction_fr": ["Ligne 1\nLigne 2"]}
@@ -150,39 +157,41 @@ def test_new_stage_and_apply(db, settings):
     assert C.stage_values(C.stage_dates(st))["instruction_fr"] == "Ligne 1\nLigne 2"
 
 
-def test_move_and_delete_stage(db):
+def test_delete_stage(db):
     c, (s1, s2, s3) = _mk(db, "running")
     today = date(2027, 1, 14)
-    assert C.move_stage(db, s3, "up", today) is False             # s2 is current
-    assert C.delete_stage(db, s2, today) == "error.stage_started"
-    # round 7: arrow ordering was removed
+    # Replaced Round-11 rule: a started questionnaire with no answers is deletable.
+    deleted_id = s2.id
+    assert C.delete_stage(db, s2, today) is None
+    db.flush()
+    assert db.get(Stage, deleted_id) is None
     d, (d1, d2, d3) = _mk(db, "draft", start=date(2026, 12, 1))
-    assert C.move_stage(db, d3, "up", date(2026, 11, 30)) is False
-    rows = C.stage_rows(db, d, date(2026, 11, 30))
-    assert all(not row["can_up"] and not row["can_down"] for row in rows)
     # delete: entries block it
     account(db, "t1@school.demo.edu")
-    entry(db, "t1@school.demo.edu", d2, "2027-W01", {"mood2": 3})
+    d2_key = db.scalar(select(Question.key).where(Question.stage_id == d2.id))
+    entry(db, "t1@school.demo.edu", d2, "2027-W01", {d2_key: 3})
     assert C.delete_stage(db, d2, date(2026, 11, 30)) == "error.stage_has_entries"
+    d3_keys = set(db.scalars(select(Question.key).where(Question.stage_id == d3.id)).all())
+    assert d3_keys
     assert C.delete_stage(db, d3, date(2026, 11, 30)) is None
     db.commit()
     assert [s.position for s in C.ordered_stages(d)] == [1, 2]
-    assert db.scalar(select(Question).where(Question.key == "mood3")) is None
+    assert db.scalars(select(Question).where(Question.key.in_(d3_keys))).all() == []     # its questions went too
 
 
 def test_readers_grant_revoke(db, settings):
     c, _ = _mk(db, "running")
     account(db, "r@school.demo.edu", role="reader")
-    assert C.grant_reader(db, c, "t1@school.demo.edu", settings) == "error.invalid"      # not a reader
-    assert C.grant_reader(db, c, "R@school.demo.edu", settings) is None
-    assert C.grant_reader(db, c, "r@school.demo.edu", settings) == "error.duplicate"
-    assert [r.email for r in C.readers(db, c)] == ["r@school.demo.edu"]
+    assert grant_reader(db, c, "t1@school.demo.edu", settings) == "error.invalid"      # not a reader
+    assert grant_reader(db, c, "R@school.demo.edu", settings) is None
+    assert grant_reader(db, c, "r@school.demo.edu", settings) == "error.duplicate"
+    assert [r.email for r in readers(db, c)] == ["r@school.demo.edu"]
     # becoming a teacher removes the grants
     set_role(db, "r@school.demo.edu", "teacher", settings)
-    assert C.readers(db, c) == []
+    assert readers(db, c) == []
     account(db, "r2@school.demo.edu", role="reader")
-    C.grant_reader(db, c, "r2@school.demo.edu", settings)
-    assert C.revoke_reader(db, c, "r2@school.demo.edu") is True and C.revoke_reader(db, c, "r2@school.demo.edu") is False
+    grant_reader(db, c, "r2@school.demo.edu", settings)
+    assert revoke_reader(db, c, "r2@school.demo.edu") is True and revoke_reader(db, c, "r2@school.demo.edu") is False
 
 
 def test_indicator_links(db):
@@ -196,31 +205,26 @@ def test_indicator_links(db):
     k, (ks,) = campaign(db, "Auto", date(2026, 12, 1), [
         {"end": date(2026, 12, 31), "per": "daily", "resp": ["kid@school.demo.edu"], "questions": [{"key": "k1"}]}])
     q = {x.key: x for x in db.scalars(select(Question)).all()}
-    assert C.incompatibility(q["a1"], q["a2"], db) == "same_stage"
-    assert C.incompatibility(q["a1"], q["yn"], db) == "type"
-    assert C.incompatibility(q["a1"], q["wide"], db) == "scale"
-    assert C.link_indicator(db, q["b1"], q["a1"]) is None
-    assert q["a1"].indicator_id == q["a1"].id and q["b1"].indicator_id == q["a1"].id
+    assert link_questions(db, q["a1"], q["a2"]) == links.SAME_QUESTIONNAIRE
+    assert links.compatibility(q["a1"], q["yn"])[0] == links.OTHER_TYPE
+    assert links.compatibility(q["a1"], q["wide"])[0] == links.OTHER_SCALE
+    assert link_questions(db, q["b1"], q["a1"]) is None
+    # Round 10: one link model — the series is a link group (link_key); indicator_id is never written.
+    assert q["a1"].link_key and q["b1"].link_key == q["a1"].link_key
+    assert q["a1"].indicator_id is None and q["b1"].indicator_id is None
     # a2 cannot join: the series already has a1 from the same stage
-    assert C.link_indicator(db, q["a2"], q["b1"]) == "same_stage"
-    assert C.link_indicator(db, q["k1"], q["b1"]) is None                   # across campaigns (student)
-    assert {x.key for x in C.indicator_members(db, q["k1"])} == {"a1", "b1", "k1"}
-    groups = C.indicator_candidates(db, q["b1"], "fr")
-    assert groups[0]["campaign"].id == c.id                                  # own campaign first
-    items = {i["question"].key: i for g in groups for i in g["items"]}
-    assert items["a1"]["linked"] and items["k1"]["student"] and items["a2"]["compatible"]
-    items_a2 = {i["question"].key: i for g in C.indicator_candidates(db, q["a2"], "fr") for i in g["items"]}
-    assert items_a2["b1"]["reason"] == "same_stage" and "a1" not in items_a2
-    assert items["yn"]["reason_code"] == "other_type" and not items["yn"]["compatible"]
-    a1_items = {i["question"].key for g in C.indicator_candidates(db, q["a1"], "fr") for i in g["items"]}
-    assert "wide" not in a1_items and "b1" in a1_items                       # assumption 32: same scale only
-    C.unlink_indicator(db, q["b1"])
-    C.unlink_indicator(db, q["k1"])
-    assert q["a1"].indicator_id is None                                       # series of one dissolved
+    assert link_questions(db, q["a2"], q["b1"]) == links.SAME_QUESTIONNAIRE
+    # Round 10 (owner): links exist only within one project — another campaign is refused.
+    assert link_questions(db, q["k1"], q["b1"]) == links.OTHER_PROJECT
+    assert {x.key for x in links.members(db, q["k1"])} == {"k1"}
+    assert {x.key for x in links.members(db, q["b1"])} == {"a1", "b1"}
+    links.unlink(db, q["b1"])
+    links.unlink(db, q["k1"])
+    assert q["a1"].link_key is None                                           # series of one dissolved
     text_q = Question(key="txt", type="text", labels={"fr": "T"}, stage_id=s2.id, position=9)
     db.add(text_q)
     db.flush()
-    assert C.incompatibility(text_q, q["a1"], db) == "not_chartable"
+    assert links.compatibility(text_q, q["a1"])[0] == links.NOT_CHARTABLE
 
 
 def test_campaign_summaries(db):

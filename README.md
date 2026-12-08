@@ -10,7 +10,7 @@ No screenshots are published. Example screens can contain names, addresses, proj
 
 ## Quick start with Docker
 
-The authentication module [baltcore-auth](https://github.com/wackytalkie/baltcore-auth) (MIT) is installed by pip from its public release tag `v0.3.0` (see `requirements.txt`).
+The authentication module [baltcore-auth](https://github.com/wackytalkie/baltcore-auth) (MIT) is installed by pip from its public release tag `v0.4.0` (see `requirements.txt`).
 
 ```sh
 cp .env.example .env

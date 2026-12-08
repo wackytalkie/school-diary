@@ -200,12 +200,21 @@ def test_password_login_end_to_end(client, app, db):
     assert u is not None and u.name == "Alice Martin"            # on_login upsert
 
 
-def test_admin_cannot_use_password_login(client, app, db, login, new_client):
-    c = new_client()
-    login(c, ADMIN)
-    r = client.post("/auth/login", data={"csrf_token": auth_csrf(client), "email": ADMIN, "password": "x" * 12,
-                                         "altcha": captcha(client)})
+def test_admin_with_a_password_can_sign_in(client, app, db):
+    """Administrators may use a password (owner: password + Google, app/main.py AuthConfig google_always)."""
+    svc = app.state.auth
+    acc = db.scalar(select(Account).where(Account.email == ADMIN))
+    assert acc is not None                                   # created at start-up (ownership.ensure_owner_account)
+    acc.status = "active"                                    # as after the one-time set-password link
+    svc.set_password(db, acc, "owner horse battery 7")
+    db.commit()
+    r = client.post("/auth/login", data={"csrf_token": auth_csrf(client), "email": ADMIN,
+                                         "password": "wrong password 123", "altcha": captcha(client)})
     assert r.status_code == 401
+    r = client.post("/auth/login", data={"csrf_token": auth_csrf(client), "email": ADMIN,
+                                         "password": "owner horse battery 7", "altcha": captcha(client)})
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert client.get("/admin/projects").status_code == 200
 
 
 # ---------------------------------------------------------------- Google toggle (R4.1, R4.2, R4.6)
@@ -232,7 +241,7 @@ def test_toggle_off_hides_button_refuses_teachers_admin_still_works(admin, clien
 
     a2 = new_client()
     assert login(a2, ADMIN).status_code == 303                   # admin bookmark /auth/google keeps working
-    assert a2.get("/").headers["location"] == "/admin/campaigns"
+    assert a2.get("/").headers["location"] == "/admin/projects"
 
     set_toggle(admin, True)
     assert 'href="/auth/google"' in client.get("/").text
@@ -360,7 +369,9 @@ def test_startup_migration_lowercases_and_merges_case_duplicates(settings, login
     with TestClient(app, follow_redirects=False) as c:       # mixed-case Google e-mail finds the merged user
         assert login(c, "ALICE@school.demo.edu").status_code == 303
         r = c.get("/entries")
-        assert r.status_code == 200 and sum(len(es) for _, es in r.context["days"]) == 3
+        assert r.status_code == 200
+        assert len(r.context["rows"]) == 3
+        assert "Mes réponses" in r.text
 
 
 DIARY_DENIALS = {
@@ -649,11 +660,11 @@ def test_teachers_table_statuses_methods_and_actions(admin, outbox, db, login, n
     assert rows["jordan.kim@school.demo.edu"]["methods"] == {"google"} and rows["jordan.kim@school.demo.edu"]["entry_count"] == 1
     assert rows["casey@school.demo.edu"]["methods"] == set() and rows["casey@school.demo.edu"]["last_seen"] is None
     text = r.text
-    for label in ("Enseignant", "Connexion", "Dernière<br>connexion", "Entrées", "Statut", "Administrateur", "Actif",
-                      "Lien expiré", "Bloqué", "Renvoyer", "Nouveau lien", "Bloquer", "Débloquer", "Inviter",
+    for label in ("Enseignant", "Connexion", "Dernière<br>connexion", "Réponses", "Statut", "Administrateur", "Actif",
+                  "Lien expiré", "Bloqué", "Renvoyer", "Nouveau lien", "Bloquer", "Débloquer", "Inviter",
                   "Langue de l&#39;e-mail",
                   # round 6 (R6.1): teachers / student @school.demo.edu, readers and parents any address
-                      "Enseignant et élève : adresse @school.demo.edu."):
+                  "Enseignant et élève : adresse @school.demo.edu."):
         assert label in text, label
     assert "Une ligne par personne : « e-mail; nom ». Lien valable 7 jours." in text
 
@@ -729,7 +740,7 @@ def test_privacy_mentions_password_hash_altcha_brevo_google_optional(client, cod
 
 
 def test_privacy_texts_wording_fr():
-    s = catalog("fr")["privacy.signin"]
+    s = catalog("fr")["r7e.privacy.signin"]                   # the text privacy.html shows
     assert "empreinte à sens unique" in s and "sans service tiers" in s and "facultative" in s
     assert "invitation" in s and "réinitialisation" in s
 
@@ -751,15 +762,16 @@ def test_dead_google_only_code_removed():
 
 def test_routes_calling_the_auth_package_do_not_block_the_event_loop(app):
     """Routes that call auth.login_page() or the service API (argon2 / DB / SMTP) are plain ``def`` routes
-    (FastAPI runs them in the threadpool); the test mail goes through run_in_threadpool."""
+    (FastAPI runs them in the threadpool), including the SMTP test mail."""
     import inspect
-    from fastapi.routing import APIRoute
-    sync_paths = {"/", "/admin/teachers", "/admin/teachers/invite", "/admin/teachers/{account_id}/resend",
-                  "/admin/teachers/{account_id}/link", "/admin/teachers/{account_id}/block",
-                  "/admin/teachers/{account_id}/unblock"}
-    routes = {r.path: r for r in app.routes if isinstance(r, APIRoute) and r.path in sync_paths}
-    assert set(routes) == sync_paths
-    for path, route in routes.items():
-        assert not inspect.iscoroutinefunction(route.endpoint), path
-    src = inspect.getsource(__import__("app.main", fromlist=["x"]))
-    assert "await run_in_threadpool(\n            mailer.deliver" in src
+    from tests.routes_inventory import route_inventory
+    sync_rows = {"GET /", "GET /admin/teachers", "POST /admin/teachers/invite",
+                 "POST /admin/teachers/{account_id}/resend", "POST /admin/teachers/{account_id}/link",
+                 "POST /admin/teachers/{account_id}/block", "POST /admin/teachers/{account_id}/unblock",
+                 "POST /admin/settings/test-mail"}      # SMTP delivery: a plain def route (threadpool)
+    # The handler that serves the request (first match, included routers expanded), not a
+    # shadowed later registration of the same method + path.
+    served = route_inventory(app).by_row()
+    assert sync_rows <= set(served), sorted(sync_rows - set(served))
+    for row in sorted(sync_rows):
+        assert not inspect.iscoroutinefunction(served[row].endpoint), (row, served[row].handler)

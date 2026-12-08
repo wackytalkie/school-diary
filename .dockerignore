@@ -11,9 +11,11 @@ __pycache__/
 tests/
 scripts/*
 !scripts/seed_demo.py
+!scripts/demo_r8_catalog.py
+!scripts/backup.sh
+!scripts/offsite.sh
+!scripts/install-cron.sh
 Dockerfile
-docker-compose.yml
-Caddyfile
 README.md
 SPEC.md
 requirements-dev.txt

@@ -9,6 +9,7 @@ from app.db import Absence, Campaign, HolidayPeriod, HolidaySeries
 from app.roles import get_role
 from tests.admin6_fixtures import KID, SAM, PAR, PAR2, MORGAN, clients6, post, w6, world  # noqa: F401
 from tests.conftest import account_by_email
+from tests.reader_grants import grant_reader
 
 
 def reload(db, obj):
@@ -85,7 +86,7 @@ def test_series_create_rename_delete(admin, w6, db):
 def test_series_used_only_by_cancelled_campaign_can_be_deleted(admin, w6, db):
     ser, c = w6["ser"], w6["c"]
     sid = ser.id
-    assert post(admin, f"/admin/campaigns/{c.id}/cancel", {"ack": "1"}).status_code == 303
+    assert post(admin, f"/admin/projects/{c.id}/cancel", {"ack": "1"}).status_code == 303
     assert post(admin, f"/admin/settings/holidays/{sid}/delete").status_code == 303
     db.expire_all()
     assert db.get(HolidaySeries, sid) is None and reload(db, c).holiday_series_id is None
@@ -203,7 +204,7 @@ def test_absences_admin_only_and_csrf(clients6, admin, w6, db):
 
 
 def test_admin_nav_has_absences_tab(admin, w6):
-    r = admin.get("/admin/campaigns")
+    r = admin.get("/admin/projects")
     nav = r.text.split("<main")[0]
     assert 'href="/admin/absences"' in nav
     assert nav.index('href="/admin/teachers"') < nav.index('href="/admin/absences"') < nav.index('href="/admin/settings"')
@@ -213,8 +214,7 @@ def test_admin_nav_has_absences_tab(admin, w6):
 
 def test_teachers_parent_row(admin, w6, db):
     c = w6["c"]
-    from app import campaigns as C
-    C.grant_reader(db, c, PAR, admin.app.state.settings)
+    grant_reader(db, c, PAR, admin.app.state.settings)
     db.commit()
     r = admin.get("/admin/teachers")
     assert r.status_code == 200

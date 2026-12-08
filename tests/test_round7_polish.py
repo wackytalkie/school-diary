@@ -48,7 +48,8 @@ def test_m3_weekday_has_role_legend_table_percent_axis_and_missing_days():
             record(date(2027, 1, 5), False, role="parent", series="Parent", kind="yesno")]
     chart = D._weekday_chart(rows, D.DynamicsQuery(compare="role"), "Mood", "en", tr)
     assert chart["y_min"] == 0 and chart["y_max"] == 100 and chart["percent"]
-    assert {item["name"] for item in chart["series"]} == {"r7d.teachers", "r7d.parent"}
+    # Fix10 D4: one role vocabulary (Teacher, Parent, Student) for series names.
+    assert {item["name"] for item in chart["series"]} == {"r8d.role.teacher", "r8d.role.parent"}
     assert len(chart["data"]) == 5
     assert any(value["value"] == "Not their day"
                for row in chart["data"] for value in row["values"])

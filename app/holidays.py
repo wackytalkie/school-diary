@@ -276,13 +276,15 @@ def absence_window_start(today: date) -> date:
 
 
 def validate_absence_form(form: dict, by_role: str, today: date) -> tuple[dict, dict, dict]:
-    """Fields start, end, category. Parent: start ≥ today − 14 days (future allowed) and at most
+    """Fields start, end, category and optional verbatim note. Parent: start ≥ today − 14 days and at most
     :data:`PARENT_MAX_DAYS` days (end, ``error.absence_too_long``); admin: any dates, any length.
     Errors: start/end required / invalid, ``error.end_before_start``, ``error.absence_too_old`` (start),
     category ``error.invalid``."""
     raw_s = (form.get("start") or [""])[0]
     raw_e = (form.get("end") or [""])[0]
     cat = str((form.get("category") or [""])[0] or "").strip()
+    raw_note = (form.get("note") or [""])[0]
+    note = raw_note if isinstance(raw_note, str) else ""
     s, e = parse_date(raw_s), parse_date(raw_e)
     errors: dict[str, str] = {}
     if s is None:
@@ -297,13 +299,16 @@ def validate_absence_form(form: dict, by_role: str, today: date) -> tuple[dict, 
         errors["end"] = "error.absence_too_long"
     if cat not in ABS_CATEGORIES:
         errors["category"] = "error.invalid"
-    values = {"start": str(raw_s or ""), "end": str(raw_e or ""), "category": cat or ABS_CATEGORIES[0]}
-    return values, errors, {"start": s, "end": e, "category": cat}
+    if len(note) > 300:
+        errors["note"] = "error.too_long"
+    values = {"start": str(raw_s or ""), "end": str(raw_e or ""),
+              "category": cat or ABS_CATEGORIES[0], "note": note}
+    return values, errors, {"start": s, "end": e, "category": cat, "note": note or None}
 
 
 def add_absence(db: Session, data: dict, by_email: str, by_role: str, now: datetime | None = None,
                 student_id: int | None = None) -> Absence:
-    a = Absence(start=data["start"], end=data["end"], category=data["category"],
+    a = Absence(start=data["start"], end=data["end"], category=data["category"], note=data.get("note"),
                 created_by=(by_email or "").strip().lower(), created_by_role="admin" if by_role == "admin" else "parent",
                 created_at=now or utcnow(), student_id=student_id)
     db.add(a)
@@ -321,5 +326,3 @@ def delete_absence(db: Session, a: Absence) -> None:
     db.flush()
 
 
-def absence_on(absences: list[Absence], d: date) -> Absence | None:
-    return next((a for a in absences if a.start <= d <= a.end), None)

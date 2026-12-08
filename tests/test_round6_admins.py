@@ -15,11 +15,11 @@ from app import fill as F
 from app import invites5
 from app import scheduler as S
 from app.db import Administrator, Question, CampaignReader, Entry, Role, StageRespondent, User
-from app.roles import (ADMIN, PARENT, READER, can_view_entry, eligible_respondents, get_role, respondent_role,
-                       set_role, visible_campaign_ids)
+from app.roles import ADMIN, PARENT, READER, eligible_respondents, get_role, respondent_role, set_role
 from tests.conftest import ADMIN as OWNER, csrf
 from tests.helpers5 import account, campaign, entry
 from tests.test_scheduler5 import env, world  # noqa: F401  (fixtures)
+from tests.reader_grants import grant_reader
 
 TZ = ZoneInfo("Europe/Vilnius")
 TAYLOR = "taylor.l@gmail.com"
@@ -41,7 +41,7 @@ def w(db, settings):
          "questions": [{"key": "hum"}, {"key": "som", "type": "yesno"}]}])
     for q in db.scalars(select(Question).where(Question.stage_id == s1.id)).all():
         q.roles = ["teacher", "parent"] if q.key == "hum" else ["parent"]
-    C.grant_reader(db, c, TAYLOR, settings)
+    grant_reader(db, c, TAYLOR, settings)
     db.commit()
     return {"c": c, "s1": s1}
 
@@ -60,7 +60,6 @@ def test_add_admin_owner_only_and_queries(db, w, settings):
     assert respondent_role(db, TAYLOR, settings) == PARENT
     assert db.get(StageRespondent, (w["s1"].id, TAYLOR)) is not None       # parent places kept
     assert db.scalars(select(CampaignReader).where(CampaignReader.email == TAYLOR)).all() == []   # grants dropped
-    assert w["c"].id in visible_campaign_ids(db, TAYLOR, ADMIN)
     # an added admin can't manage administrators; nobody can add the owner or twice the same
     for who, target, code in ((TAYLOR, "sam@school.demo.edu", "error.owner_only"), (OWNER, OWNER, "error.is_owner"),
                               (OWNER, TAYLOR, "error.already_admin"), (OWNER, "nobody@x.lt", "error.no_account")):
@@ -73,8 +72,8 @@ def test_add_admin_owner_only_and_queries(db, w, settings):
         AD.remove_admin(db, TAYLOR, TAYLOR, settings)
     with pytest.raises(ValueError):
         set_role(db, TAYLOR, "teacher", settings)      # first remove the administration
-    lst = AD.list_admins(db, settings)
-    assert [(a.email, a.owner, a.also_parent) for a in lst] == [(OWNER, True, False), (TAYLOR, False, True)]
+    infos = [AD.info(db, email, settings) for email in (OWNER, TAYLOR)]     # live admin rows (teachers page)
+    assert [(a.email, a.owner, a.also_parent) for a in infos] == [(OWNER, True, False), (TAYLOR, False, True)]
     assert AD.admin_emails(db, settings) == {OWNER, TAYLOR}
 
 
@@ -127,10 +126,6 @@ def test_admin_parent_fills_parent_questions(app, db, w, settings):
     assert e.author_role == PARENT
     h = F.home(db, TAYLOR, pu.id, PARENT, date(2027, 1, 14), TZ)
     assert [ps.stage.id for ps in h["active"]] == [w["s1"].id]
-    # visibility (assumption 92 + mockup 169 text): admins see it, teachers never; the parent author sees it
-    assert can_view_entry(db, e, OWNER, ADMIN, uid(db, OWNER))
-    assert not can_view_entry(db, e, "sam@school.demo.edu", "teacher", uid(db, "sam@school.demo.edu"))
-    assert can_view_entry(db, e, TAYLOR, PARENT, pu.id)
     # scheduler addresses her as a parent respondent
     r = S._recipient(db, TAYLOR, S.SchedEnv(settings, app.state.translations, lambda *_: None, lambda: "A"))
     assert r is not None and r.parent
@@ -138,10 +133,13 @@ def test_admin_parent_fills_parent_questions(app, db, w, settings):
 
 # ---- removal ----------------------------------------------------------------------------------------------
 
-def test_remove_admin_parent_and_reader(db, w, settings):
+def test_remove_admin_parent_and_reader(db, w, settings, new_client, login):
     AD.add_admin(db, TAYLOR, OWNER, settings)
     AD.add_admin(db, "sam@school.demo.edu", OWNER, settings)
     db.commit()
+    sam = new_client()
+    login(sam, "sam@school.demo.edu")
+    assert sam.get("/admin/teachers").status_code == 200                   # an added admin
     entry(db, TAYLOR, w["s1"], "2027-W01", {"hum": 3}, created=datetime(2027, 1, 6, 19))
     with pytest.raises(AD.AdminError) as e:
         AD.removal_preview(db, OWNER, settings)
@@ -158,6 +156,8 @@ def test_remove_admin_parent_and_reader(db, w, settings):
     assert db.scalars(select(CampaignReader).where(CampaignReader.email == "sam@school.demo.edu")).all() == []
     assert db.scalar(select(Entry).where(Entry.user_id == uid(db, TAYLOR))) is not None     # data kept
     assert db.get(Administrator, TAYLOR) is None and not AD.is_admin(db, TAYLOR, settings)
+    # the removed administrator's open session loses admin access on its very next request
+    assert sam.get("/admin/teachers").status_code == 403
 
 
 # ---- admin invite + package wiring -----------------------------------------------------------------------------

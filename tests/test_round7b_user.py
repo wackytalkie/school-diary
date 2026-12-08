@@ -10,6 +10,7 @@ from app.db import Campaign, ListItem, ProjectMember, Stage, StageRespondent, St
 from tests.conftest import csrf
 from tests.helpers5 import account
 from tests.helpers_user5 import client_for
+from tests.helpers_round9 import only_round9_scripts
 
 PERSON = "person@example.test"
 OTHER = "other@example.test"
@@ -36,6 +37,7 @@ def project_world(app, db):
         db.add(project); db.flush()
         stage = Stage(campaign_id=project.id, position=1, name={"fr": f"Questionnaire {i}"},
                       start_date=date(2027, 1, 11), end_date=date(2027, 1, 17), periodicity="weekly",
+                      due_weekday=3,          # R12: due on the clock's Thursday 14.01 → "to fill"
                       instruction={}, thanks={})
         db.add(stage); db.flush()
         db.add_all([ProjectMember(project_id=project.id, email=PERSON, role=role,
@@ -55,12 +57,14 @@ def test_projects_screen_cards_switcher_empty_state_and_mobile_hooks(project_wor
     assert response.status_code == 200
     assert all(text in response.text for text in ("Mes projets", "Atelier théâtre", "Lecture à la maison",
                                                    "Lina P. · 5e", "Tomas K. · 6e", "2 à remplir"))
-    assert "<details class=\"project-switcher\"" in response.text and "<script" not in response.text.lower()
-    assert 'href="/fill?project=' in response.text and 'href="/reader/entries?project=' in response.text
-    assert 'href="/admin/campaigns/new"' not in response.text
+    assert "<details class=\"project-switcher\"" in response.text and only_round9_scripts(response.text)
+    assert all(f'href="/fill?project={project.id}"' in response.text
+               for project, _stage in project_world["projects"])
+    assert 'href="/reader?project=' not in response.text  # respondent destination wins over read access
+    assert 'href="/admin/projects/new"' not in response.text
 
     owner = client_for(new_client, login, OWNER)
-    assert 'href="/admin/campaigns/new"' in owner.get("/projects").text
+    assert 'href="/admin/projects/new"' in owner.get("/projects").text
 
     db.query(ProjectMember).filter(ProjectMember.email == PERSON).delete()
     db.commit()
@@ -95,7 +99,7 @@ def test_reader_pages_are_scoped_and_cross_project_access_is_403(project_world, 
     assert response.status_code == 200
     assert 'name="project" value=' in response.text
     assert 'id="r-c"' not in response.text
-    assert all(label in response.text for label in ("Entrées", "Calendrier", "Dynamique"))
+    assert all(label in response.text for label in ("Réponses", "Remplissage", "Tendances"))
     secret = Campaign(name={"fr": "Secret"}, start_date=date(2027, 1, 1), status="running", final_thanks={})
     db.add(secret); db.flush()
     db.add(ProjectMember(project_id=secret.id, email=PERSON, role="reader")); db.commit()
