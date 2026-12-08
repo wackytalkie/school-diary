@@ -88,7 +88,9 @@ def migrate(db: Session, settings, now_utc=None) -> dict[str, int]:
     stats = {"campaign_created": 0, "questions_moved": 0, "entries_moved": 0, "respondents": 0, "roles_filled": 0}
     raw = qstore.get_setting(db, LEGACY_STAGE_KEY, "")
     stage = db.get(Stage, int(raw)) if raw.isdigit() else None
-    if stage is None:
+    # Created once, on a database that never had it.  A legacy journal the owner deleted stays deleted: the setting
+    # still names its (gone) stage, so no new "Follow-up diary" project is made at the next start.
+    if stage is None and not raw:
         first = db.scalar(select(func.min(Entry.created_at)))
         start = to_local(first, tz).date() if first is not None else local_today(now, tz)
         camp = Campaign(name=dict(LEGACY_NAME), start_date=start, status=RUNNING, final_thanks={},
@@ -109,13 +111,14 @@ def migrate(db: Session, settings, now_utc=None) -> dict[str, int]:
             db.add(StageRespondent(stage_id=stage.id, email=email, added_at=now))
             stats["respondents"] += 1
         stats["campaign_created"] = 1
-    res = db.execute(update(Question).where(Question.stage_id.is_(None)).values(stage_id=stage.id))
-    stats["questions_moved"] = res.rowcount or 0
-    for e in db.scalars(select(Entry).where(Entry.stage_id.is_(None))).all():
-        e.stage_id = stage.id
-        e.period_key = "free"
-        e.observed_on = e.observed_on or to_local(e.created_at, tz).date()
-        stats["entries_moved"] += 1
+    if stage is not None:
+        res = db.execute(update(Question).where(Question.stage_id.is_(None)).values(stage_id=stage.id))
+        stats["questions_moved"] = res.rowcount or 0
+        for e in db.scalars(select(Entry).where(Entry.stage_id.is_(None))).all():
+            e.stage_id = stage.id
+            e.period_key = "free"
+            e.observed_on = e.observed_on or to_local(e.created_at, tz).date()
+            stats["entries_moved"] += 1
     stats["roles_filled"] = backfill_author_roles(db, settings)
     stats["question_roles"] = backfill_question_roles(db, settings)
     from . import migrate7

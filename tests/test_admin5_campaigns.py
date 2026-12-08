@@ -40,8 +40,13 @@ def test_campaigns_list(admin, world):
     assert "/schedule" not in r.text
     draft = admin.get(f'/admin/projects/{world["d"].id}')
     assert "Vérifier et lancer" in draft.text and "Lancer le projet" in draft.text
-    launch = f'action="/admin/projects/{world["d"].id}/schedule"'
-    assert draft.text.count(launch) == 1 and 'name="csrf_token"' in draft.text
+    # Round 13 inserts a read-only confirmation before the mutating POST.
+    launch = f'href="/admin/projects/{world["d"].id}/schedule"'
+    assert draft.text.count(launch) == 1
+    confirmation = admin.get(f'/admin/projects/{world["d"].id}/schedule')
+    assert confirmation.status_code == 200
+    assert f'action="/admin/projects/{world["d"].id}/schedule"' in confirmation.text
+    assert 'name="csrf_token"' in confirmation.text
     assert 'style="' not in r.text.split("<main")[1]
     assert 'class="a9-progress-' in r.text
 
@@ -86,7 +91,8 @@ def test_edit_campaign(admin, world, db):
 
 def test_unknown_campaign_404(admin, world):
     for path in ("/admin/projects/9999", "/admin/projects/9999/fill", "/admin/projects/9999/charts",
-                 "/admin/projects/9999/edit", "/admin/projects/0", "/admin/projects/9999/stages/new"):
+                 "/admin/projects/9999/edit", "/admin/projects/0", "/admin/projects/9999/stages/new",
+                 "/admin/projects/9999/schedule"):
         assert admin.get(path).status_code == 404, path
     assert post(admin, "/admin/projects/9999/schedule").status_code == 404
 
@@ -130,6 +136,10 @@ def test_campaign_without_stages(admin, world, db):
 
 def test_schedule_problems_then_success(admin, world, db):
     d = world["d"]
+    # Round 13 launch readiness requires explicit questionnaire dates; this
+    # legacy helper used the project-date fallback for starts.
+    for stage in d.stages:
+        stage.start_date = d.start_date
     d.final_thanks = {}
     db.commit()
     r = post(admin, f"/admin/projects/{d.id}/schedule")

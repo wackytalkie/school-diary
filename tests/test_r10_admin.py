@@ -306,9 +306,9 @@ def test_hub_questionnaires_card_counts_by_status_and_links_to_the_list(admin, d
     hub = admin.get(f"/admin/projects/{project.id}").text
     assert (f'<a class="card a9-summary-card a10-card-link" id="questionnaires" '
             f'href="/admin/projects/{project.id}/questionnaires">') in hub
-    assert "<strong>3 in progress · 1 draft</strong>" in hub
+    assert "<strong>3 active · 1 draft</strong>" in hub
     assert "View questionnaires <i" in hub
-    assert "<strong>3</strong> questionnaires in progress" in hub
+    assert "<strong>3</strong> active questionnaires" in hub
     assert (f'<a href="/admin/projects/{project.id}/questionnaires" class="tab">Questionnaires</a>' in hub)
     for lang, label in (("fr", "Questionnaires"), ("lt", "Klausimynai")):
         admin.cookies.set("lang", lang)

@@ -50,7 +50,7 @@ from . import schedules as S
 from . import weekly
 from . import lists
 from .db import Campaign, ListItem, SentMail, Stage, utcnow
-from .fill import period_entry, respondent_totals, user_for_email
+from .fill import period_entry, user_for_email
 from .i18n import LANG_CODES
 from .offdays import calendar_for, period_optional
 from .roles import PARENT, STUDENT, TEACHER, norm, respondent_role
@@ -234,47 +234,19 @@ def _button_label(t, stage: Stage) -> str:
     return t({P.WEEKLY: "m5.btn_weekly", P.DAILY: "m5.btn_daily"}.get(stage.periodicity, "m5.btn_other"))
 
 
-def _stage_facts(t, lang: str, sd: C.StageDates, tu: bool) -> list[tuple[str, str]]:
-    st = sd.stage
-    rows = []
-    if sd.end is None:
-        rows.append((t("m5.fact_period"), t("m5.period_open", start=fmt(sd.start))))
-    else:
-        rows.append((t("m5.fact_period"), t("m5.period_range", wd_start=weekday(sd.start, lang, t), start=fmt(sd.start),
-                                            wd_end=weekday(sd.end, lang, t), end=fmt(sd.end))))
-    freq = {P.ONCE: "m5.freq_once", P.WEEKLY: "m5.freq_weekly", P.FREE: "m5.freq_free",
-            P.CUSTOM: "r7.mail.freq_custom",
-            P.DAILY: "m5.freq_daily_school" if st.school_days_only else "m5.freq_daily"}[st.periodicity]
-    rows.append((t("m5.fact_frequency"), t(freq)))
-    if st.reminders_on and st.periodicity != P.FREE:
-        if st.periodicity == P.ONCE and sd.end is not None:
-            p = P.Period(P.ONCE_KEY, sd.start, sd.end)
-            rows.append((t("m5.fact_reminder"), t("m5.rem_once", date=fmt(P.reminder_day(p, P.ONCE)))))
-        elif st.periodicity in (P.DAILY, P.WEEKLY):
-            rows.append((t("m5.fact_reminder"), t(f"m5.rem_{st.periodicity}")))
-        elif st.periodicity == P.CUSTOM:
-            rows.append((t("m5.fact_reminder"), t("r7.mail.custom_reminder_fact")))
-    return rows
-
-
 def _invite_blocks(m: MailModel, t, lang: str, sd: C.StageDates, idx: int, total: int, today: date,
                    r: Recipient, env: SchedEnv, with_intro: bool = True) -> None:
     st = sd.stage
+    # Round 13 (owner): no "questionnaire N of M", period, frequency or reminder facts in any mail —
+    # who fills it in, the instructions and the button.
     if with_intro:
-        late = sd.start < today
         if r.tu:
-            key = "m5.invite_intro_tu_late" if late else "m5.invite_intro_tu"
-            m.p(*_rich(t, key, stage=C.tr(st.name, lang), date=fmt(sd.start)))
-        elif total > 1:
-            key = ("m5.invite_intro_late" if late else "m5.invite_intro_n") + ("_parent" if r.parent else "")
-            m.p(*_rich(t, key, n=str(idx + 1), total=str(total), date=fmt(sd.start)))
+            m.p(*_rich(t, "r9s.mail.intro_student", stage=C.tr(st.name, lang)))
         else:
-            key = "m5.invite_intro_1_late" if late else "m5.invite_intro_1"
-            m.p(*_rich(t, key, date=fmt(sd.start)))
+            m.p(*_rich(t, "r9s.mail.intro_teacher" if r.role == TEACHER else "r9s.mail.intro_people"))
     instruction = C.tr(st.instruction, lang)
     if instruction:
         m.box(t("m5.instruction"), instruction)
-    m.facts(_stage_facts(t, lang, sd, r.tu))
     m.button(_button_label(t, st), _fill_url(env, st))
 
 
@@ -324,11 +296,11 @@ def build_thanks(db, env, r: Recipient, c: Campaign, sd: C.StageDates, idx: int,
                         _kicker(db, t, c, r.lang, env), t("m5.thanks_title"), _reason(r))
     _hello(m, t, r)
     thanks = C.tr(sd.stage.thanks, r.lang) or t("m5.thanks_default_tu" if r.tu else "m5.thanks_default")
-    box_title = t("m5.stage_done", n=idx + 1, stage=name) if total > 1 else t("m5.stage_done_1", stage=name)
+    box_title = t("m5.stage_done_1", stage=name)
     m.box(box_title, thanks, ok=True)
     if nxt is not None:
         nsd, nidx = nxt
-        m.blocks.append({"type": "divider", "label": t("m5.next_divider", n=nidx + 1, total=total)})
+        m.blocks.append({"type": "divider", "label": t("r9s.mail.next_divider")})
         m.blocks.append({"type": "h2", "label": C.tr(nsd.stage.name, r.lang)})
         _invite_blocks(m, t, r.lang, nsd, nidx, total, today, r, env, with_intro=False)
     return m
@@ -343,23 +315,7 @@ def build_final(db, env, r: Recipient, c: Campaign, today: date) -> MailModel:
     text = C.tr(c.final_thanks, r.lang)
     if text:
         m.p(_html_text(text), text)
-    sch = C.collecting_schedule(c)
-    mine = [sd for sd in sch if any(x.email == r.email for x in sd.stage.respondents)]
-    done = due = 0
-    for sd in mine:
-        if sd.stage.periodicity != P.FREE:
-            d, n = respondent_totals(db, sd, r.user_id, today)
-            done, due = done + d, due + n
-    rows = []
-    if mine and (done or due):
-        rows.append((t("m5.fact_answers_tu" if r.tu else "m5.fact_answers"),
-                     t("m5.answers_count", stages=count_text(t, r.lang, "stage", len(mine)),
-                       answers=count_text(t, r.lang, "answer", done), total=due)))
-    last = sch[-1] if sch else None
-    if last is not None and last.end is not None:
-        rows.append((t("m5.fact_last_stage"), t("m5.last_stage_value", stage=C.stage_title(last.stage, r.lang),
-                                                date=fmt(last.end))))
-    m.facts(rows)
+    # Round 13 (owner): no answer counts or questionnaire facts in notifications.
     note = t("m5.final_note_tu" if r.tu else "m5.final_note_parent" if r.parent else "m5.final_note")
     m.small(escape(note), note, gap=True)
     return m
@@ -378,22 +334,7 @@ def build_cancel(db, env, r: Recipient, c: Campaign, today: date) -> MailModel:
     if msg:
         m.box(t("m5.cancel_message"), msg)
     m.p(*_rich(t, "m5.cancel_thanks_tu" if r.tu else "m5.cancel_thanks"))
-    tz = env.settings.tz
-    mine = [sd for sd in C.collecting_schedule(c) if any(x.email == r.email for x in sd.stage.respondents)]
-    done = due = 0
-    for sd in mine:
-        if sd.stage.periodicity != P.FREE:
-            d_, n_ = respondent_totals(db, sd, r.user_id, today, tz)
-            done, due = done + d_, due + n_
-    rows = []
-    if mine and (done or due):
-        rows.append((t("m5.fact_answers_tu" if r.tu else "m5.fact_answers"),
-                     t("m5.answers_count", stages=count_text(t, r.lang, "stage", len(mine)),
-                       answers=count_text(t, r.lang, "answer", done), total=due)))
-    cday = C.cancelled_on(c, tz)
-    if cday is not None:
-        rows.append((t("m5.fact_cancelled_on"), f"{weekday(cday, r.lang, t)} {fmt(cday)}"))
-    m.facts(rows)
+    # Round 13 (owner): no answer counts or dates in notifications.
     return m
 
 
@@ -604,7 +545,8 @@ def _digest_card(db, env, t, lang, c: Campaign, sd: C.StageDates, n_stages: int,
                  tz) -> dict | None:
     from . import access
     st = sd.stage
-    emails = sorted(r.email for r in st.respondents)
+    from .answering import answering_emails
+    emails = answering_emails(db, st)                       # v9.16.1: no mail for a place that asks nothing
     if not emails:
         return None
     accounts = {a.email: a for a in db.scalars(select(Account).where(Account.email.in_(emails))).all()}
@@ -780,7 +722,8 @@ def plan(db: Session, now: datetime, env: SchedEnv) -> list[PlannedMail]:
             cal = calendar_for(db, c)
             for i, sd in enumerate(sch):
                 st = sd.stage
-                emails = sorted(r.email for r in st.respondents)
+                from .answering import answering_emails
+                emails = answering_emails(db, st)            # v9.16.1: no mail for a place that asks nothing
                 # invitations (never for the legacy journal)
                 if not c.is_legacy and c.status == C.RUNNING and sd.state(today) == C.CURRENT \
                         and now >= P.start_utc(sd.start, tz):
@@ -876,7 +819,8 @@ def plan(db: Session, now: datetime, env: SchedEnv) -> list[PlannedMail]:
             # final thanks
             end = C.campaign_end(c)
             if not c.is_legacy and c.status == C.FINISHED and end is not None and 0 < (today - end).days <= CATCHUP_FINAL_DAYS:
-                everyone = sorted({r.email for sd in sch for r in sd.stage.respondents})
+                from .answering import answering_pairs
+                everyone = sorted({email for _sid, email in answering_pairs(db, [sd.stage for sd in sch])})
                 for e in everyone:
                     key = (FINAL, c.id, 0, e, "")
                     if _needs(state, key, now):

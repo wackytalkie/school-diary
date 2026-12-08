@@ -11,7 +11,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import access, auth, campaigns, member_mails, charts7, datefmt, lifecycle10, fill as fill_service, holidays, invites5, join_links, lists, projects, qstore
+from . import flash
+from . import access, auth, campaigns, member_mails, charts7, datefmt, lifecycle10, fill as fill_service, holidays, invites5, join_links, lifecycle13, lists, projects, qstore, roles
 from .core9 import (member_capabilities, project_dates, project_launch_readiness,
                     validate_project_dates)
 from .db import (Absence, Campaign, CampaignReader, Entry, HolidaySeries, InvitationLink, ListItem,
@@ -676,6 +677,108 @@ def invitation_link_revoke(request: Request, cid: int, link_id: int, user=Depend
     return request.app.state.ctx.redirect(f"/admin/projects/{cid}/members")
 
 
+from . import answering as _answering, schedules as _schedules  # noqa: E402  (member questionnaires)
+
+
+class QuestionnaireChoiceError(ValueError):
+    """The "Questionnaires" block of Manage access cannot be saved (text: r14a.error.<code>)."""
+
+
+def _schedule_text(stage: Stage, t) -> str:
+    """"Daily · school days · 8 Dec 2026–31 Jan 2027", in the words of the questionnaire list."""
+    from . import routes_q9
+    if stage.start_date is None:
+        return t("r9q.r10.not_set")
+    weekday = routes_q9._due_weekday(stage)
+    if weekday is not None:
+        frequency = t("r9q.r10.freq.weekly_on", day=t(f"r9q.r10.weekdays.{weekday}"))
+    elif stage.periodicity == "daily":
+        frequency = t("r9q.r10.freq.daily_school" if stage.school_days_only else "r9q.r10.freq.daily_all")
+    else:
+        frequency = t(f"r9q.frequency.{stage.periodicity}")
+    dates = (date_range_text(stage.start_date, stage.end_date, t) if stage.end_date is not None
+             else f"{date_text(stage.start_date, t)} – {t('r9q.schedule.open_ended')}")
+    return f"{frequency} · {dates}"
+
+
+def member_questionnaires(request: Request, db: Session, project: Campaign, member: ProjectMember) -> list[Stage]:
+    """Questionnaires offered on Manage access: active, scheduled and draft ones with a visible question for the
+    member's role, in project order. None in a cancelled project: its questionnaires are read-only."""
+    if not campaigns.editable(project):
+        return []
+    today = request.app.state.ctx.today()
+    asked = {question.stage_id for question in db.scalars(select(Question).join(
+        Stage, Question.stage_id == Stage.id).where(Stage.campaign_id == project.id, Question.hidden.is_(False))).all()
+        if member.role in campaigns.question_roles(question)}
+    stages = db.scalars(select(Stage).where(Stage.campaign_id == project.id).order_by(Stage.position, Stage.id)).all()
+    # v9.16.1: a place in a questionnaire that asks this role nothing is listed too (with a note), to untick it.
+    placed = set(db.scalars(select(StageRespondent.stage_id).join(Stage, Stage.id == StageRespondent.stage_id).where(
+        Stage.campaign_id == project.id, StageRespondent.email == member.email)).all())
+    silent = {stage.id for stage in stages if stage.id in placed and not _answering.role_asked(db, stage, member.role)}
+    return [stage for stage in stages if (stage.id in asked or stage.id in silent) and lifecycle13.status(stage, today)
+            in (lifecycle13.ACTIVE, lifecycle13.SCHEDULED, lifecycle13.DRAFT)]
+
+
+def save_member_questionnaires(request: Request, db: Session, project: Campaign, member: ProjectMember,
+                               form: dict) -> None:
+    """Make the member a respondent of the ticked questionnaires and of no other one the form showed.
+
+    ``questionnaires_shown`` lists the rows of the form, so a questionnaire that was not on the page is never
+    touched. Same rules as the editor's Respondents section: only eligible people are added; personal schedules
+    (custom frequency) and answers stay as they are. Raises QuestionnaireChoiceError; the caller commits."""
+    shown, ticked = set(form.get("questionnaires_shown", [])), set(form.get("questionnaires", []))
+    if not shown and not ticked:
+        return
+    offered = {str(stage.id): stage for stage in member_questionnaires(request, db, project, member)}
+    if not shown <= set(offered) or not ticked <= shown:
+        raise QuestionnaireChoiceError("list")
+    changes = [(offered[sid], sid in ticked) for sid in sorted(shown, key=int)
+               if roles.is_respondent(db, offered[sid].id, member.email) != (sid in ticked)]
+    if any(add for _stage, add in changes) and member.email not in {
+            access.norm(account.email) for account, _role in roles.eligible_respondents(
+                db, request.app.state.settings, project.id)}:
+        raise QuestionnaireChoiceError("not_eligible")
+    answering = {row.email for row in access.memberships_for_project(db, project.id)
+                 if row.role in access.RESPONDENT_ROLES}
+    for stage, add in changes:
+        others = {row.email for row in stage.respondents if row.email in answering} - {member.email}
+        campaigns.set_respondents(db, stage, sorted(others | ({member.email} if add else set())))
+
+
+def member_access_view(request: Request, db: Session, project: Campaign, member: ProjectMember, *,
+                       form: dict | None = None, errors: dict | None = None, status: int = 200):
+    """Manage access. A refused POST passes its ``form``, so the choices stay on the page."""
+    from . import routes_q9
+    t, lang = request.app.state.ctx.t_for(request), request_lang(request)
+    account = accounts(db, [member.email]).get(member.email)
+    values = {"read_access": bool(member.read_access), "is_admin": bool(member.is_admin),
+              "trends": "inherit" if member.trends_access is None else "allow" if member.trends_access else "deny"}
+    if form is not None:
+        values = {"read_access": checked(form, "read_access"), "is_admin": checked(form, "is_admin"),
+                  "trends": first(form, "trends_access")}
+    shown, ticked = set((form or {}).get("questionnaires_shown", [])), set((form or {}).get("questionnaires", []))
+    rows = []
+    for stage in member_questionnaires(request, db, project, member):
+        state = routes_q9._status_view(request, stage)
+        rows.append({
+            "id": stage.id, "name": routes_q9._text(stage.name, lang), "schedule": _schedule_text(stage, t),
+            "status": state["label"], "badge": state["badge"],
+            "checked": str(stage.id) in ticked if str(stage.id) in shown
+            else roles.is_respondent(db, stage.id, member.email),
+            # Round 14: ticked in a custom-schedule questionnaire without a schedule of their own -> nothing is
+            # expected from them yet; say so and link to that questionnaire's schedule.
+            "silent": not _answering.role_asked(db, stage, member.role),
+            "needs_schedule": (stage.periodicity == "custom" and roles.is_respondent(db, stage.id, member.email)
+                               and not any(row["email"] == member.email and row["version"] is not None
+                                           for row in _schedules.schedule_rows(db, stage)))})
+    return render(request, "admin9/member_access.html", {
+        "project": project, "project_name": pname(project, request), "member": member, "account": account,
+        "member_name": account.name if account and account.name else member.email,
+        "effective_trends": charts7.has_chart_access(db, project.id, member.email), "values": values,
+        "questionnaires": rows, "questionnaires_editable": campaigns.editable(project),
+        "errors": errors or {}}, status)
+
+
 @router.get("/admin/projects/{cid}/members/{email}/access")
 def member_access_page(request: Request, cid: int, email: str, user=Depends(require_user),
                        db: Session = Depends(get_db)):
@@ -685,11 +788,7 @@ def member_access_page(request: Request, cid: int, email: str, user=Depends(requ
     member = access.membership(db, cid, email)
     if member is None:
         raise request.app.state.ctx.NotFound()
-    account = accounts(db, [member.email]).get(member.email)
-    return render(request, "admin9/member_access.html", {
-        "project": project, "project_name": pname(project, request), "member": member,
-        "account": account, "effective_trends": charts7.has_chart_access(db, project.id, member.email),
-        "errors": {}})
+    return member_access_view(request, db, project, member)
 
 
 @router.post("/admin/projects/{cid}/members/{email}/access")
@@ -713,17 +812,16 @@ def member_access_save(request: Request, cid: int, email: str, background: Backg
             member.trends_access = False
         else:
             raise ValueError("invalid_trends_access")
-        db.commit()
+        save_member_questionnaires(request, db, project, member, form)
+        db.commit()                     # Round 14: access and questionnaires together, or nothing
     except ValueError as exc:
         db.rollback()
-        account = accounts(db, [member.email]).get(member.email)
-        return render(request, "admin9/member_access.html", {
-            "project": project, "project_name": pname(project, request), "member": member,
-            "account": account, "effective_trends": charts7.has_chart_access(db, project.id, member.email),
-            "errors": {"access": str(exc)}}, 422)
+        field = "questionnaires" if isinstance(exc, QuestionnaireChoiceError) else "access"
+        return member_access_view(request, db, project, member, form=form, errors={field: str(exc)}, status=422)
     if member.is_admin and not was_admin:
         member_mails.notify(request.app, background, db, project, member.email,
                             kind=member_mails.ADMIN, actor_email=user.email)
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return request.app.state.ctx.redirect(f"/admin/projects/{cid}/members")
 
 
@@ -799,6 +897,7 @@ def absence_add(request: Request, cid: int, user=Depends(require_user),
     holidays.add_absence(db, data, user.email, "admin", now=request.app.state.ctx.now(),
                          student_id=project.student_id)
     db.commit()
+    flash.saved(request)
     return request.app.state.ctx.redirect(f"/admin/projects/{cid}/absences")
 
 
@@ -815,7 +914,8 @@ def absence_edit(request: Request, cid: int, aid: int, user=Depends(require_user
             "values": values, "errors": errors}, 422)
     row.start, row.end, row.category, row.note = (data["start"], data["end"],
                                                   data["category"], data.get("note"))
-    db.commit(); return request.app.state.ctx.redirect(f"/admin/projects/{cid}/absences")
+    db.commit(); flash.saved(request)
+    return request.app.state.ctx.redirect(f"/admin/projects/{cid}/absences")
 
 
 @router.post("/admin/projects/{cid}/absences/{aid}/delete")
@@ -966,6 +1066,7 @@ def settings_save(request: Request, cid: int, user=Depends(require_user), form: 
         data["life"] = lifecycle_view(request, db, project)
         return render(request, "admin9/settings.html", data, 422)
     suffix = "" if section == "all" else f"?open={section}#section-{section}"
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return request.app.state.ctx.redirect(f"/admin/projects/{cid}/settings{suffix}")
 
 

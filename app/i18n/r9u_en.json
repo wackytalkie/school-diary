@@ -1,0 +1,18 @@
+{
+  "r9u.count.active_one": "{n} active",
+  "r9u.count.active_few": "{n} active",
+  "r9u.count.active_many": "{n} active",
+  "r9u.count.scheduled_one": "{n} scheduled",
+  "r9u.count.scheduled_few": "{n} scheduled",
+  "r9u.count.scheduled_many": "{n} scheduled",
+  "r9u.count.draft_one": "{n} draft",
+  "r9u.count.draft_few": "{n} drafts",
+  "r9u.count.draft_many": "{n} drafts",
+  "r9u.count.finished_one": "{n} finished",
+  "r9u.count.finished_few": "{n} finished",
+  "r9u.count.finished_many": "{n} finished",
+  "r9u.status.scheduled_no_date": "Scheduled",
+  "r9u.status_hint.scheduled": "Respondents will see it from its start date",
+  "r9u.status_hint.active": "Visible to respondents",
+  "r9u.status_hint.finished": "No more answers are expected"
+}

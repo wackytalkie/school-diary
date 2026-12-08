@@ -1,0 +1,9 @@
+{
+  "r16.no_questions.teacher": "Aucune question pour les enseignants dans ce questionnaire.",
+  "r16.no_questions.parent": "Aucune question pour les parents dans ce questionnaire.",
+  "r16.no_questions.student": "Aucune question pour les élèves dans ce questionnaire.",
+  "r16.silent_place": "N’a rien à remplir ici et ne le voit pas. Décochez et enregistrez pour le retirer.",
+  "r16.error.silent_place": "Non enregistré : certaines personnes cochées n’ont aucune question pour leur rôle dans ce questionnaire.",
+  "r9s.launch.problem.silent_places": "Une personne cochée n’a aucune question pour son rôle ici",
+  "r9q.error.silent_place": "Non enregistré : certaines personnes cochées n’ont aucune question pour leur rôle dans ce questionnaire."
+}

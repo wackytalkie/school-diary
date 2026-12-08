@@ -239,7 +239,10 @@ def test_verifying_one_signup_does_not_apply_an_attackers_other_pending_join(
         **form(csrf1, subject.id, email=email), "csrf_token": csrf1, "altcha": captcha(client),
     })
     pending = list(db.scalars(select(PendingJoin).where(PendingJoin.email == email)).all())
-    assert len(pending) == 2 and all(row.verify_token_id is not None for row in pending)
+    # Round 14: issued token identities and the token that actually proved the
+    # address are distinct. Neither pending join is proven before confirmation.
+    assert len(pending) == 2 and all(len(row.verify_token_ids) == 1 for row in pending)
+    assert all(row.verify_token_id is None for row in pending)
 
     own_message = [msg for msg in outbox if msg["To"] == email][-1]
     verify = verify_link_from_message(own_message)

@@ -136,14 +136,14 @@ def test_questionnaire_list_uses_lifecycle_statuses_drafts_first_and_status_coun
                                                                                    world):
     client = _owner(new_client, login)
     page = client.get(f"/admin/projects/{world['autumn']}/questionnaires").text
-    assert "Autumn term support · 3 in progress · 1 draft" in page
+    assert "Autumn term support · 3 active · 1 draft" in page               # Round 13 status words
     rows = re.findall(r'<article id="dup-(\d+)"', page)
     assert rows[0] == str(world["eot"])                                    # drafts first
     eot_row = page[page.index(f'id="dup-{world["eot"]}"'):page.index(f'id="dup-{world["teacher"]}"')]
     assert 'class="badge warn">Draft<' in eot_row and "Continue setup" in eot_row
     assert f'href="/admin/stages/{world["eot"]}"' in eot_row                # manual draft → editor
     teacher_row = page[page.index(f'id="dup-{world["teacher"]}"'):]
-    assert 'class="badge ok">In progress<' in teacher_row and ">Open<" in teacher_row
+    assert 'class="badge ok">Active<' in teacher_row and ">Open<" in teacher_row
     assert "Weekly · Fridays" in teacher_row and "18 Sep–18 Dec 2026" in teacher_row
     assert "No submissions yet" in teacher_row and "Duplicate…" in teacher_row
 

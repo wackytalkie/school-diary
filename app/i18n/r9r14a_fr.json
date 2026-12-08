@@ -1,0 +1,14 @@
+{
+  "r14a.intro.teacher": "Questionnaires de ce projet auxquels répondent les enseignants. Cochez ceux auxquels {name} répond.",
+  "r14a.intro.parent": "Questionnaires de ce projet auxquels répondent les parents. Cochez ceux auxquels {name} répond.",
+  "r14a.intro.student": "Questionnaires de ce projet auxquels répondent les élèves. Cochez ceux auxquels {name} répond.",
+  "r14a.hint": "Les changements s’appliquent à l’enregistrement. Les réponses déjà données sont conservées.",
+  "r14a.empty.teacher": "Ce projet n’a aucun questionnaire actif, programmé ou en brouillon pour les enseignants.",
+  "r14a.empty.parent": "Ce projet n’a aucun questionnaire actif, programmé ou en brouillon pour les parents.",
+  "r14a.empty.student": "Ce projet n’a aucun questionnaire actif, programmé ou en brouillon pour les élèves.",
+  "r14a.empty.reader": "Les lecteurs ne répondent pas aux questionnaires.",
+  "r14a.error.list": "La liste des questionnaires a changé. Vérifiez les cases cochées, puis enregistrez à nouveau.",
+  "r14a.error.not_eligible": "Aucun nouveau questionnaire ne peut être attribué à cette personne : le compte est bloqué ou n’existe pas.",
+  "r14a.no_schedule": "Pas encore de calendrier pour cette personne —",
+  "r14a.set_schedule": "le définir"
+}

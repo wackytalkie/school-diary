@@ -40,6 +40,8 @@ DYNAMIC = {
     "r9t.reason.": ["overview", "roles", "time", "heatmap", "dose"],
     "r8d.role.": ["teacher", "parent", "student"],
     "r9t.signal.": ["improving", "steady", "watch"],
+    "r9s.launch.problem.": ["no_questions", "no_respondents", "no_expected", "project_ended", "silent_places"],
+    "r16.no_questions.": ["teacher", "parent", "student"],
     "r9t.signal.body.": ["improving", "steady", "watch"],
     "r9t.field.": ["questionnaires", "categories", "groups", "questions", "subjects",
                     "roles", "authors", "moments", "weekdays", "schedule_times",

@@ -349,3 +349,25 @@
 @media(max-width:720px){.a9-sub>.r12-grouped{padding:6px 16px 12px}}
 /* Round 12: what a weekly answer is for ("Day · …" / "Week · … · summary") */
 .wk-tag{display:inline-flex;align-items:center;max-width:100%;padding:2px 9px;border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12px;font-weight:600}.wk-tag.week{background:var(--accent-soft);color:var(--accent)}
+
+/* Round 13: project launch confirmation */
+.r13-launch-card{display:grid;gap:12px}
+.r13-launch-card h2{margin-bottom:0}
+.r13-launch-drafts li>i{background:var(--warn-soft);color:var(--warn)}
+.r13-launch-empty{margin:0;color:var(--text-2)}
+.r13-launch-alert{margin-bottom:16px}
+.r13-launch-alert ul{margin:8px 0 0;padding-left:22px}
+
+/* Round 14: the questionnaires one member answers (Manage access) */
+.a9-member-q{margin-top:16px}
+.a9-member-q h2{margin:0 0 4px}
+.a9-permission-box p.error{color:var(--rouge-ink);font-size:13px}
+.a9-member-q-list{display:grid;margin-top:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.a9-member-q-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 14px;border-bottom:1px solid var(--border);cursor:pointer}
+.a9-member-q-row:last-child{border-bottom:0}
+.a9-member-q-row input{width:16px;height:16px;margin:0}
+.a9-member-q-main strong{display:block;font-size:14px;overflow-wrap:anywhere}
+.a9-member-q-main small{display:block;margin-top:2px;color:var(--text-2);font-size:12px}
+.a9-member-q-row .badge{justify-self:end}
+@media(max-width:720px){.a9-member-q-row{grid-template-columns:auto minmax(0,1fr)}.a9-member-q-row .badge{grid-column:2;justify-self:start}}
+.a9-member-q-warn{color:var(--warn-text,var(--warn))!important}.a9-member-q-warn a{color:inherit;text-decoration:underline}

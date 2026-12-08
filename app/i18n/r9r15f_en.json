@@ -1,0 +1,7 @@
+{
+  "r15f.to_correct": "{n} to correct",
+  "r15f.review.title_fix": "Some answers need a correction.",
+  "r15f.review.help_fix": "Open each section below and correct the marked answers.",
+  "r15f.review.title_both": "Some answers are missing or need a correction.",
+  "r15f.review.help_both": "Open each section below: answer the required questions and correct the marked answers."
+}

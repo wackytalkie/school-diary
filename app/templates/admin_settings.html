@@ -243,7 +243,7 @@
 {% macro wd_date(d) %}{{ t('weekday.' ~ d.weekday())|lower }} {{ d.strftime('%d.%m.%Y') }}{% endmacro %}
 {% macro herr_p(field) %}{% if herr.get(field) %}<p class="error" id="herr-{{ field }}">{{ ic.icon('alert') }}{{ t('c6a.err_end_before' if herr.get(field) == 'error.end_before_start' else herr.get(field)) }}</p>{% endif %}{% endmacro %}
 <details class="card settings-details flush{% if herr %} sec-error{% endif %}" aria-labelledby="vac-h" id="vacances"{% if herr %} open{% endif %}>
-  <summary><strong id="vac-h">{{ t('c6a.vac_h') }}</strong><span>{% if herr %}{{ t('r7.admin.error_to_fix') }} · {% endif %}{{ t('r7.admin.holiday_series_state', n=H6.series|length, names=H6.series|map(attribute='name')|join(' · ')) }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ t('r7.admin.holidays_intro') }}</p>
+  <summary><strong id="vac-h">{{ t('c6a.vac_h') }}</strong><span>{% if herr %}{{ t('r7.admin.error_to_fix') }} · {% endif %}{{ t('r7.admin.holiday_series_state', n=H6.series|length, names=H6.series|map(attribute='name')|join(' · ')) if H6.series else t('r7.admin.holiday_series_state', n=0, names='')|replace(' · ', '') }}</span></summary><div class="settings-detail-body"><p class="section-sub">{{ t('r7.admin.holidays_intro') }}</p>
   {% if herr.get('series') %}<div class="alert danger s5-22" role="alert">{{ ic.icon('alert') }}<p>{{ t(herr.get('series')) }}</p></div>{% endif %}
   {% if H6.series %}
   <div class="table-wrap">

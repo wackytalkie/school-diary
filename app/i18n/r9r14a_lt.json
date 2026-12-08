@@ -1,0 +1,14 @@
+{
+  "r14a.intro.teacher": "Šio projekto klausimynai, į kuriuos atsako mokytojai. Pažymėkite tuos, į kuriuos atsako {name}.",
+  "r14a.intro.parent": "Šio projekto klausimynai, į kuriuos atsako tėvai. Pažymėkite tuos, į kuriuos atsako {name}.",
+  "r14a.intro.student": "Šio projekto klausimynai, į kuriuos atsako mokiniai. Pažymėkite tuos, į kuriuos atsako {name}.",
+  "r14a.hint": "Pakeitimai įsigalioja išsaugojus. Jau pateikti atsakymai išlieka.",
+  "r14a.empty.teacher": "Šiame projekte nėra vykdomų, suplanuotų ar juodraštinių klausimynų mokytojams.",
+  "r14a.empty.parent": "Šiame projekte nėra vykdomų, suplanuotų ar juodraštinių klausimynų tėvams.",
+  "r14a.empty.student": "Šiame projekte nėra vykdomų, suplanuotų ar juodraštinių klausimynų mokiniams.",
+  "r14a.empty.reader": "Skaitytojai į klausimynus neatsako.",
+  "r14a.error.list": "Klausimynų sąrašas pasikeitė. Patikrinkite žymėjimus ir išsaugokite dar kartą.",
+  "r14a.error.not_eligible": "Šiam žmogui naujų klausimynų priskirti negalima: paskyra užblokuota arba jos nėra.",
+  "r14a.no_schedule": "Šiam asmeniui tvarkaraštis dar nenustatytas —",
+  "r14a.set_schedule": "nustatyti"
+}

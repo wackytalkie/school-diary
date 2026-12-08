@@ -1,0 +1,18 @@
+{
+  "r9u.count.active_one": "{n} vykdomas",
+  "r9u.count.active_few": "{n} vykdomi",
+  "r9u.count.active_many": "{n} vykdomų",
+  "r9u.count.scheduled_one": "{n} suplanuotas",
+  "r9u.count.scheduled_few": "{n} suplanuoti",
+  "r9u.count.scheduled_many": "{n} suplanuotų",
+  "r9u.count.draft_one": "{n} juodraštis",
+  "r9u.count.draft_few": "{n} juodraščiai",
+  "r9u.count.draft_many": "{n} juodraščių",
+  "r9u.count.finished_one": "{n} baigtas",
+  "r9u.count.finished_few": "{n} baigti",
+  "r9u.count.finished_many": "{n} baigtų",
+  "r9u.status.scheduled_no_date": "Suplanuota",
+  "r9u.status_hint.scheduled": "Respondentai jį matys nuo pradžios datos",
+  "r9u.status_hint.active": "Rodoma respondentams",
+  "r9u.status_hint.finished": "Daugiau atsakymų nelaukiama"
+}

@@ -86,7 +86,7 @@ def test_fill_lists_exact_core_open_days_and_has_no_script(custom_world, new_cli
     assert response.context["total"] == 1 and response.context["done"] == 0
     assert lessons[0]["href"].replace("&", "&amp;") in response.text
     assert f'action="/fill/{lessons[0]["stage"].id}/no-lesson"' in response.text
-    assert "Comprendre les statuts" in response.text
+    assert "Comprendre les statuts" not in response.text and 'href="#status-help"' not in response.text  # no dead self-link
     assert only_round9_scripts(response.text)
 
 

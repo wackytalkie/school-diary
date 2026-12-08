@@ -491,9 +491,12 @@ class PendingJoin(Base):
     # confirmation after signing in.
     apply_on_login: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Password sign-ups are bound to the exact verification e-mail created by
-    # that form submission.  This is deliberately an integer rather than an
-    # ORM ForeignKey because auth_tokens belongs to baltcore-auth's separate
-    # SQLAlchemy metadata.
+    # their form submissions.  The JSON list retains every issued token
+    # identity across resubmissions.  ``verify_token_id`` is set only after
+    # one of those identities is observed as the token consumed by the auth
+    # package.  These deliberately are not ORM foreign keys because
+    # auth_tokens belongs to baltcore-auth's separate SQLAlchemy metadata.
+    verify_token_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     verify_token_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, index=True)
     applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -735,4 +738,6 @@ def make_sessionmaker(database_path: str) -> sessionmaker:
     add_round11_questionnaire_columns(engine)
     from .migrate12 import migrate as migrate_round12
     migrate_round12(engine)
+    from .migrate14 import migrate as migrate_round14
+    migrate_round14(engine)
     return sessionmaker(bind=engine, expire_on_commit=False)

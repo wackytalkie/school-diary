@@ -673,12 +673,13 @@ def parse_question_form(form: dict, qtype: str, existing: Question | None, taken
         if existing is not None:
             values["unit_key"] = existing.unit_key or ""
         elif not values["unit_key"]:
-            values["unit_key"] = slugify(values[f"unit_label_fr"] or values[f"unit_label_en"] or "unit")
+            # Round 14: the unit is optional (form hint "Default: no unit"); numbers without one share "none".
+            values["unit_key"] = slugify(values[f"unit_label_fr"] or values[f"unit_label_en"] or "none")
         if not UNIT_KEY_RE.fullmatch(values["unit_key"]):
             errors["unit_key"] = "error.invalid"
         data["unit_key"] = values["unit_key"]
         unit_labels = _labels_from(form, "unit_label")
-        _check_labels(unit_labels, "unit_label", errors, required=True, max_len=40)
+        _check_labels(unit_labels, "unit_label", errors, required=False, max_len=40)
         data["unit_labels"] = unit_labels
         decimals = _parse_int(values["decimals"])
         if decimals is None or not 0 <= decimals <= 2:

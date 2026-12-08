@@ -22,11 +22,13 @@ from sqlalchemy.orm import Session
 from baltcore_auth import Account, AccountNotFound, AccountStatus, NotEligible
 from baltcore_auth.mail import plural_form, ttl_text
 
+from . import flash
 from . import auth as diary_auth
 from . import access
 from . import campaigns as C
 from . import charts as CH
 from . import fill as F
+from . import lifecycle13 as LC13
 from . import lists as L
 from . import admins as A
 from . import invites5, mailer, ownership, qstore
@@ -139,7 +141,7 @@ def next_planned_mail(c: Campaign, today: date, now_local: datetime, t) -> str |
     """Cancel page (mockup 110): the next mail the scheduler would send — the current period's reminder
     (16:00) or the next stage's invitation. None when nothing is planned."""
     cands: list[tuple[datetime, str]] = []
-    sch = [sd for sd in C.schedule(c) if sd.stage.archived_at is None]
+    sch = C.collecting_schedule(c)
     for i, sd in enumerate(sch):
         st = sd.stage
         if sd.end is not None and sd.end < today:
@@ -492,6 +494,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             return campaign_form_page(request, "edit", values, errors, c, status=422, db=db)
         C.update_campaign(db, c, data)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/projects/{c.id}")
 
     # =================================================================== cancel (R6.5, mockups 108–112)
@@ -551,12 +554,61 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             "stages": stages_vm(db, c, today, t, lang), "problems": probs,
             "final_values": fv, "final_errors": final_errors or {}}, status=status)
 
+    def project_problem_texts(db: Session, problems: list[dict], request: Request) -> list[str]:
+        lang, t = lang_t(request)
+        out = []
+        for problem in problems:
+            stage = db.get(Stage, problem["stage_id"]) if problem.get("stage_id") else None
+            if problem["code"] == "no_questions_role":
+                out.append(t("c6a.problem_no_questions_role",
+                             stage=C.stage_title(stage, lang) if stage else "",
+                             role=t(f"c6a.role_pl_{problem.get('role')}")))
+            else:
+                out.append(t(f"c5a.problem_{problem['code']}",
+                             stage=C.stage_title(stage, lang) if stage else ""))
+        return out
+
+    def launch_model(request: Request, db: Session, c: Campaign) -> dict:
+        lang, _t = lang_t(request)
+        will_launch, stays_draft = [], []
+        stages = list(db.scalars(select(Stage).where(
+            Stage.campaign_id == c.id, Stage.archived_at.is_(None)
+        ).order_by(Stage.position, Stage.id)).all())
+        for stage in stages:
+            row = {"stage": stage, "name": C.tr(stage.name, lang)}
+            problems = LC13.launch_problems(db, stage)
+            if problems:
+                stays_draft.append({**row, "problems": problems})
+            else:
+                will_launch.append(row)
+        return {"will_launch": will_launch, "stays_draft": stays_draft}
+
+    def launch_page(request: Request, db: Session, c: Campaign, *, error: str | None = None,
+                    project_problems: list[str] | None = None, status: int = 200):
+        lang, _t = lang_t(request)
+        return render(request, "admin9/project_launch.html", {
+            "project": c, "project_name": C.campaign_name(c, lang),
+            **launch_model(request, db, c), "error": error,
+            "project_problems": project_problems or [],
+            # Compatibility for integrations/tests that consumed the old
+            # failed-launch campaign-page context.
+            "problems": project_problems or [],
+        }, status=status)
+
     @app.get("/admin/projects/{cid}")
     def campaign_view(request: Request, cid: int, user=Depends(require_admin), db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
         if request.query_params.get("view") == "library":
             return library_page(request, db, c)
         return campaign_page(request, db, c)
+
+    @app.get("/admin/projects/{cid}/schedule")
+    def campaign_schedule_confirm(request: Request, cid: int, user=Depends(require_admin),
+                                  db: Session = Depends(get_db)):
+        c = get_campaign(db, cid)
+        if c.status != C.DRAFT:
+            return ctx.redirect(f"/admin/projects/{c.id}")
+        return launch_page(request, db, c)
 
     def library_create(request: Request, cid: int, user=Depends(require_admin),
                        form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
@@ -655,11 +707,30 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     def campaign_schedule(request: Request, cid: int, user=Depends(require_admin),
                           form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
         c = get_campaign(db, cid)
+        # Preserve the established response for stale/double submits.
+        if c.status != C.DRAFT:
+            probs = C.schedule_campaign(db, c, ctx.today())
+            db.rollback()
+            return campaign_page(request, db, c, problems=probs, status=422)
+
+        model = launch_model(request, db, c)
+        if not model["will_launch"]:
+            return launch_page(request, db, c, error="r9l.launch.none_ready", status=422)
+
+        # LC13.launch starts a draft project on the first questionnaire. The
+        # project scheduler remains the authority for project-wide validation,
+        # so restore the original state inside this transaction before calling
+        # it. Any scheduler refusal rolls all questionnaire launches back too.
+        for row in model["will_launch"]:
+            LC13.launch(db, row["stage"], ctx.today())
+        c.status = C.DRAFT
         probs = C.schedule_campaign(db, c, ctx.today())
         if probs:
             db.rollback()
-            return campaign_page(request, db, c, problems=probs, status=422)
+            return launch_page(request, db, c, project_problems=project_problem_texts(db, probs, request),
+                               status=422)
         db.commit()
+        flash.saved(request)
         return ctx.redirect(f"/admin/projects/{c.id}")
 
     @app.post("/admin/projects/{cid}/final-thanks")
@@ -673,6 +744,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             values = {f"final_{l}": first(form, f"final_{l}") for l in ("fr", "lt", "en")}
             return campaign_page(request, db, c, final_errors=errors, final_values=values, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/projects/{c.id}#fin-h")
 
     # =================================================================== Remplissage / Dynamique
@@ -814,6 +886,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                     errors["schedule"] = next(iter(schedule_errors.values()))
                     return stage_page(request, db, c, None, values, errors, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/stages/{st.id}")
 
     def stage_library_add(request: Request, sid: int, user=Depends(require_admin),
@@ -933,6 +1006,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                     return stage_page(request, db, st.campaign, sd, values,
                                       {"schedule": next(iter(schedule_errors.values()))}, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/projects/{st.campaign_id}")
 
     @app.post("/admin/stages/{sid}/schedule")
@@ -1247,6 +1321,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return teachers_page(request, db, errors={"subjects": "error.invalid"}, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect("/admin/teachers")
 
     @app.post("/admin/teachers/invite")
@@ -1402,6 +1477,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return admin_page(request, db, acc, error=e.code, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect("/admin/teachers")
 
     def removal_target(db: Session, account_id: int) -> tuple[Account, dict]:
@@ -1559,6 +1635,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             return settings_page(request, db, status=422, hol={
                 "rename": x.id, "form": "rename", "errors": errors, "values": {"name": first(form, "name")}})
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return to_series(as_id(first(form, "serie"), MAX) or x.id, "vacances")
 
     @app.post("/admin/settings/holidays/{sid}/delete")
@@ -1595,6 +1672,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                 "serie": x.id, "edit": p.id, "form": "edit", "errors": errors, "values": values})
         H.update_period(db, p, data)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return to_series(x.id)
 
     @app.post("/admin/settings/holidays/{sid}/periods/{pid}/delete")
@@ -1712,6 +1790,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         else:
             qstore.set_setting(db, qstore.STUDENT_LABEL_KEY, label)
             db.commit()
+            flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
             return ctx.redirect("/admin/settings")
         return settings_page(request, db, errors={"student_label": err}, form={"student_label": label}, status=422)
 
@@ -1777,6 +1856,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return settings_page(request, db, list_errors={kind: errors}, list_values={kind: posted}, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/settings#{kind}-h")
 
     def list_item(db: Session, kind: str, item_id: int):

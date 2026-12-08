@@ -1,0 +1,14 @@
+{
+  "r9l.launch.crumb": "Confirmer le lancement",
+  "r9l.launch.title": "Lancer le projet",
+  "r9l.launch.intro": "Vérifiez quels questionnaires de « {name} » sont prêts avant de lancer le projet.",
+  "r9l.launch.will_title": "Questionnaires qui seront lancés ({n})",
+  "r9l.launch.will_help": "Les répondants le verront et les e-mails prévus pourront être envoyés.",
+  "r9l.launch.will_empty": "Aucun questionnaire n’est encore prêt à être lancé.",
+  "r9l.launch.draft_title": "Questionnaires qui resteront en brouillon ({n})",
+  "r9l.launch.confirm_help": "Seuls les questionnaires prêts seront lancés. Vous pourrez terminer et lancer les autres plus tard.",
+  "r9l.launch.back": "Retour au projet",
+  "r9l.launch.confirm": "Confirmer et lancer",
+  "r9l.launch.none_ready": "Rien n’a été lancé, car aucun questionnaire n’est prêt.",
+  "r9l.launch.project_blocked": "Le projet n’a pas pu être lancé."
+}

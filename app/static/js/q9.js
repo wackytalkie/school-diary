@@ -447,7 +447,15 @@
   // Round 12: in-place questionnaire name and respondent comment.  Save/Cancel
   // appear once something changed; Escape or Cancel restores the saved texts.
   App9.register("q12-heading", function (form) {
-    var fields = form.querySelectorAll("input[name='name'], textarea[name='comment']");
+    // Round 14: the Translations block (name_xx / comment_xx) counts too; the read-only row of the current
+    // language mirrors the fields above while typing.
+    var fields = form.querySelectorAll("input[name^='name'], textarea[name^='comment']");
+    form.addEventListener("input", function (event) {
+      var source = event.target, mirror = null;
+      if (source.name === "name") mirror = form.querySelector("[data-heading-mirror='name']");
+      if (source.name === "comment") mirror = form.querySelector("[data-heading-mirror='comment']");
+      if (mirror) mirror.value = source.value;
+    });
     var comment = form.querySelector("[data-heading-comment]");
     var count = form.querySelector("[data-heading-count]");
     function changed() {

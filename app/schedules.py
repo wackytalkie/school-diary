@@ -99,8 +99,12 @@ def schedule_rows(db: Session, stage: Stage, settings=None) -> list[dict[str, An
     rmap = roles_map(db)
     accounts = {norm(a.email): a for a in db.scalars(select(Account)).all()}
     out: list[dict[str, Any]] = []
+    from .answering import answering_emails
+    answering = set(answering_emails(db, stage))           # v9.16.1: places whose role the stage asks
     for respondent in sorted(stage.respondents, key=lambda r: r.email):
         email = norm(respondent.email)
+        if email not in answering:
+            continue
         from .access import membership
         member = membership(db, stage.campaign_id, email)
         role = member.role if member is not None else rmap.get(email, TEACHER)
@@ -302,7 +306,8 @@ def expected_days(db: Session, stage: Stage, email: str, start: date, end: date,
 
 def participant_rows(db: Session, stage: Stage) -> list[tuple[str, int | None]]:
     """Rows that have at least one stored version (history included)."""
-    current = {r.email for r in stage.respondents}
+    from .answering import answering_emails
+    current = set(answering_emails(db, stage))              # v9.16.1: places whose role the stage asks
     return [row for row in db.execute(select(ScheduleVersion.email, ScheduleVersion.subject_id)
                            .where(ScheduleVersion.stage_id == stage.id)
                            .group_by(ScheduleVersion.email, ScheduleVersion.subject_id)

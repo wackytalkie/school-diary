@@ -1,0 +1,14 @@
+{
+  "r14a.intro.teacher": "Questionnaires of this project that teachers answer. Tick the ones {name} answers.",
+  "r14a.intro.parent": "Questionnaires of this project that parents answer. Tick the ones {name} answers.",
+  "r14a.intro.student": "Questionnaires of this project that students answer. Tick the ones {name} answers.",
+  "r14a.hint": "Changes apply when you save. Answers already given stay.",
+  "r14a.empty.teacher": "This project has no active, scheduled or draft questionnaire for teachers.",
+  "r14a.empty.parent": "This project has no active, scheduled or draft questionnaire for parents.",
+  "r14a.empty.student": "This project has no active, scheduled or draft questionnaire for students.",
+  "r14a.empty.reader": "Readers do not answer questionnaires.",
+  "r14a.error.list": "The list of questionnaires has changed. Check the ticks and save again.",
+  "r14a.error.not_eligible": "New questionnaires cannot be given to this person: the account is blocked or does not exist.",
+  "r14a.no_schedule": "No schedule for this person yet —",
+  "r14a.set_schedule": "set it"
+}

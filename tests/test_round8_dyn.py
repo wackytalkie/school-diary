@@ -220,7 +220,9 @@ def test_round8_demo_dynamics_category_change_and_event_heatmap(app, db, new_cli
     # picker; the former standalone Schedule/Time selects and AND note are gone.
     assert 'class="trends9-tree-respondents"' in heatmap_page.text
     assert 'class="trends9-respondent"' not in heatmap_page.text
-    assert len(statements) < 120, Counter(statements).most_common(8)
+    # v9.15.1: +3 fixed statements per page (questions / members / places of app/answering.py, once per request) —
+    # a constant, not per row; the guard still catches any N+1.
+    assert len(statements) < 125, Counter(statements).most_common(8)
     # Machine-independent budget: compare with a fixed pure-Python workload timed on the same worker, so a
     # slower CI runner does not fail the guard while a real slowdown of the heatmap still does
     # (measured ratio ≈ 15; the former 300 ms absolute budget was ≈ 20× on the reference machine).

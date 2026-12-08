@@ -70,6 +70,20 @@ def link_joined(settings, t, *, to: str, name: str, email: str, project: str,
     return render_mail(m, settings, to)
 
 
+def first_login_active(settings, t, *, to: str, name: str, email: str, project: str,
+                       role: str, url: str, lang: str = "fr") -> EmailMessage:
+    """An app e-mail invitation was accepted for the first time."""
+    subject = t("r14m.first_login.subject", name=name, project=project)
+    m = _model(settings, t, kind="first_login", lang=lang, subject=subject,
+               kicker=t("r14m.first_login.kicker"), title=subject,
+               reason=t("r14m.first_login.reason"))
+    body = t("r14m.first_login.body", name=name, email=email, project=project)
+    m.p(escape(body), body)
+    m.facts([(t("r14m.first_login.role"), role)])
+    m.button(t("r14m.first_login.open"), url)
+    return render_mail(m, settings, to)
+
+
 def owner_transfer(settings, t, *, to: str, name: str, other_name: str,
                    new_owner: bool, kept_admin: bool, actor: str, at: str,
                    url: str, lang: str = "fr", project_count: int | None = None) -> EmailMessage:

@@ -399,7 +399,18 @@ def validate_answers(questions: list[dict], form: Mapping[str, list[str]], today
             if not isinstance(decimals, int) or isinstance(decimals, bool) or not 0 <= decimals <= 2:
                 errors[qid] = "invalid"
                 continue
-            places = max(0, -value.as_tuple().exponent)
+            # Places of the value, not of its spelling: a stored 18.0 comes back as "18.0" when a draft is
+            # re-validated (Review and submit) and is a whole number (round 15, prod 08.12). Counted exactly on
+            # the digits (no decimal context: no rounding, no overflow on huge exponents).
+            _sign, digits, exponent = value.as_tuple()
+            if abs(exponent) > 30 or len(digits) > 30:
+                errors[qid] = "invalid"
+                continue
+            digits = list(digits)
+            while exponent < 0 and len(digits) > 1 and digits[-1] == 0:
+                digits.pop()
+                exponent += 1
+            places = 0 if not any(digits) else max(0, -exponent)          # 0.0 is a whole number too
             if places > decimals:
                 errors[qid] = "decimal_places"
                 continue

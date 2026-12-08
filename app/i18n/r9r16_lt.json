@@ -1,0 +1,9 @@
+{
+  "r16.no_questions.teacher": "Šiame klausimyne nėra klausimų mokytojams.",
+  "r16.no_questions.parent": "Šiame klausimyne nėra klausimų tėvams.",
+  "r16.no_questions.student": "Šiame klausimyne nėra klausimų mokiniams.",
+  "r16.silent_place": "Čia neturi ką atsakyti ir šio klausimyno nemato. Nuimkite žymėjimą ir išsaugokite.",
+  "r16.error.silent_place": "Neišsaugota: kai kurie pažymėti asmenys šiame klausimyne neturi klausimų savo vaidmeniui.",
+  "r9s.launch.problem.silent_places": "Pažymėtas asmuo, kurio vaidmeniui čia nėra klausimų",
+  "r9q.error.silent_place": "Neišsaugota: kai kurie pažymėti asmenys šiame klausimyne neturi klausimų savo vaidmeniui."
+}

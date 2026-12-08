@@ -235,7 +235,7 @@ a.badge.anon-link:hover { border-color: var(--accent-line); color: var(--accent)
   .main { overflow-x: clip; }
   .lang-inputs, .lang-areas, .two-col, .toolbar, .invite-form { grid-template-columns: 1fr !important; }
   .toolbar.s5-4.custom-fill-filter { grid-template-columns: 1fr !important; }
-  .settings-details > summary { padding: 12px 16px; min-height: 58px; align-items: flex-start; flex-direction: column; gap: 2px; }
+  .settings-details > summary { position: relative; padding: 12px 16px; min-height: 58px; align-items: flex-start; flex-direction: column; gap: 2px; }
   .settings-details > summary::after { position: absolute; right: 16px; }
   .settings-detail-body { padding: 16px; }
   .r7-custom-limits { align-items: flex-start; flex-direction: column; }
@@ -311,7 +311,7 @@ a.badge.anon-link:hover { border-color: var(--accent-line); color: var(--accent)
 
 .fill .fcell.none { min-height: 24px; background: transparent; }
 .fill .fcell.late { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
-.nested-series { margin: 20px 24px 0; border: 1px solid var(--border); border-radius: var(--r-card); }
+.nested-series { margin: 20px 24px 24px; border: 1px solid var(--border); border-radius: var(--r-card); }
 .tl-mobile-dot { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--border-strong); }
 .tl-mobile-dot.current, .tl-mobile-dot.open, .tl-mobile-dot.running { background: var(--ok); }
 .tl-mobile-dot.done, .tl-mobile-dot.filled { background: var(--accent); }
@@ -324,7 +324,7 @@ a.badge.anon-link:hover { border-color: var(--accent-line); color: var(--accent)
   .invite-grid > .fld-actions { padding-top: 0; }
   .student-fields, .copy-results { grid-template-columns: 1fr; }
   .student-choice-row { align-items: stretch; flex-direction: column; }
-  .nested-series { margin: 16px 0 0; }
+  .nested-series { margin: 16px 16px 16px; }
   select, .copy-form select { min-width: 0; max-width: 100%; width: 100%; }
   .copy-form { align-items: stretch; flex-direction: column; width: 100%; }
   .q-toolbar .grp, .q-toolbar .btn { width: 100%; }

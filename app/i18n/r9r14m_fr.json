@@ -1,0 +1,8 @@
+{
+  "r14m.first_login.subject": "Première connexion de {name} — compte actif dans {project}",
+  "r14m.first_login.kicker": "Membre actif",
+  "r14m.first_login.body": "La première connexion de {name} ({email}) a été enregistrée. Le compte est maintenant actif dans {project}.",
+  "r14m.first_login.role": "Rôle",
+  "r14m.first_login.open": "Ouvrir les membres",
+  "r14m.first_login.reason": "Vous recevez ce message parce que vous administrez ce projet."
+}

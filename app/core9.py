@@ -153,8 +153,8 @@ def project_launch_readiness(project: Campaign) -> dict[str, Any]:
     stages = list(db.scalars(select(Stage).where(Stage.campaign_id == project.id)
                              .order_by(Stage.position, Stage.id)).all())
     stage_ids = [stage.id for stage in stages]
-    respondent_stage_ids = set(db.scalars(select(StageRespondent.stage_id).where(
-        StageRespondent.stage_id.in_(stage_ids))).all()) if stage_ids else set()
+    from .answering import answering_pairs              # v9.15.1: a silent place does not make a stage ready
+    respondent_stage_ids = {sid for sid, _email in answering_pairs(db, stages)}
     dated = project.start_date is not None
     launchable_stage = next((stage for stage in stages if stage.id in respondent_stage_ids), None)
     launch_blockers: list[str] = []
@@ -202,9 +202,11 @@ def member_capabilities(project: Campaign | int, account: str | Any, db: Session
     owner = access.is_owner(db, email)
     member = access.membership(db, project_id, email)
     admin = owner or bool(member and member.is_admin)
-    fill_access = bool(member and member.role in access.RESPONDENT_ROLES and db.scalar(
-        select(StageRespondent.stage_id).join(Stage, Stage.id == StageRespondent.stage_id).where(
-            Stage.campaign_id == project_id, StageRespondent.email == email).limit(1)))
+    places = list(db.scalars(select(Stage).join(StageRespondent, Stage.id == StageRespondent.stage_id).where(
+        Stage.campaign_id == project_id, StageRespondent.email == email)).all()) \
+        if member and member.role in access.RESPONDENT_ROLES else []
+    from .answering import answering_pairs                    # v9.16.1: only places that ask him something
+    fill_access = any(email_ == email for _sid, email_ in answering_pairs(db, places))
     read = owner or bool(member and (member.is_admin or member.read_access or member.role == "reader"))
     from .charts7 import has_chart_access
     return {"fill": fill_access, "submissions": read, "completion": read,

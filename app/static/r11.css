@@ -8,9 +8,12 @@
 .join-subjects label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 .join-anon{display:flex;gap:8px;align-items:flex-start;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);font-size:14px;font-weight:400}
 .join-anon small{display:block;color:var(--text-2);font-size:12px;margin-top:2px}
-@media(max-width:720px){.a9-link-row{grid-template-columns:1fr;gap:6px}.a9-link-row .a9-link-btns{justify-content:flex-start}.a9-links-head{flex-direction:column}.a9-link-copy{flex-direction:column}.join-names{grid-template-columns:1fr}.join-subjects label{white-space:normal}}
 .a9-link-result{display:grid;gap:10px;margin:0 0 18px;padding:16px 18px;border:1px solid var(--ok-line,#bfe3cf);border-radius:12px;background:var(--ok-soft,#e6f4ee)}
 .a9-link-result h2{margin:0;font-size:16px}.a9-link-result p{margin:0;color:var(--text-2);font-size:13px}.a9-link-copy{display:flex;gap:8px}.a9-link-copy input{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;background:var(--surface)}
 .a9-link-actions{display:flex;gap:8px;flex-wrap:wrap}.a9-valid-choice{display:grid;gap:8px}.a9-valid-choice .a9-check{margin:0}.a9-date-row{display:flex;gap:10px;align-items:center}.a9-date-row input[type=date]{min-width:0;max-width:190px}.a9-links-card{margin-top:16px;padding:0}.a9-links-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:18px 20px;border-bottom:1px solid var(--border)}
 .a9-links-head h2{margin:0 0 4px;font-size:16px}.a9-links-head p{margin:0;color:var(--text-2);font-size:13px}.a9-link-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,.9fr) 76px 190px;gap:14px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--border)}
 .a9-link-row:last-child{border-bottom:0}.a9-link-row strong{display:block;font-size:14px}.a9-link-row small{display:block;color:var(--text-2);font-size:12px;margin-top:2px}.a9-link-row .a9-link-btns{display:flex;gap:6px;justify-content:flex-end}.a9-joined-via{display:block;margin-top:3px;color:var(--text-2);font-size:12px}
+/* Round 14: the status chip keeps its own width instead of filling its grid column. */
+.a9-link-row>.badge{justify-self:start}
+/* Last in the file: placed before the rules above, the phone layout never applied. */
+@media(max-width:720px){.a9-link-row{grid-template-columns:1fr;gap:6px}.a9-link-row .a9-link-btns{justify-content:flex-start}.a9-links-head{flex-direction:column}.a9-link-copy{flex-direction:column}.join-names{grid-template-columns:1fr}.join-subjects label{white-space:normal}}

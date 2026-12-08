@@ -1,0 +1,14 @@
+{
+  "r9l.launch.crumb": "Patvirtinti paleidimą",
+  "r9l.launch.title": "Paleisti projektą",
+  "r9l.launch.intro": "Prieš paleisdami projektą patikrinkite, kurios projekto „{name}“ anketos yra paruoštos.",
+  "r9l.launch.will_title": "Anketos, kurios bus paleistos ({n})",
+  "r9l.launch.will_help": "Ją matys respondentai ir galės būti siunčiami suplanuoti el. laiškai.",
+  "r9l.launch.will_empty": "Kol kas nė viena anketa neparuošta paleisti.",
+  "r9l.launch.draft_title": "Anketos, kurios liks juodraščiais ({n})",
+  "r9l.launch.confirm_help": "Bus paleistos tik paruoštos anketos. Kitas galėsite užbaigti ir paleisti vėliau.",
+  "r9l.launch.back": "Grįžti į projektą",
+  "r9l.launch.confirm": "Patvirtinti ir paleisti",
+  "r9l.launch.none_ready": "Niekas nepaleista, nes nė viena anketa nėra paruošta.",
+  "r9l.launch.project_blocked": "Projekto paleisti nepavyko."
+}

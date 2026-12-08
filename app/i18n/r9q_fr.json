@@ -32,6 +32,7 @@
   "r9q.frequency.daily_hint": "Les jours d’école",
   "r9q.frequency.weekly": "Chaque semaine",
   "r9q.frequency.weekly_hint": "Un jour par semaine",
+  "r9q.frequency.free": "Saisie libre",
   "r9q.frequency.custom": "Personnalisée",
   "r9q.frequency.custom_hint": "Par personne ou par cours",
   "r9q.language.en": "Anglais",

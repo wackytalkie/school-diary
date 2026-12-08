@@ -1,0 +1,14 @@
+{
+  "r9l.launch.crumb": "Confirm launch",
+  "r9l.launch.title": "Launch project",
+  "r9l.launch.intro": "Check which questionnaires in “{name}” are ready before launching the project.",
+  "r9l.launch.will_title": "Questionnaires that will launch ({n})",
+  "r9l.launch.will_help": "Respondents will see it and scheduled e-mails can be sent.",
+  "r9l.launch.will_empty": "No questionnaire is ready to launch yet.",
+  "r9l.launch.draft_title": "Questionnaires that will stay draft ({n})",
+  "r9l.launch.confirm_help": "Only ready questionnaires will launch. You can finish and launch the others later.",
+  "r9l.launch.back": "Back to project",
+  "r9l.launch.confirm": "Confirm and launch",
+  "r9l.launch.none_ready": "Nothing was launched because no questionnaire is ready.",
+  "r9l.launch.project_blocked": "The project could not be launched."
+}

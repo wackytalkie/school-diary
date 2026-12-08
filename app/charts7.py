@@ -492,7 +492,7 @@ def project_questions(project: Campaign | None) -> list[Question]:
         db = object_session(project)
     except Exception:  # small pure-test project doubles are intentionally unmapped
         db = None
-    stage_ids = [stage.id for stage in project.stages]
+    stage_ids = [stage.id for stage in live_stages(project)]     # Round 13: never a draft's questions
     if not stage_ids or db is None:
         return []
     return list(db.scalars(select(Question).where(Question.stage_id.in_(stage_ids))).all())
@@ -923,7 +923,7 @@ def _explicit_list_answer(entry: Entry, questions: Sequence[Question], kind: str
 
 def answer_records(db: Session, project: Campaign, query: DynamicsQuery, tz, lang: str, t,
                    *, viewer_email: str, viewer_role: str, viewer_is_admin: bool) -> list[AnswerRecord]:
-    stages = list(project.stages)
+    stages = live_stages(project)                                 # Round 13: a draft's answers stay out
     stage_ids = {s.id for s in stages}
     questions = list(db.scalars(select(Question).where(Question.stage_id.in_(stage_ids))).all()) if stage_ids else []
     direction_rows = db.execute(select(
@@ -1312,38 +1312,14 @@ def _questionnaire_window(project: Campaign, today: date, picked: tuple[int, ...
 
 
 def live_stages(project: Campaign) -> list[Stage]:
-    """Questionnaires that are launched; unfinished drafts never appear in Trends.
-
-    Launched = setup "ready", or already answered (questionnaires created through the
-    direct/legacy path keep the model default "draft" but are live once they have entries).
-    """
-    stages = C.ordered_stages(project)
-    pending = [stage.id for stage in stages if getattr(stage, "setup_state", "ready") != "ready"]
-    answered: set[int] = set()
-    cached = getattr(project, "_r9_live_answered", None)  # one query per request/session object
-    if cached is not None and cached[0] == tuple(pending):
-        answered = cached[1]
-    elif pending:
-        try:
-            db = object_session(project)
-        except Exception:
-            db = None
-        if db is None:
-            return stages
-        answered = set(db.scalars(select(Entry.stage_id).where(
-            Entry.stage_id.in_(pending)).distinct()).all())
-        project._r9_live_answered = (tuple(pending), answered)
-    return [stage for stage in stages
-            if getattr(stage, "setup_state", "ready") == "ready" or stage.id in answered]
+    """Launched questionnaires only (Round 13, lifecycle13): drafts never appear in Trends, answered or not."""
+    return [stage for stage in C.ordered_stages(project)
+            if getattr(stage, "setup_state", "ready") == "ready"]
 
 
 def prime_live_stages(project: Campaign, answered_stage_ids: set[int]) -> None:
-    """Seed :func:`live_stages` with the stages the request's records already show answered
-    (saves its database lookup on every Trends page)."""
-    pending = tuple(stage.id for stage in C.ordered_stages(project)
-                    if getattr(stage, "setup_state", "ready") != "ready")
-    project._r9_live_answered = (pending, {sid for sid in answered_stage_ids if sid in pending})
-
+    """Kept for callers: :func:`live_stages` no longer looks at answers, so there is nothing to seed."""
+    return None
 
 def resolve_window(project: Campaign, q: DynamicsQuery, today: date) -> Window:
     end_all = _project_end(project, today)
@@ -1924,7 +1900,9 @@ def completion_units(db: Session, project: Campaign, window: Window, tz,
     """
     today = today or window.today or date.today()
     end = min(window.end, today)
+    # Round 13: only launched questionnaires expect answers; a draft is never "missed".
     stages = [stage for stage in project.stages if stage.start_date
+              and stage.archived_at is None and (stage.setup_state or "ready") == "ready"
               and stage.start_date <= window.end
               and (not stage.end_date or stage.end_date >= window.start)]
     if not stages or end < window.start:
@@ -1934,9 +1912,12 @@ def completion_units(db: Session, project: Campaign, window: Window, tz,
         ProjectMember.project_id == project.id)).all()}
     respondent_rows = list(db.scalars(select(StageRespondent).where(
         StageRespondent.stage_id.in_(stage_ids))).all())
+    from .answering import answering_pairs
+    answering = {(sid, norm(email)) for sid, email in answering_pairs(db, stages)}   # v9.16.1
     respondents: dict[int, set[str]] = defaultdict(set)
     for row in respondent_rows:
-        respondents[row.stage_id].add(norm(row.email))
+        if (row.stage_id, norm(row.email)) in answering:
+            respondents[row.stage_id].add(norm(row.email))
     emails = {email for values in respondents.values() for email in values}
     users = {norm(row.email): row for row in db.scalars(select(User).where(
         func.lower(User.email).in_(emails))).all()} if emails else {}
@@ -2508,7 +2489,11 @@ def _r8_event_heatmap(db: Session, project: Campaign, query: DynamicsQuery,
     # authorized answer records whenever available.
     respondents = list(db.scalars(select(StageRespondent).where(
         StageRespondent.stage_id.in_(by_stage))).all()) if by_stage else []
-    visible_pairs.update((norm(row.email), row.stage_id) for row in respondents)
+    from .answering import answering_pairs                                  # v9.16.1: no Missed for a silent place
+    answering = {(sid, norm(email)) for sid, email in answering_pairs(
+        db, [questions[0].stage for questions in by_stage.values() if questions])} if by_stage else set()
+    visible_pairs.update((norm(row.email), row.stage_id) for row in respondents
+                         if (row.stage_id, norm(row.email)) in answering)
     label_by_pair = {(row.email, row.stage_id): row.author_label for row in records}
     role_by_pair = {(row.email, row.stage_id): row.role for row in records}
     members = {norm(row.email): row.role for row in db.scalars(select(ProjectMember).where(
@@ -2601,6 +2586,8 @@ def _r8_event_heatmap(db: Session, project: Campaign, query: DynamicsQuery,
     for group in row_groups:
         stage = stages[group["stage_id"]]
         email = group["respondent_id"]
+        if (stage.setup_state or "ready") != "ready":
+            continue          # Round 13: a draft questionnaire expects nothing (its stored answers still show)
         if stage.periodicity == S.CUSTOM:
             subject_ids = sorted({row.subject_id for row in schedule_versions
                                   if row.stage_id == stage.id and norm(row.email) == email},

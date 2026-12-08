@@ -1,0 +1,8 @@
+{
+  "r14m.first_login.subject": "{name} signed in and is now active in {project}",
+  "r14m.first_login.kicker": "Member active",
+  "r14m.first_login.body": "{name} ({email}) signed in for the first time. The account is now active in {project}.",
+  "r14m.first_login.role": "Role",
+  "r14m.first_login.open": "Open members",
+  "r14m.first_login.reason": "You received this message because you administer this project."
+}

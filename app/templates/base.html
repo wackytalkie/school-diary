@@ -11,7 +11,7 @@
 <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
-<script src="/static/js/app9.js" defer></script>
+<script src="/static/js/app9.js" defer></script><script src="/static/js/save13.js" defer></script>{%- if user and not preview_frame and request and not (save_failed is defined and save_failed) and save_flash(request) %}{#- Round 14: after a Save, hold the first paint until save13.js (end of body) has put the page back in place. -#}<link rel="expect" href="#save13-ready" blocking="render">{%- endif %}
 {% block head_extra %}{% endblock %}
 {#- Preview frame: its own links and forms stay inside the frame (sections, parts, View as); only the
     app links that leave the form (brand, footer) open in the whole window. -#}
@@ -68,6 +68,10 @@
 <div class="alert warn owner-password-banner" role="status"><div><p class="alert-title">{{ t('r7b.account.backup_banner') }}</p><p>{{ t('r7b.account.backup_banner_text') }}</p></div><a class="btn secondary" href="/auth/account#backup-password">{{ t('r7b.account.set_password') }}</a></div>
 {% endif %}
 {%- if user and not preview_frame and request and notice is not defined and request.session.get('r10_notice') %}{% with notice = request.session.pop('r10_notice') %}{% include "admin9/_notice10.html" %}{% endwith %}{% endif %}
+{%- if user and not preview_frame and request %}{#- Round 13: result of the last Save (flash.py). -#}
+{%- if save_failed is defined and save_failed %}<div class="alert danger save-flash" role="alert"><div><p class="alert-title">{{ t('r9s.not_saved') }}</p><p>{{ t('r9s.not_saved_text') }}</p></div></div>
+{%- elif save_flash(request) %}{% set sf = save_flash(request) %}<div class="a10-toast save-flash" role="status"><span aria-hidden="true">✓</span><div><strong>{{ t('r9s.saved_at', time=sf.at) }}</strong></div></div>{% endif %}
+{%- endif %}
 {%- if user and not preview_frame and nav7 and nav7.archived %}{% set archived_banner %}<section class="a10-archived-banner" role="status"><span class="a10-archived-icon"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="3" rx=".8"/><path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 8.5h3"/></svg></span><div><strong>{{ t('r9a.arch.banner_title') }}</strong><p>{{ t('r9a.arch.banner_text', date=fmt_day(nav7.archived.day, year=True)) }}</p></div>{% if nav7.archived.can_restore %}<form method="post" action="/admin/projects/{{ nav7.archived.project_id }}/restore"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="project"><button class="btn secondary" type="submit">{{ t('r9a.life.restore_button') }}</button></form>{% endif %}</section>{% endset %}
 {#- Round 10: the banner goes right after the page breadcrumb (mockup 07b), else first. -#}
 {{ self.content()|a10_after_crumbs(archived_banner) }}
@@ -83,5 +87,6 @@
   </div>
 </footer>
 {% endblock %}
+{%- if user and not preview_frame and request and not (save_failed is defined and save_failed) and save_flash(request) %}<script src="/static/js/save13.js"></script><span id="save13-ready" hidden></span>{% endif %}
 </body>
 </html>

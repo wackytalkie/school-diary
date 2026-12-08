@@ -400,10 +400,11 @@ def stage_roles(db: Session, project: Campaign, records: Sequence[D.AnswerRecord
     out: dict[int, set[str]] = defaultdict(set)
     stage_ids = [stage.id for stage in project.stages]
     if stage_ids:
-        for row in db.scalars(select(StageRespondent).where(StageRespondent.stage_id.in_(stage_ids))).all():
-            role = members.get(norm(row.email))
+        from .answering import answering_pairs          # v9.15.1: a silent place asks its role nothing
+        for stage_id, email in answering_pairs(db, list(project.stages)):
+            role = members.get(norm(email))
             if role in ROLES:
-                out[row.stage_id].add(role)
+                out[stage_id].add(role)
     for record in records:
         if record.stage_id not in out:
             out.setdefault(record.stage_id, set())

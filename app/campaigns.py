@@ -113,16 +113,14 @@ def name_sort_key(name: str) -> str:
 
 
 def live_stage_ids(db, stages) -> set[int]:
-    """Questionnaires in use: launched (``setup_state == "ready"``) or already holding submissions. Drafts still
-    being written in the guided/manual editor and archived questionnaires stay out of current counts,
-    completion views and the timeline. Their entries remain available to history/trend/export queries."""
-    from .db import Entry
-    from sqlalchemy import select as _select
-    stages = list(stages)
-    ids = [st.id for st in stages]
-    answered = set(db.scalars(_select(Entry.stage_id).where(Entry.stage_id.in_(ids)).distinct()).all()) if ids else set()
+    """Launched, non-archived questionnaires.
+
+    Stored answers deliberately do not make a draft live.  History, reader and
+    export queries read those entries directly; this helper is only for live
+    schedules, completion expectations and timelines.
+    """
     return {st.id for st in stages if getattr(st, "archived_at", None) is None and
-            (getattr(st, "setup_state", "ready") == "ready" or st.id in answered)}
+            getattr(st, "setup_state", "ready") == "ready"}
 
 
 def live_schedule(db, campaign: Campaign) -> list[StageDates]:
@@ -132,9 +130,9 @@ def live_schedule(db, campaign: Campaign) -> list[StageDates]:
 
 
 def collecting_schedule(campaign: Campaign) -> list[StageDates]:
-    """Dated questionnaires still collecting. Unlike ``live_schedule``, this preserves the historical
-    scheduler behavior for an active questionnaire whose settings were saved back to draft state."""
-    return [sd for sd in schedule(campaign) if sd.stage.archived_at is None]
+    """Dated questionnaires eligible for collection and scheduler mail."""
+    return [sd for sd in schedule(campaign) if sd.stage.archived_at is None and
+            getattr(sd.stage, "setup_state", "ready") == "ready"]
 
 
 def stage_dates(stage: Stage) -> StageDates:
@@ -142,7 +140,9 @@ def stage_dates(stage: Stage) -> StageDates:
 
 
 def campaign_end(campaign: Campaign) -> date | None:
-    sch = schedule(campaign)
+    # A questionnaire added after launch stays a draft and cannot extend the
+    # project, postpone final mail, or keep completion expectations open.
+    sch = collecting_schedule(campaign)
     if not sch or any(sd.end is None for sd in sch):
         return None
     return max(sd.end for sd in sch)
@@ -152,16 +152,15 @@ def current_stage(campaign: Campaign, today: date) -> StageDates | None:
     """First running stage in display order (compatibility helper); use :func:`current_stages` for all."""
     if campaign.status in (DRAFT,):
         return None
-    return next((sd for sd in schedule(campaign)
-                 if sd.stage.archived_at is None and sd.state(today) == CURRENT), None)
+    return next((sd for sd in collecting_schedule(campaign)
+                 if sd.state(today) == CURRENT), None)
 
 
 def current_stages(campaign: Campaign, today: date) -> list[StageDates]:
     """All simultaneously running stages, in start/position order."""
     if campaign.status == DRAFT:
         return []
-    return [sd for sd in schedule(campaign)
-            if sd.stage.archived_at is None and sd.state(today) == CURRENT]
+    return [sd for sd in collecting_schedule(campaign) if sd.state(today) == CURRENT]
 
 
 def stage_periods(sd: StageDates, today: date | None = None) -> list[P.Period]:
@@ -204,7 +203,7 @@ def refresh_statuses(db: Session, today: date) -> list[tuple[Campaign, str, str]
     for c in db.scalars(select(Campaign).where(Campaign.status.in_((SCHEDULED, RUNNING)))).all():
         old = c.status
         end = campaign_end(c)
-        sch = schedule(c)
+        sch = collecting_schedule(c)
         new = old
         if sch and end is not None and today > end:
             new = FINISHED
@@ -361,7 +360,9 @@ def schedule_problems(db: Session, c: Campaign, today: date) -> list[dict]:
     probs: list[dict] = []
     if c.status != DRAFT:
         return [{"code": "not_draft", "stage_id": None}]
-    sch = schedule(c)
+    # Project launch validates only questionnaires which have explicitly been
+    # launched. Other questionnaires remain drafts and are not project blockers.
+    sch = collecting_schedule(c)
     if c.start_date is None:
         probs.append({"code": "dates_required", "stage_id": None})
     if not sch:
@@ -616,6 +617,21 @@ def apply_stage(db: Session, st: Stage, data: dict) -> None:
     db.flush()
 
 
+def _answering_emails(db: Session, stage: Stage) -> list[str]:
+    from .answering import answering_emails
+    return answering_emails(db, stage)
+
+
+class SilentPlaceError(ValueError):
+    """v9.16.1: someone would be ticked whose role the questionnaire asks nothing (``emails``)."""
+
+    code = "silent_place"                                  # wizard: r9q.error.silent_place
+
+    def __init__(self, emails):
+        super().__init__("error.silent_place")
+        self.emails = sorted(emails)
+
+
 def set_respondents(db: Session, st: Stage, emails: list[str]) -> None:
     want = {norm(e) for e in emails if norm(e)}
     from . import access
@@ -624,6 +640,13 @@ def set_respondents(db: Session, st: Stage, emails: list[str]) -> None:
                  if m.role in access.RESPONDENT_ROLES}
         if not want <= valid:
             raise ValueError("error.invalid")
+        # v9.16.1: a NEW place for a role the questionnaire asks nothing is refused (existing ones may stay
+        # until they are unticked; a questionnaire without questions yet accepts everyone).
+        from .answering import role_asked
+        new = want - {r.email for r in st.respondents}
+        silent = {email for email in new if not role_asked(db, st, access.role_for(db, st.campaign_id, email))}
+        if silent:
+            raise SilentPlaceError(silent)
     have = {r.email: r for r in st.respondents}
     for email, row in have.items():
         if email not in want:
@@ -680,7 +703,8 @@ def stage_rows(db: Session, c: Campaign, today: date) -> list[dict]:
             "days": (sd.end - sd.start).days + 1 if sd.end else None,
             "n_periods": len(stage_periods(sd)) if sd.end else None,
             "periodicity": sd.stage.periodicity, "school_days_only": bool(sd.stage.school_days_only),
-            "reminders_on": bool(sd.stage.reminders_on), "n_respondents": len(sd.stage.respondents),
+            "reminders_on": bool(sd.stage.reminders_on),
+            "n_respondents": len(_answering_emails(db, sd.stage)),           # v9.15.1: silent places do not count
             "n_questions": counts.get(sd.stage.id, 0), "state": state,
             "overlaps": overlaps,
             "overlap_position": overlaps[0] if overlaps else None,
@@ -796,9 +820,9 @@ def campaign_summaries(db: Session, today: date, lang: str) -> list[dict]:
     out = []
     for c in all_campaigns(db):
         sch = schedule(c)
-        respondents = set()
-        for sd in sch:
-            respondents |= {r.email for r in sd.stage.respondents}
+        live_sch = live_schedule(db, c)
+        from .answering import answering_pairs          # v9.15.1: silent places do not count
+        respondents = {email for _sid, email in answering_pairs(db, [sd.stage for sd in sch])}
         currents = current_stages(c, today) if c.status == RUNNING else []
         cur = currents[0] if currents else None
         rate = None
@@ -820,7 +844,7 @@ def campaign_summaries(db: Session, today: date, lang: str) -> list[dict]:
             entries = free_entries if free_entries or not periodic else None
         elif c.status in (FINISHED, CANCELLED):
             done = due = 0
-            for sd in sch:
+            for sd in live_sch:
                 if sd.stage.periodicity != P.FREE:
                     d, u, o = stage_fill_totals(db, sd, today, with_optional=True)
                     done, due, opt = done + d, due + u, opt + o

@@ -1,0 +1,8 @@
+{
+  "r14m.first_login.subject": "{name} prisijungė pirmą kartą — paskyra projekte „{project}“ aktyvi",
+  "r14m.first_login.kicker": "Aktyvus narys",
+  "r14m.first_login.body": "{name} ({email}) prisijungė pirmą kartą. Paskyra projekte „{project}“ dabar aktyvi.",
+  "r14m.first_login.role": "Vaidmuo",
+  "r14m.first_login.open": "Atverti narių sąrašą",
+  "r14m.first_login.reason": "Šį laišką gavote, nes administruojate šį projektą."
+}

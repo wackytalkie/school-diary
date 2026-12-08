@@ -14,7 +14,7 @@
 {% if step.key == 'project_created' %}<a class="btn secondary" href="/admin/projects/{{ project.id }}/settings">{{ t(r9a_prefix ~ 'common.review') }}</a>
 {% elif step.key == 'add_members' %}<a class="btn {{ 'primary' if step.current else 'secondary' }}" href="/admin/projects/{{ project.id }}/members">{{ t(r9a_prefix ~ 'step.action_add_members') }}</a>
 {% elif step.key == 'create_questionnaire' %}<a class="btn secondary" href="/admin/projects/{{ project.id }}/questionnaires/new">{{ t(r9a_prefix ~ 'step.action_create_questionnaire') }}</a>
-{% elif readiness.ready %}<form method="post" action="/admin/projects/{{ project.id }}/schedule"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit">{{ t(r9a_prefix ~ 'step.action_launch') }}</button></form>
+{% elif readiness.ready %}<a class="btn primary" href="/admin/projects/{{ project.id }}/schedule">{{ t(r9a_prefix ~ 'step.action_launch') }}</a>
 {% else %}<span class="badge neutral a9-task-state">{{ t(r9a_prefix ~ 'step.not_ready') }}</span>{% endif %}</article>{% endfor %}
 </div></section>
 <section class="a9-empty-results"><div class="a9-zero-icon">▥</div><h2>{{ t(r9a_prefix ~ 'project.no_results') }}</h2><p>{{ t(r9a_prefix ~ 'project.no_results_text') }}</p></section>

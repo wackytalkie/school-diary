@@ -7,7 +7,6 @@ replaced paths use the multi-project contract without forking those screens.
 """
 from __future__ import annotations
 
-from urllib.parse import quote
 
 from datetime import date
 from typing import Any
@@ -17,6 +16,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from . import flash
 from . import access, campaigns as C, charts7 as D, holidays as H, lists as L, mailer
 from . import member_mails, ownership, project_mails, projects, users
 from .db import (Absence, Campaign, NotifyLog, ProjectMember,
@@ -312,19 +312,23 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         for email in granted:
             member_mails.notify(request.app, background, db, project, email,
                                 kind=member_mails.ADMIN, actor_email=user.email)
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/projects/{cid}/members")
 
     @app.post("/admin/projects/{cid}/members/{email}/subjects")
     def member_subjects(request: Request, cid: int, email: str, user=Depends(require_user),
                         form: dict = Depends(ctx.csrf_form), db: Session = Depends(get_db)):
-        require_project_admin(cid, user, db)
+        project = require_project_admin(cid, user, db)
+        if access.membership(db, cid, email) is None:   # someone outside this project: not found, as elsewhere
+            raise ctx.NotFound()
         try:
             ids = [int(x) for x in form.get("subject_ids", [])]
             access.set_teacher_subjects(db, cid, email, ids, user.email)
         except (ValueError, TypeError):
-            db.rollback()
-            return ctx.redirect(f"/admin/projects/{cid}/members?subjects={quote(email)}")
+            db.rollback()       # Round 13: nothing saved -> the page comes back (422) with the red "Not saved"
+            return members_page(request, db, project, status=422)
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect(f"/admin/projects/{cid}/members")
 
     @app.post("/admin/projects/{cid}/members/{email}/resend")
@@ -507,6 +511,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             db.rollback()
             return directory_page(request, db, user, edit_id=account_id,
                                   errors={"account": str(exc)}, status=422)
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect("/admin/users")
 
     @app.post("/admin/users/{account_id}/block")
@@ -545,6 +550,7 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         except ValueError:
             db.rollback()
             return ctx.redirect("/admin/settings?domain_error=1#domains")
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return ctx.redirect("/admin/settings#domains")
 
     # -------------------------------------------------------------- owner transfer

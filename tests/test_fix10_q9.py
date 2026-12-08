@@ -90,6 +90,7 @@ def test_review_blockers_are_plain_lines_not_a_bulleted_list(app, db, new_client
     client = _owner(new_client, login)
     project = new_project(db, start=None)
     stage = add_stage(db, project)
+    stage.setup_state = "draft"                  # Round 13: a launched questionnaire shows its status instead
     db.commit()
     page = client.get(f"/admin/stages/{stage.id}/setup/5").text
     block = page[page.index('class="q9-readiness warn"'):]
@@ -349,9 +350,9 @@ def test_d31_ready_hint_is_lowercase_and_singular_aware(app):
     t = app.state.translations.translator("en")
     assert t("r9q.review.ready_hint_one", n=1) == "The project covers 1 expected submission."
     assert t("r9q.review.ready_hint_many", n=13) == "The project covers 13 expected submissions."
-    wizard = (Path(__file__).resolve().parents[1] / "app" / "templates" / "q9" /
-              "wizard.html").read_text()
-    assert "pl(rq ~ 'review.ready_hint', expected_count)" in wizard
+    block = (Path(__file__).resolve().parents[1] / "app" / "templates" / "q9" /
+             "_launch.html").read_text()          # Round 13: shared by wizard step 5 and the Review tab
+    assert "pl(rq ~ 'review.ready_hint', expected_count)" in block
 
 
 def test_d10_d20_d21_editor_toolbar_add_option_and_option_rows(app, db, new_client, login):
@@ -392,6 +393,7 @@ def test_d30_short_date_family_on_review_editor_and_overview(app, db, new_client
     project = new_project(db, start=date(2027, 1, 1))
     stage = _weekly_stage(db, project)
     stage.end_date = date(2027, 3, 26)
+    stage.setup_state = "draft"                  # Round 13: only a draft offers "Launch on …"
     _questions(db, stage, 1)
     db.commit()
     review = client.get(f"/admin/stages/{stage.id}/setup/5").text

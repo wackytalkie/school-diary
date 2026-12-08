@@ -24,6 +24,7 @@
   "r9q.frequency.daily_hint": "On school days",
   "r9q.frequency.weekly": "Weekly",
   "r9q.frequency.weekly_hint": "One day each week",
+  "r9q.frequency.free": "Free entries",
   "r9q.frequency.custom": "Custom",
   "r9q.frequency.custom_hint": "Per person or lesson",
   "r9q.language.en": "English",

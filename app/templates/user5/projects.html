@@ -12,7 +12,7 @@
 {% if open_count %}<div class="alert ok projects7-fill">{{ ic.icon('edit') }}<p><a class="projects7-fill-link" href="/fill">{{ t('r7e.projects.fill_summary', entries=open_count, projects=open_projects) }}</a></p><a class="btn primary" href="/fill">{{ t('nav.fill') }}</a></div>{% endif %}
 {% if cards %}<div class="projects7-grid">
 {% for c in cards %}{{ project_card(c) }}{% endfor %}
-</div>{% elif not archived_cards %}<div class="card empty-state projects7-empty">{{ ic.icon('users', 'empty-mark') }}<h2>{{ t('r7b.empty.no_projects') }}</h2><p>{{ t('r7e.projects.empty_hint') }}</p></div>{% endif %}
+</div>{% elif not archived_cards %}<div class="card empty-state projects7-empty">{{ ic.icon('users', 'empty-mark') }}{% if has_membership %}<h2>{{ t('r9s.empty.no_questionnaires') }}</h2><p>{{ t('r9s.empty.no_questionnaires_hint') }}</p>{% else %}<h2>{{ t('r7b.empty.no_projects') }}</h2><p>{{ t('r7e.projects.empty_hint') }}</p>{% endif %}</div>{% endif %}
 {% if archived_cards %}<section class="projects7-archived" aria-labelledby="archived-projects"><div class="section-head9"><div><h2 id="archived-projects">{{ t('r9a.arch.tab_archived') }}</h2><p>{{ t('r9a.arch.note') }}</p></div></div><div class="projects7-grid">
 {% for c in archived_cards %}{{ project_card(c) }}{% endfor %}
 </div></section>{% endif %}

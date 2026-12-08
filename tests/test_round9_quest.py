@@ -275,7 +275,10 @@ def test_review_uses_core_launch_readiness_and_does_not_block_authoring(
     member = ProjectMember(project_id=project.id, email="teacher@example.org",
                            role="teacher", is_admin=False, read_access=False,
                            added_by=ADMIN)
-    db.add_all([member, StageRespondent(stage_id=stage.id, email=member.email)])
+    # Round 13: a questionnaire without questions cannot be launched either.
+    db.add_all([member, StageRespondent(stage_id=stage.id, email=member.email),
+                Question(key="launch_ready", type="scale", required=True, position=1, hidden=False,
+                         labels=_labels("Focus"), roles=["teacher"], min=0, max=4, stage_id=stage.id)])
     project.start_date = date(2027, 1, 1)
     db.commit()
     launched = client.post(f"/admin/stages/{stage.id}/setup/5", data={
@@ -424,7 +427,7 @@ def test_review_never_claims_ready_when_schedule_has_zero_expected_submissions(
     page = client.get(f"/admin/stages/{stage.id}/setup/5")
     assert page.status_code == 200
     assert "Ready to launch" not in page.text
-    assert "no expected submissions" in page.text
+    assert "No dates or no expected submission in its schedule" in page.text     # Round 13 shared text
     # fix10 D30: one short date family (app/datefmt.py).
     assert "2 Jan 2027" in page.text and ">2027-01-02<" not in page.text
 

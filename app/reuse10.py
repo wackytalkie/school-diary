@@ -491,4 +491,14 @@ def duplicate_stage(db: Session, source: Stage, target_project: Campaign, name: 
         except (ValueError, AttributeError):
             continue
     db.flush()
+    # v9.15.1: the copy never carries a place whose role its questions do not ask (a source's leftover, or a
+    # person with another role in the target project) — reported like any other dropped respondent.
+    from .answering import silent_places
+    db.expire(stage, ["respondents"])
+    for email in silent_places(db, stage):
+        db.query(StageRespondent).filter_by(stage_id=stage.id, email=email).delete()
+        db.query(ScheduleVersion).filter_by(stage_id=stage.id, email=email).delete()
+        dropped.append(email)
+    db.flush()
+    db.expire(stage, ["respondents"])
     return stage, dropped

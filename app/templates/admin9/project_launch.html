@@ -1,0 +1,19 @@
+{% extends "admin9/_layout.html" %}
+{% block title %}{{ t('r9l.launch.title') }}{% endblock %}
+{% block content %}
+<nav class="a9-crumbs" aria-label="{{ t('r9a.common.breadcrumb') }}"><a href="/admin/projects">{{ t('r9c.nav.project') }}</a><span aria-hidden="true">›</span><a href="/admin/projects/{{ project.id }}">{{ project_name }}</a><span aria-hidden="true">›</span><strong aria-current="page">{{ t('r9l.launch.crumb') }}</strong></nav>
+<header class="page-head9"><div><h1>{{ t('r9l.launch.title') }}</h1><p>{{ t('r9l.launch.intro', name=project_name) }}</p></div></header>
+
+{% if error %}<div class="alert danger r13-launch-alert" role="alert"><p><span class="alert-title">{{ t(error) }}</span></p></div>{% endif %}
+{% if project_problems %}<div class="alert danger r13-launch-alert" role="alert"><p><span class="alert-title">{{ t('r9l.launch.project_blocked') }}</span></p><ul>{% for problem in project_problems %}<li>{{ problem }}</li>{% endfor %}</ul></div>{% endif %}
+
+<section class="card a10-confirm r13-launch-card">
+<h2>{{ t('r9l.launch.will_title', n=will_launch|length) }}</h2>
+{% if will_launch %}<ul class="a10-facts keep">{% for row in will_launch %}<li><i aria-hidden="true">✓</i><div><strong>{{ row.name }}</strong><small>{{ t('r9l.launch.will_help') }}</small></div></li>{% endfor %}</ul>
+{% else %}<p class="r13-launch-empty">{{ t('r9l.launch.will_empty') }}</p>{% endif %}
+
+{% if stays_draft %}<h2>{{ t('r9l.launch.draft_title', n=stays_draft|length) }}</h2><ul class="a10-facts r13-launch-drafts">{% for row in stays_draft %}<li><i aria-hidden="true">!</i><div><strong>{{ row.name }}</strong>{% for problem in row.problems %}<small>{{ t('r9s.launch.problem.' ~ problem) }}</small>{% endfor %}</div></li>{% endfor %}</ul>{% endif %}
+</section>
+
+<form class="card a10-confirm-form" method="post" action="/admin/projects/{{ project.id }}/schedule"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><p class="hint">{{ t('r9l.launch.confirm_help') }}</p><div class="a9-form-actions"><a class="btn secondary" href="/admin/projects/{{ project.id }}">{{ t('r9l.launch.back') }}</a><button class="btn primary" type="submit"{% if not will_launch %} disabled{% endif %}>{{ t('r9l.launch.confirm') }}</button></div></form>
+{% endblock %}

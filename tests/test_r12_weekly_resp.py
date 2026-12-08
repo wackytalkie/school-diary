@@ -379,7 +379,7 @@ def test_today_summary_sent_today_says_until_when_it_can_be_edited(w):
 
 @pytest.mark.parametrize("email,layout,text", [
     (STUDENT, "r9-student-hero optional", "Optional · you can tell us about today or the whole week"),
-    (TEACHER, "r9-lesson optional", "Optional · add today’s observation or a summary of the week")])
+    (TEACHER, "r9-lesson no-time optional", "Optional · add today’s observation or a summary of the week")])
 def test_today_states_in_the_student_and_teacher_layouts(w, email, layout, text):
     entry(w.db, email, w.stage, "2026-12-07", {"feeling": 3}, created=datetime(2026, 12, 7, 10),
           observed=date(2026, 12, 7))

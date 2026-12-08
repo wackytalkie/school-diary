@@ -37,10 +37,11 @@ from starlette.middleware.sessions import SessionMiddleware
 from baltcore_auth import Account, Auth, AuthConfig
 from baltcore_auth import csrf as auth_csrf
 
+from . import flash
 from . import admins, auth, join_links, mailer, ownership, qstore
 from . import campaigns as camp5
 from . import fill as fill5
-from . import (invites5, migrate5, migrate9, migrate10, periods as periods5, routes_admin5, routes_admin7,
+from . import (invites5, migrate5, migrate9, migrate10, migrate13, periods as periods5, routes_admin5, routes_admin7,
                routes_admin9, routes_q9, routes_trends9, routes_user5, routes_user9, scheduler)
 from .auth import CurrentUser
 from .webctx import RouteContext
@@ -294,6 +295,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Diary templates first (overrides such as auth/_brand.html), then the package templates.
     templates.env.loader = ChoiceLoader([templates.env.loader, FileSystemLoader(str(Auth.template_dir))])
     app.state.templates = templates
+    templates.env.globals["save_flash"] = flash.take   # Round 13: one Save confirmation per request
     tz = settings.tz
 
     def current_student_label() -> str:
@@ -337,14 +339,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.mail_sender(settings, msg)
 
     def on_login(db: Session, account) -> None:
+        from . import member_mails
         join_links.apply_pending(app, db, account, login_only=True)
         is_new = auth.user_by_email(db, account.email) is None
         auth.upsert_user(db, account)
+        member_mails.notify_first_login(app, db, account)
         if is_new and migrate5.add_to_legacy_stage(db, account.email, settings):
             db.commit()  # R5.2: a new teacher can write in the legacy "Journal de suivi" like before
 
     def on_verified(db: Session, account) -> None:
-        join_links.apply_pending(app, db, account, verified_only=True)
+        from baltcore_auth.models import PURPOSE_VERIFY, Token
+        from sqlalchemy import select as _select
+        # The token just consumed is the one whose stored password hash became the account's (complete_verify
+        # copies it as is; every sign-up gets its own salt, so no other token carries the same string).
+        consumed_ids = set(db.scalars(_select(Token.id).where(
+            Token.account_id == account.id, Token.purpose == PURPOSE_VERIFY, Token.used_at.is_not(None),
+            Token.password_hash.is_not(None), Token.password_hash == account.password_hash)).all()) \
+            if account.password_hash else set()
+        join_links.apply_pending(app, db, account, verified_only=True,
+                                 verified_token_ids=consumed_ids)
 
     def render(request: Request, name: str, context: dict[str, Any] | None = None, status: int = 200) -> HTMLResponse:
         lang = request_lang(request)
@@ -378,6 +391,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "request": request,
         }
         ctx.update(context or {})
+        # Round 13: a form sent back with errors after a POST was not saved -> red banner (base.html).
+        if request.method == "POST" and status in (400, 422):
+            ctx.setdefault("save_failed", True)
         return app.state.templates.TemplateResponse(request, name, ctx, status_code=status)
 
     def render_auth(request: Request, name: str, context: dict, status: int = 200) -> HTMLResponse:
@@ -429,6 +445,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         migrate5.migrate(_db, settings)
         migrate9.migrate(_db)
         migrate10.migrate(_db)
+        migrate13.migrate(_db)
         _db.commit()
         _owner_account, owner_link = ownership.ensure_owner_account(
             _db, auth_service, settings)
@@ -776,13 +793,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/admin/questions/preview/frame")
     async def admin_questions_preview_frame(request: Request, user: CurrentUser = Depends(require_admin),
                                             db: Session = Depends(get_db)):
-        return _redirect(f"/admin/stages/{camp5.legacy_stage(db).id}/preview/frame")
+        return _redirect(f"/admin/stages/{legacy_sd(db).stage.id}/preview/frame")
 
     @app.post("/admin/questions/preview/frame")
     async def admin_questions_preview_check(request: Request, user: CurrentUser = Depends(require_admin),
                                             db: Session = Depends(get_db)):
         await read_form(request)
-        return _redirect(f"/admin/stages/{camp5.legacy_stage(db).id}/preview/frame")
+        return _redirect(f"/admin/stages/{legacy_sd(db).stage.id}/preview/frame")
 
     @app.post("/admin/questions")
     async def admin_question_create(request: Request, user: CurrentUser = Depends(require_admin),
@@ -816,6 +833,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         form = await read_form(request)
         auth.set_google_login_enabled(db, first(form, "google_login_enabled") == "1")
         db.commit()
+        flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
         return _redirect("/admin/settings")
 
     @app.post("/admin/settings/recipients/{recipient_id}/delete")

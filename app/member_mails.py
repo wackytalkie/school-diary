@@ -8,25 +8,113 @@ from __future__ import annotations
 import logging
 
 from baltcore_auth import Account
+from baltcore_auth.models import PURPOSE_INVITE, Token
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import access, campaigns, datefmt, invites5, mailer, project_mails
 from .core9 import project_dates
-from .db import Campaign, Student
+from .db import Campaign, ProjectMember, SentMail, Student, utcnow
 from .i18n import LANG_CODES
+from .migrate7b import owner_email
 
 log = logging.getLogger(__name__)
 
 ADDED, ADMIN = "added", "admin"
 RESPONDENT_ROLES = ("teacher", "parent", "student")
+FIRST_LOGIN = "first_login"
 
+
+def admin_recipients(db: Session, project_id: int, *, exclude: str = "") -> set[str]:
+    """The owner plus explicit project admins, optionally excluding the subject person."""
+    recipients = set(db.scalars(select(ProjectMember.email).where(
+        ProjectMember.project_id == project_id, ProjectMember.is_admin.is_(True))).all())
+    owner = owner_email(db)
+    if owner:
+        recipients.add(owner)
+    excluded = access.norm(exclude)
+    return {access.norm(email) for email in recipients if access.norm(email) != excluded}
 
 def _send(settings, sender, msg) -> None:
     try:
         mailer.send_guarded(settings, sender, msg)
     except Exception:
         log.warning("member mail to %s failed", msg["To"], exc_info=True)
+
+
+def _is_invitation_activation(db: Session, account: Account) -> bool:
+    """True only during the login that accepted/invalidated an e-mail invite token."""
+    if account.last_login_at is None:
+        return False
+    return db.scalar(select(Token.id).where(
+        Token.account_id == account.id, Token.purpose == PURPOSE_INVITE,
+        Token.used_at == account.last_login_at).limit(1)) is not None
+
+
+def notify_first_login(app, db: Session, account: Account) -> int:
+    """Notify each project's admins once when an app e-mail invitation becomes active.
+
+    Claims are committed before delivery, matching the scheduler's at-most-once
+    policy: a crash can lose a notification but cannot send duplicates.
+    """
+    if not _is_invitation_activation(db, account):
+        return 0
+    memberships = list(db.scalars(select(ProjectMember).where(
+        ProjectMember.email == account.email,
+        ProjectMember.joined_link_id.is_(None)).order_by(ProjectMember.project_id)).all())
+    claimed: list[tuple[SentMail, Campaign, ProjectMember, str]] = []
+    for member in memberships:
+        project = db.get(Campaign, member.project_id)
+        if project is None:
+            continue
+        for recipient in sorted(admin_recipients(db, project.id, exclude=account.email)):
+            marker = db.scalar(select(SentMail).where(
+                SentMail.kind == FIRST_LOGIN, SentMail.campaign_id == project.id,
+                SentMail.stage_id == 0, SentMail.email == recipient,
+                SentMail.period_key == account.email))
+            if marker is not None:
+                continue
+            marker = SentMail(kind=FIRST_LOGIN, campaign_id=project.id, stage_id=0,
+                              email=recipient, period_key=account.email, sent_at=utcnow(),
+                              ok=False, attempts=0, error="")
+            db.add(marker)
+            claimed.append((marker, project, member, recipient))
+    if not claimed:
+        return 0
+    try:
+        db.commit()
+    except IntegrityError:  # another concurrent first-login request claimed them
+        db.rollback()
+        return 0
+
+    settings = app.state.settings
+    recipient_accounts = {row.email: row for row in db.scalars(select(Account).where(
+        Account.email.in_({recipient for *_rest, recipient in claimed}))).all()}
+    for marker, project, member, recipient in claimed:
+        recipient_account = recipient_accounts.get(recipient)
+        lang = (recipient_account.lang if recipient_account and recipient_account.lang in LANG_CODES
+                else settings.default_language)
+        t = app.state.translations.translator(lang)   # r9r14m_* overlay (auto-loaded)
+        role = t(f"r7b.admin.role.{member.role}")
+        if member.is_admin:
+            role += " · " + t("r7b.role.project_admin")
+        msg = project_mails.first_login_active(
+            settings, t, to=recipient, name=account.name or account.email, email=account.email,
+            project=campaigns.campaign_name(project, lang), role=role,
+            url=settings.base_url.rstrip("/") + f"/admin/projects/{project.id}/members", lang=lang,
+        )
+        marker.attempts = 1
+        try:
+            if not settings.smtp_configured:
+                raise RuntimeError(mailer.NOT_CONFIGURED)
+            mailer.send_guarded(settings, app.state.mail_sender, msg)
+            marker.ok = True
+        except Exception as exc:
+            marker.error = str(exc)[:1000]
+            log.warning("first-login notification to %s failed", recipient, exc_info=True)
+        db.commit()
+    return len(claimed)
 
 
 def notify(app, background, db: Session, project: Campaign, email: str, *, kind: str,

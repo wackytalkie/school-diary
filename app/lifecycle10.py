@@ -30,30 +30,19 @@ STATUS_ORDER = (DRAFT, IN_PROGRESS, SCHEDULED, FINISHED)
 # --------------------------------------------------------------------------- questionnaire status
 
 def questionnaire_status(db: Session, stage: Stage, today: date, *, live_ids: set[int] | None = None) -> str:
-    """One status word per questionnaire, the same words as the project chips (r9a.status.*):
-    draft (still being written) · scheduled (published, starts later) · running = "In progress" · finished
-    (end passed, or the project finished / was cancelled)."""
-    live = live_ids if live_ids is not None else campaigns.live_stage_ids(db, [stage])
-    if stage.id not in live:
-        return DRAFT
-    project = stage.campaign
-    if project.status in (campaigns.FINISHED, campaigns.CANCELLED):
-        return FINISHED
-    start = stage.start_date or project.start_date
-    end = stage.end_date
-    if end is not None and end < today:
-        return FINISHED
-    if project.status == campaigns.DRAFT or start is None or start > today:
-        return SCHEDULED
-    return IN_PROGRESS
+    """One status word per questionnaire, the same words as the project chips (r9a.status.*).
+    Round 13: taken from the questionnaire life cycle (lifecycle13: launch + dates); ``live_ids`` is kept for
+    callers and ignored."""
+    from . import lifecycle13
+    key = lifecycle13.status(stage, today)
+    return {lifecycle13.ACTIVE: IN_PROGRESS, lifecycle13.ARCHIVED: FINISHED}.get(key, key)
 
 
 def questionnaire_counts(db: Session, project: Campaign, today: date) -> dict[str, int]:
     stages = [stage for stage in project.stages if stage.archived_at is None]
-    live = campaigns.live_stage_ids(db, stages)
     counts = {key: 0 for key in STATUS_ORDER}
     for stage in stages:
-        counts[questionnaire_status(db, stage, today, live_ids=live)] += 1
+        counts[questionnaire_status(db, stage, today)] += 1
     return counts
 
 

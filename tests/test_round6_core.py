@@ -375,7 +375,7 @@ def test_scheduler_skips_optional_periods_and_cancel_mail(app, db, w, settings):
     by = {m["To"]: m for m in sent}
     assert by["sam@school.demo.edu"]["Subject"] == "Suivi — projet annulé"
     text = by["sam@school.demo.edu"].get_body(("plain",)).get_content()
-    assert "Nouveau questionnaire après les vacances." in text and "Annulé le" in text
+    assert "Nouveau questionnaire après les vacances." in text and "Annulé le" not in text
     assert by[PAR]["Subject"] == "Suivi — project cancelled"
     assert by["jordan@school.demo.edu"]["Subject"] == "Suivi LT — projektas atšauktas"
     assert not [r for r in S.run_due(db, datetime(2027, 1, 12, 9, 2), env) if r["kind"] == "cancel"]   # once only

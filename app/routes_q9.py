@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import access, admins as Admins, auth, campaigns as C, core9, hierarchy as H, nav as N, offdays, qstore
+from . import flash, lifecycle13
 from . import lists as L
 from . import roles as R
 from . import schedules as S
@@ -98,6 +99,12 @@ def _admin(request: Request, db: Session = Depends(_db)):
 async def _form(request: Request) -> dict[str, list]:
     return await request.app.state.ctx.read_form(request)
 
+
+
+def _saved(request: Request, response):
+    """Round 13: a successful Save shows "Saved at HH:MM" on the page it lands on."""
+    flash.saved(request)
+    return response
 
 def _redirect(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
@@ -209,13 +216,22 @@ def _respondents(db: Session, project_id: int, settings) -> list[dict[str, Any]]
     return out
 
 
-def _respondent_groups(people: list[dict[str, Any]], selected: set[str]) -> list[dict[str, Any]]:
+def _respondent_groups(people: list[dict[str, Any]], selected: set[str],
+                       asked: set[str] | None = None) -> list[dict[str, Any]]:
+    """v9.16.1: ``asked`` = roles the questionnaire has visible questions for (empty: no question yet, every role
+    may be ticked). A group outside it cannot be ticked; its ticked people are shown to be unticked."""
     return [{
         "role": role,
         "people": [person for person in people if person["role"] == role],
         "selected": sum(person["email"] in selected for person in people
                         if person["role"] == role),
+        "asked": not asked or role in asked,
     } for role in ANSWER_ROLES]
+
+
+def _asked_roles(db: Session, stage: Stage) -> set[str]:
+    from . import answering
+    return answering.asked_roles_by_stage(db, [stage.id]).get(stage.id, set())
 
 
 def _question_rows(db: Session, stage: Stage, lang: str) -> list[dict[str, Any]]:
@@ -331,18 +347,63 @@ def _person_name(db: Session, email: str) -> str:
     return (user.name if user is not None and user.name else email)
 
 
+# Round 13: the list shows drafts first; its header counts read "2 active · 1 scheduled · 1 draft".
+LIST_ORDER = (lifecycle13.DRAFT, lifecycle13.ACTIVE, lifecycle13.SCHEDULED, lifecycle13.FINISHED)
+COUNT_ORDER = (lifecycle13.ACTIVE, lifecycle13.SCHEDULED, lifecycle13.DRAFT, lifecycle13.FINISHED)
+STATUS_BADGES = {lifecycle13.DRAFT: "warn", lifecycle13.ACTIVE: "ok"}          # the others are neutral
+
+
+def _status_view(request: Request, stage: Stage) -> dict[str, str]:
+    """The questionnaire's status (lifecycle13: launch + dates, never answers) as the list and the editor show it."""
+    from . import datefmt
+    translate = request.app.state.translations.translator(request_lang(request))
+    key = lifecycle13.status(stage, request.app.state.ctx.today())
+    start = stage.start_date or stage.campaign.start_date
+    if key == lifecycle13.SCHEDULED and start is None:
+        label = translate("r9u.status.scheduled_no_date")
+    else:
+        label = translate(f"r9s.status.{key}", date=datefmt.day(start, translate) if start else "")
+    # A draft project shows nothing to respondents, whatever its questionnaires say.
+    hidden = key in (lifecycle13.DRAFT, lifecycle13.ARCHIVED) or stage.campaign.status == C.DRAFT
+    return {"key": key, "label": label, "badge": STATUS_BADGES.get(key, "neutral"),
+            "hint": translate("r9q.manual.not_visible" if hidden else f"r9u.status_hint.{key}")}
+
+
+def _launch_view(request: Request, db: Session, stage: Stage) -> dict[str, Any]:
+    """What the launch block (q9/_launch.html: wizard step 5 and the Review tab) shows."""
+    translate = request.app.state.translations.translator(request_lang(request))
+    launched = lifecycle13.is_launched(stage)
+    codes = [] if launched else lifecycle13.launch_problems(db, stage)
+    problems = [translate(f"r9s.launch.problem.{code}") for code in codes]
+    ended = lifecycle13.PROJECT_ENDED in codes          # nothing to choose: the project launches nothing any more
+    if not launched and not ended and stage.campaign.start_date is None:
+        problems.append(translate("r9q.blocker.dates_required"))
+    today = request.app.state.ctx.today()
+    return {"launched": launched, "problems": problems, "ready": not launched and not problems, "ended": ended,
+            "now": stage.start_date is None or stage.start_date <= today}
+
+
+def _launch(request: Request, db: Session, stage: Stage) -> bool:
+    """Launch the questionnaire (and its draft project). False when something is missing: nothing is changed.
+    A launched questionnaire stays as it is, so sending the form twice is harmless."""
+    if lifecycle13.is_launched(stage):
+        return True
+    if stage.campaign.status in (C.FINISHED, C.CANCELLED):
+        return False
+    if stage.campaign.start_date is None:       # existing project readiness: a project runs only with dates
+        return False
+    return not lifecycle13.launch(db, stage, request.app.state.ctx.today())
+
+
 def _list_rows(request: Request, db: Session, project: Campaign, lang: str) -> list[dict[str, Any]]:
-    from . import lifecycle10
     today = request.app.state.ctx.today()
     translate = request.app.state.translations.translator(lang)
     stages = list(db.scalars(select(Stage).where(Stage.campaign_id == project.id)
                              .order_by(Stage.position, Stage.id)).all())
-    live = C.live_stage_ids(db, stages)
     rows = []
     for stage in stages:
         archived = stage.archived_at is not None
-        status = lifecycle10.questionnaire_status(
-            db, stage, today, live_ids=(live | {stage.id}) if archived else live)
+        status = _status_view(request, stage)
         respondents = [row.email for row in stage.respondents]
         people = []
         for email in respondents:
@@ -363,7 +424,8 @@ def _list_rows(request: Request, db: Session, project: Campaign, lang: str) -> l
                 when = translate("r9q.r10.day_at", day=datefmt.day(local.date(), translate,
                                  year=local.year != today.year), time=clock)
             last_view = {"when": when, "who": _person_name(db, last.user.email) if last.user else ""}
-        rows.append({"stage": stage, "name": _text(stage.name, lang), "status": status,
+        rows.append({"stage": stage, "name": _text(stage.name, lang), "status": status["key"],
+                     "status_label": status["label"], "badge": status["badge"],
                      "questions": len(qstore.ordered(db, stage.id)), "people": people,
                      "roles": [r for r in ANSWER_ROLES if any(p["role"] == r for p in people)],
                      "last": last_view, "answers": answer_count, "archived": archived,
@@ -372,7 +434,7 @@ def _list_rows(request: Request, db: Session, project: Campaign, lang: str) -> l
                      "archived_by": _person_name(db, stage.archived_by) if stage.archived_by else "",
                      "continue_url": _continue_url(stage, db.get(Setting, f"{MARKER_PREFIX}{stage.id}")),
                      "weekday": _due_weekday(stage)})
-    order = {key: index for index, key in enumerate(lifecycle10.STATUS_ORDER)}
+    order = {key: index for index, key in enumerate(LIST_ORDER)}
     rows.sort(key=lambda row: (order.get(row["status"], 9), row["stage"].position, row["stage"].id))
     return rows
 
@@ -433,7 +495,7 @@ def questionnaire_overview(request: Request, cid: int, _user=Depends(_admin),
     return _render(request, "q9/overview.html", {"project": project,
         "project_name": _text(project.name, lang), "rows": shown_rows, "counts": counts,
         "active_count": len(active_rows), "archived_count": len(archived_rows), "tab": tab,
-        "status_order": ("running", "scheduled", "draft", "finished"),
+        "status_order": COUNT_ORDER,
         "writable": project.archived_at is None and project.status != C.CANCELLED,
         "can_create": _accepts_questionnaires(project),
         "can_duplicate": _writable(project), "targets": targets,
@@ -581,32 +643,7 @@ def questionnaire_start(request: Request, cid: int, _user=Depends(_admin),
 
 
 def _expected_count(db: Session, stage: Stage) -> int:
-    if stage.start_date is None or stage.end_date is None:
-        return 0
-    if stage.periodicity == "custom":
-        total = 0
-        for row in S.schedule_rows(db, stage):
-            if not row["disabled"] and row["version"] is not None:
-                total += len(S.expected_days(db, stage, row["email"],
-                                             stage.start_date, stage.end_date,
-                                             row["subject_id"]))
-        return total
-    if W.is_weekly(stage):
-        calendar = offdays.calendar_for(db, stage.campaign)
-        weeks = [monday for monday in W.expected_weeks(stage)
-                 if W.off_kind(db, stage, monday, calendar) is None]
-        return len(weeks) * len(stage.respondents)
-    from .periods import stage_periods
-    try:
-        periods = stage_periods(stage.start_date, stage.end_date,
-                                stage.periodicity, stage.school_days_only)
-    except (TypeError, ValueError):
-        return 0
-    calendar = offdays.calendar_for(db, stage.campaign)
-    periods = [period for period in periods if
-               calendar.period_kind(period.start, period.end,
-                                    bool(stage.school_days_only)) is None]
-    return len(periods) * len(stage.respondents)
+    return lifecycle13.expected_count(db, stage)
 
 
 def _due_weekday(stage: Stage) -> int | None:
@@ -640,17 +677,13 @@ LATE_DAY_OPTIONS = (0, 1, 3)
 DAYS_BACK_OPTIONS = (7, 14, 21, 30)
 
 
-def _wizard_context(db: Session, stage: Stage, step: int, lang: str,
-                    settings, query=None) -> dict[str, Any]:
+def _wizard_context(request: Request, db: Session, stage: Stage, step: int, lang: str,
+                    query=None) -> dict[str, Any]:
+    settings = request.app.state.settings
     query = query or {}
     project = stage.campaign
     expected_count = _expected_count(db, stage)
     questions = _question_rows(db, stage, lang)
-    readiness = dict(core9.project_launch_readiness(project))
-    readiness["blocking_reasons"] = list(readiness.get("blocking_reasons") or [])
-    if expected_count == 0:
-        readiness["ready"] = False
-        readiness["blocking_reasons"].append("no_expected")
     return {
         "stage": stage, "project": project,
         "project_name": _text(project.name, lang),
@@ -658,6 +691,7 @@ def _wizard_context(db: Session, stage: Stage, step: int, lang: str,
         "step_names": WIZARD_STEPS,
         "respondents": _respondents(db, project.id, settings),
         "selected_respondents": {row.email for row in stage.respondents},
+        "asked_roles": _asked_roles(db, stage),                 # v9.15.1: roles the questions ask (empty: none yet)
         "questions": questions,
         "tree": _tree(db, stage, lang),
         # Long lists stay short: categories collapse and a plain list shows its first rows.
@@ -676,7 +710,8 @@ def _wizard_context(db: Session, stage: Stage, step: int, lang: str,
             bool(stage.start_date and stage.end_date and expected_count) and step > 4,
             False,
         ],
-        "readiness": readiness,
+        "q_launch": _launch_view(request, db, stage) if step == 5 else None,
+        "q_status": _status_view(request, stage),
         "due_weekday": _due_weekday(stage),
         # A value set in the Manual editor stays selectable: opening and saving this step must not change it.
         "late_options": sorted({*LATE_DAY_OPTIONS, stage.late_days}),
@@ -694,7 +729,7 @@ def wizard_get(request: Request, sid: int, step: int, _user=Depends(_admin),
     if step not in range(1, 6):
         raise HTTPException(404, "Not found")
     lang = request_lang(request)
-    context = _wizard_context(db, stage, step, lang, request.app.state.settings, request.query_params)
+    context = _wizard_context(request, db, stage, step, lang, request.query_params)
     if step == 3:
         context.update(_structure_step_extras(request, db, stage, lang))
     return _render(request, "q9/wizard.html", context)
@@ -925,39 +960,32 @@ def wizard_post(request: Request, sid: int, step: int, _user=Depends(_admin),
         db.rollback()
         translate = request.app.state.translations.translator(lang)
         return _render(request, "q9/wizard.html",
-                       {**_wizard_context(db, _stage(db, sid), step, lang, request.app.state.settings),
+                       {**_wizard_context(request, db, _stage(db, sid), step, lang),
                         "error": "invalid", "values": exc.values,
                         "error_texts": {field: translate(key) for field, key in exc.fields.items()}}, 422)
     except (H.HierarchyError, ValueError) as exc:
         db.rollback()
         return _render(request, "q9/wizard.html",
-                       {**_wizard_context(db, _stage(db, sid), step, lang,
-                                          request.app.state.settings),
+                       {**_wizard_context(request, db, _stage(db, sid), step, lang),
                         "error": getattr(exc, "code", "invalid")}, 422)
 
     if step == 5 and action in ("create", "finish"):
-        choice = _first(form, "launch_choice", "draft")
-        readiness = core9.project_launch_readiness(stage.campaign)
-        if choice == "launch" and (not readiness["ready"] or _expected_count(db, stage) == 0):
+        # "Keep as draft" changes nothing: a draft stays a draft and a launched questionnaire stays launched.
+        if _first(form, "launch_choice", "draft") == "launch" and not _launch(request, db, stage):
             db.rollback()
             return _render(request, "q9/wizard.html",
-                           {**_wizard_context(db, _stage(db, sid), 5, lang,
-                                              request.app.state.settings),
+                           {**_wizard_context(request, db, _stage(db, sid), 5, lang),
                             "launch_error": True}, 422)
-        stage.setup_state = "ready" if choice == "launch" else "draft"
         stage.wizard_step = 5
-        if choice == "launch" and stage.campaign.status == C.DRAFT:
-            today = request.app.state.ctx.today()
-            stage.campaign.status = C.RUNNING if stage.start_date and stage.start_date <= today else C.SCHEDULED
         db.commit()
-        return _redirect(f"/admin/stages/{stage.id}")
+        return _saved(request, _redirect(f"/admin/stages/{stage.id}"))
 
     if action == "back":
         target = max(1, step - 1)
     elif action == "save_exit":
         stage.wizard_step = step
         db.commit()
-        return _redirect(f"/admin/projects/{stage.campaign_id}")
+        return _saved(request, _redirect(f"/admin/projects/{stage.campaign_id}"))
     else:
         target = min(5, step + 1)
     stage.wizard_step = target
@@ -1014,7 +1042,7 @@ def _manual_context(request: Request, db: Session, stage: Stage,
         "undo_category": request.query_params.get("from_category", ""),
         "undo_group": request.query_params.get("from_group", ""),
         "section": section, "respondents": people,
-        "respondent_groups": _respondent_groups(people, selected),
+        "respondent_groups": _respondent_groups(people, selected, _asked_roles(db, stage)),
         "selected_respondents": selected,
         "expected_count": _expected_count(db, stage),
         "due_weekday": _due_weekday(stage), "period_modes": PERIOD_MODES,
@@ -1022,7 +1050,9 @@ def _manual_context(request: Request, db: Session, stage: Stage,
                         if section == "schedule" else None),
         "schedule_rows": S.schedule_rows(db, stage, request.app.state.settings),
         "today": request.app.state.ctx.today(), "has_answers": has_answers,
-        "state": state, "editable": editable,
+        "state": state, "editable": editable, "q_status": _status_view(request, stage),
+        "q_launched": lifecycle13.is_launched(stage),
+        "q_launch": _launch_view(request, db, stage) if section == "review" else None,
         "schedule_start": schedule_start,
         "open_ended": stage.end_date is None,
         "expand_tree": (request.query_params.get("tree") == "expanded" or
@@ -1071,7 +1101,8 @@ def stage_form_page(request: Request, db: Session, stage: Stage, *, values: dict
     if "respondents" in values:
         selected = set(values["respondents"])
         context["selected_respondents"] = selected
-        context["respondent_groups"] = _respondent_groups(context["respondents"], selected)
+        context["respondent_groups"] = _respondent_groups(context["respondents"], selected,
+                                                          _asked_roles(db, stage))
     return _render(request, "q9/editor.html" if section == "questions" else "q9/editor_section.html",
                    context, status)
 
@@ -1217,8 +1248,14 @@ def manual_save(request: Request, sid: int, _user=Depends(_admin),
     section = _first(form, "section", "questions")
     if section == "respondents":
         _state, editable = _stage_editor_state(request, db, stage)
-        _save_who(db, stage, form, lang, request.app.state.settings,
-                  periodicity_editable=editable["periodicity"])
+        try:
+            _save_who(db, stage, form, lang, request.app.state.settings,
+                      periodicity_editable=editable["periodicity"])
+        except C.SilentPlaceError:                       # v9.16.1: the page offers no such tick; nothing saved
+            db.rollback()
+            return _render(request, "q9/editor_section.html",
+                           _manual_context(request, db, _stage(db, sid), errors={"respondents": "silent_place"},
+                                           section_override="respondents"), 422)
     elif section == "schedule":
         _state, editable = _stage_editor_state(request, db, stage)
         try:
@@ -1255,7 +1292,17 @@ def manual_save(request: Request, sid: int, _user=Depends(_admin),
                 }))
                 if email and email not in active_emails:
                     active_emails.append(email)
-            C.set_respondents(db, stage, active_emails)
+            # v9.15.1: places that ask nothing are not schedule rows; saving a schedule never unticks them
+            # (that is done in Respondents).
+            from . import answering
+            active_emails += [email for email in answering.silent_places(db, stage) if email not in active_emails]
+            try:
+                C.set_respondents(db, stage, active_emails)
+            except C.SilentPlaceError:
+                db.rollback()
+                return _render(request, "q9/editor_section.html",
+                               _manual_context(request, db, _stage(db, sid), errors={"respondents": "silent_place"},
+                                               section_override="schedule"), 422)
             for index, email, subject_id, values in active_rows:
                 _version, schedule_errors = S.save_schedule(
                     db, stage, email, subject_id, values,
@@ -1291,9 +1338,23 @@ def manual_save(request: Request, sid: int, _user=Depends(_admin),
             if not labels.get("fr"):
                 labels["fr"] = name
             stage.name = labels
-    stage.setup_state = "draft"
+    # Round 13 (owner): saving edits never takes a launched questionnaire back to draft; a draft stays a draft.
     db.commit()
-    return _redirect(f"/admin/stages/{stage.id}?section={section}")
+    return _saved(request, _redirect(f"/admin/stages/{stage.id}?section={section}"))
+
+
+@router.post("/admin/stages/{sid}/launch")
+def stage_launch(request: Request, sid: int, _user=Depends(_admin),
+                 form: dict = Depends(_form), db: Session = Depends(_db)):
+    """Review tab of the manual editor: launch the questionnaire, or keep it as a draft (nothing changes)."""
+    stage = _stage(db, sid)
+    _ensure_stage_editable(stage)
+    if _first(form, "launch_choice", "launch") == "launch" and not _launch(request, db, stage):
+        db.rollback()
+        return _render(request, "q9/editor_section.html",
+                       _manual_context(request, db, _stage(db, sid), section_override="review"), 422)
+    db.commit()
+    return _saved(request, _redirect(f"/admin/stages/{stage.id}?section=review"))
 
 
 HEADING_NAME_MAX, HEADING_COMMENT_MAX = 120, 500
@@ -1324,22 +1385,40 @@ def stage_heading(request: Request, sid: int, _user=Depends(_admin),
         errors["name"] = "r12.heading.error_name_long"
     if len(comment) > HEADING_COMMENT_MAX:
         errors["comment"] = "r12.heading.error_comment_long"
+    # Round 14: the other languages from the Translations block (only those the form sent).
+    others: dict[str, tuple[str, str]] = {}
+    raw_others: dict[str, str] = {}
+    for code in ("fr", "lt", "en"):
+        if code == lang or f"name_{code}" not in form:
+            continue
+        raw_others[f"name_{code}"] = (form.get(f"name_{code}") or [""])[0]
+        raw_others[f"comment_{code}"] = (form.get(f"comment_{code}") or [""])[0]
+        other_name = " ".join(str(raw_others[f"name_{code}"]).split())
+        other_comment = str(raw_others[f"comment_{code}"]).replace("\r\n", "\n").strip()
+        if len(other_name) > HEADING_NAME_MAX:
+            errors[f"name_{code}"] = "r12.heading.error_name_long"
+        if len(other_comment) > HEADING_COMMENT_MAX:
+            errors[f"comment_{code}"] = "r12.heading.error_comment_long"
+        others[code] = (other_name, other_comment)
     if errors:
         context = _manual_context(request, db, stage, section_override=back)
         context.update({"heading_errors": errors,
-                        "heading_values": {"name": raw_name, "comment": raw_comment}})
+                        "heading_values": {"name": raw_name, "comment": raw_comment, **raw_others}})
         return _render(request, "q9/editor.html" if back == "questions" else "q9/editor_section.html",
                        context, 422)
     names = dict(stage.name or {})
-    names[lang] = name
-    if not names.get("fr"):
-        names["fr"] = name
-    stage.name = names
     comments = dict(stage.instruction or {})
+    names[lang] = name
     comments[lang] = comment
+    for code, (other_name, other_comment) in others.items():
+        names[code] = other_name
+        comments[code] = other_comment
+    if not names.get("fr"):
+        names["fr"] = name                       # French is the fallback of every language: never empty
+    stage.name = names
     stage.instruction = comments
     db.commit()
-    return _redirect(f"/admin/stages/{stage.id}?section={back}")
+    return _saved(request, _redirect(f"/admin/stages/{stage.id}?section={back}"))
 
 
 @router.post("/admin/stages/{sid}/structure")
@@ -1793,6 +1872,77 @@ def _picker_for(request: Request, db: Session, stage: Stage, qtype: str, values:
                         relinks)
 
 
+# Round 14: every error of the question form is named in the banner, linked to its field, and the field is marked
+# (qform.html: mark(id) / mark_msg(id)). Other-language labels live in the Translations block ("tr-..." ids).
+# Per-language fields: (label key, id in the current language, id of another language; {code} = fr/lt/en).
+_QFORM_LANG_FIELDS = {"label": ("qform.question", "question-text", "label-{code}"),
+                      "unit_label": ("qform.unit", "unit-label", "unit-label-{code}"),
+                      "prompt_hint": ("qform.prompt_hint", "prompt-hint", "tr-prompt-hint-{code}"),
+                      "min_label": ("qform.low_label", "min-label", "tr-min-label-{code}"),
+                      "max_label": ("qform.high_label", "max-label", "tr-max-label-{code}"),
+                      "yes_label": ("qform.yes_label", "yes-label", "tr-yes-label-{code}"),
+                      "no_label": ("qform.no_label", "no-label", "tr-no-label-{code}")}
+# French is filled from the current language when left empty: a missing French value then means the
+# current-language field is empty — that is the field to point at.
+_QFORM_FR_FROM_CURRENT = ("label", "unit_label", "min_label", "max_label")
+_QFORM_FIELDS = {"decimals": ("qform.decimals", "decimals"), "unit_key": ("qform.unit_code", "unit-key"),
+                 "key": ("qform.question", "question-text"), "max_days_back": ("qform.max_days_back", "max-days"),
+                 "chart_direction": ("qform.chart_direction", "chart-direction-first"),
+                 "roles": ("qform.who", "roles-first"), "placement": ("qform.position", "placement"),
+                 "max_length": ("qform.answer_length", "text-size-short"),
+                 "options": ("qform.answer_settings", "option-1"),
+                 "matrix_row": ("qform.matrix_rows", "matrix-row-1"),
+                 "matrix_col": ("qform.matrix_columns", "matrix-col-1"),
+                 "duration_min_hours": ("qform.minimum", "duration-min-hours"),
+                 "duration_max_hours": ("qform.maximum", "duration-max-hours"),
+                 "indicator_id": ("qform.answer_settings", "link-similar")}
+_QFORM_ADVANCED_IDS = ("label-", "unit-label-", "unit-key", "chart-direction-first", "tr-")
+
+
+def _qform_errors(errors: dict, translate, editing_lang: str, values: dict,
+                  qtype: str = "") -> tuple[list[dict], dict, bool]:
+    """(banner rows, {field id: message}, open the Advanced block). Every row has a field to go to."""
+    rows, marked = [], {}
+    for key, code in errors.items():
+        message = translate(code if "." in str(code) else f"error.{code}")
+        target, label = None, None
+        found = re.fullmatch(r"(label|unit_label|prompt_hint|min_label|max_label|yes_label|no_label)_(fr|lt|en)", key)
+        scale = re.fullmatch(r"scale_label_(-?\d+)_(fr|lt|en)", key)
+        change = re.fullmatch(r"change_label_(-?\d+)_(fr|lt|en)", key)
+        if found:
+            prefix, lang_code = found.groups()
+            name_key, current_id, other_id = _QFORM_LANG_FIELDS[prefix]
+            language = translate(f"r9q.language.{lang_code}")
+            if lang_code == editing_lang:
+                target, label = current_id, f"{translate('r9q.' + name_key)} · {language}"
+            elif (lang_code == "fr" and prefix in _QFORM_FR_FROM_CURRENT and code == "error.required"
+                  and not values.get(f"{prefix}_{editing_lang}")):
+                target, label = current_id, translate("r9q." + name_key)
+            else:
+                target = other_id.format(code=lang_code)
+                label = f"{translate('r9q.' + name_key)} · {language}"
+        elif scale:
+            point, lang_code = scale.groups()
+            target = f"tr-scale-{point}-{lang_code}"
+            label = f"{translate('r9q.qform.value_labels')} · {point} · {translate(f'r9q.language.{lang_code}')}"
+        elif change:
+            point, lang_code = change.groups()
+            target = f"change-{point}" if lang_code == editing_lang else f"tr-change-{point}-{lang_code}"
+            label = f"{translate('r9q.qform.value_labels')} · {point} · {translate(f'r9q.language.{lang_code}')}"
+        elif key in ("min", "max"):
+            target = (f"number-{key}" if qtype == "number" else key)
+            label = translate("r9q.qform.minimum" if key == "min" else "r9q.qform.maximum")
+        elif key in _QFORM_FIELDS:
+            name_key, target = _QFORM_FIELDS[key]
+            label = translate("r9q." + name_key)
+        else:                                   # unknown key: still named; the form's first field is the way in
+            target, label = "question-text", translate("r9q.qform.answer_settings")
+        marked.setdefault(target, message)
+        rows.append({"label": label, "message": message, "target": target})
+    advanced = any(target.startswith(_QFORM_ADVANCED_IDS) for target in marked)
+    return rows, marked, advanced
+
+
 def _question_form(request: Request, db: Session, stage: Stage, qtype: str,
                    values: dict, options: list, errors: dict,
                    question: Question | None = None, status: int = 200, *,
@@ -1833,8 +1983,11 @@ def _question_form(request: Request, db: Session, stage: Stage, qtype: str,
                       core9.can_toggle_multiple(question))
     list_items = ([L.label(item, lang) for item in L.items(db, qtype, include_hidden=False)]
                   if qtype in LIST_TYPES else [])
+    error_rows, marked, advanced_errors = _qform_errors(
+        errors, request.app.state.translations.translator(lang), lang, values, qtype)
     return _render(request, "q9/qform.html", {
         "stage": stage, "question": question,
+        "error_rows": error_rows, "marked": marked, "advanced_errors": advanced_errors,
         "stage_name": _text(stage.name, lang), "qtype": qtype,
         "values": values, "options": options, "errors": errors,
         "editing_lang": lang, "placements": _placements(db, stage, lang),
@@ -2112,10 +2265,10 @@ def question_create(request: Request, sid: int, _user=Depends(_admin),
         return _question_form(request, db, stage, qtype, values, options,
                               errors, status=422)
     if _first(form, "action") == "save_add":
-        return _redirect(f"/admin/stages/{stage.id}/questions/new")
+        return _saved(request, _redirect(f"/admin/stages/{stage.id}/questions/new"))
     target = (f"/admin/stages/{stage.id}/setup/2" if stage.setup_state == "draft" and
               (stage.wizard_step or 0) == 2 else f"/admin/stages/{stage.id}#questions")
-    return _redirect(target)
+    return _saved(request, _redirect(target))
 
 
 # Served through routes_admin9.guarded_question_* (lifecycle guard first); not a route itself.
@@ -2208,8 +2361,8 @@ def question_update(request: Request, qid: int, _user=Depends(_admin),
         return _question_form(request, db, question.stage, question.type,
                               values, options, errors, question, 422)
     if _first(form, "action") == "save_add":
-        return _redirect(f"/admin/stages/{question.stage_id}/questions/new")
-    return _redirect(f"/admin/stages/{question.stage_id}#questions")
+        return _saved(request, _redirect(f"/admin/stages/{question.stage_id}/questions/new"))
+    return _saved(request, _redirect(f"/admin/stages/{question.stage_id}#questions"))
 
 
 # --------------------------------------------------------------------------- cross-questionnaire library
@@ -2289,4 +2442,4 @@ def structure_item_post(request: Request, cid: int, kind: str, item_id: int,
         return _render(request, "q9/library_form.html", {"project": project,
             "project_name": _text(project.name, request_lang(request)), "item": item,
             "kind": kind, "categories": H.library_tree(db, cid), "error": exc.code}, 422)
-    return _redirect(f"/admin/projects/{cid}/questionnaire-structure")
+    return _saved(request, _redirect(f"/admin/projects/{cid}/questionnaire-structure"))

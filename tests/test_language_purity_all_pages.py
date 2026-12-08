@@ -64,6 +64,7 @@ PAGES = (
     Page("owner", "project-absences", "/admin/projects/{project}/absences"),
     Page("owner", "project-settings", "/admin/projects/{project}/settings"),
     Page("owner", "copy-project", "/admin/projects/{project}/copy"),
+    Page("owner", "launch-project", "/admin/projects/{draft_project}/schedule"),
     Page("owner", "questionnaire", "/admin/stages/{course}"),
     Page("owner", "question-type", "/admin/stages/{course}/questions/new"),
     Page("owner", "new-question", "/admin/stages/{course}/questions/new?type=scale"),
@@ -329,6 +330,17 @@ def demo_pages(app, new_client, login):
             "course": course.id, "weekly": weekly.id, "self_eval": self_eval.id,
             "question": question.id, "teacher": ANONYMOUS_TEACHER,
         }
+        # Round 13: the "Launch project" confirmation exists only for a draft project.
+        from app.db import Stage as _Stage
+        draft = Campaign(name={"fr": "Projet pilote", "lt": "Bandomasis projektas", "en": "Pilot project"},
+                         start_date=project.start_date, status="draft")
+        draft.stages.append(_Stage(position=1, name={"fr": "Suivi pilote", "lt": "Bandomoji apklausa",
+                                                     "en": "Pilot check"},
+                                   start_date=project.start_date, end_date=course.end_date,
+                                   periodicity="daily", setup_state="draft"))
+        db.add(draft)
+        db.commit()
+        ids["draft_project"] = draft.id
         today = app.state.ctx.today()
         assert today == clock_day
         for prefix, email in (("project_admin", PROJECT_ADMIN), ("teacher", ANONYMOUS_TEACHER)):

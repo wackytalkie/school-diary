@@ -5,6 +5,7 @@ import re
 
 ALLOWED_SCRIPT_SOURCES = {
     "/static/js/app9.js",
+    "/static/js/save13.js",            # Round 13: save toast / scroll keeping
     "/static/js/admin9.js",
     "/static/js/fill9.js",
     "/static/js/q9.js",

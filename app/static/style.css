@@ -997,3 +997,9 @@ details[name="popup"][open] { z-index: 61; }
 .r12-answer-section{border-top:1px solid var(--border)}.r12-answer-section>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;cursor:pointer;list-style:none;font-weight:700}.r12-answer-section>summary::-webkit-details-marker{display:none}.r12-answer-section>summary::before{content:"";flex:none;width:7px;height:7px;margin:0 4px 2px 2px;border-right:2px solid var(--text-3);border-bottom:2px solid var(--text-3);transform:rotate(-45deg);transition:transform .15s}.r12-answer-section[open]>summary::before{transform:rotate(45deg)}.r12-answer-section>summary:hover span{color:var(--accent)}.r12-answer-section>summary span{flex:1}.r12-answer-section>summary small{color:var(--text-3);font-size:12px;font-weight:500;white-space:nowrap}.r12-answer-section>.r12-answers{padding-left:20px;padding-bottom:6px}
 @media(max-width:720px){.r12-answers>div{grid-template-columns:1fr;gap:2px}.r12-answer-section>.r12-answers{padding-left:0}}
 @media(prefers-reduced-motion:reduce){.r12-answer-section>summary::before{transition:none}}
+
+/* Round 13: the Save confirmation floats over the page (no layout shift) and fades out (save13.js). */
+.a10-toast.save-flash{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:80;width:max-content;max-width:min(560px,calc(100% - 32px));margin:0;box-shadow:0 8px 24px rgba(16,24,40,.14);cursor:pointer;transition:opacity .3s ease,transform .3s ease}
+.a10-toast.save-flash.is-hidden{opacity:0;transform:translate(-50%,-8px);pointer-events:none}
+@media (prefers-reduced-motion:reduce){.a10-toast.save-flash{transition:none}}
+.alert.danger.save-flash{margin-bottom:16px}

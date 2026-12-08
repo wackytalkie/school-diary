@@ -241,9 +241,9 @@ def campaign_timeline(db: Session, c: Campaign, today: date, tz, viewer_role: st
     sch = C.live_schedule(db, c)          # drafts are still being written: not on the calendar
     rmap = roles_map(db)
     by_email: dict[str, set[int]] = {}
-    for sd in sch:
-        for r in sd.stage.respondents:
-            by_email.setdefault(r.email, set()).add(sd.stage.id)
+    from .answering import answering_pairs              # v9.15.1: only places that ask the person something
+    for stage_id, email in sorted(answering_pairs(db, [sd.stage for sd in sch])):
+        by_email.setdefault(email, set()).add(stage_id)
     users = respondent_users(db, list(by_email))
     from baltcore_auth import Account
     names = {a.email: a.name for a in db.scalars(select(Account).where(Account.email.in_(list(by_email)))).all()} \
@@ -648,7 +648,8 @@ def chart_filters(db: Session, c: Campaign, viewer_role: str, t, lang: str) -> d
     anonymity rules for readers)."""
     sch = C.schedule(c)
     rmap = roles_map(db)
-    emails = sorted({r.email for sd in sch for r in sd.stage.respondents})
+    from .answering import answering_pairs              # v9.15.1: only places that ask the person something
+    emails = sorted({email for _sid, email in answering_pairs(db, [sd.stage for sd in sch])})
     users = respondent_users(db, emails)
     cache = AnonCache(db)
     who = []

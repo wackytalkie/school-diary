@@ -763,4 +763,6 @@ def test_absence_date_tile_follows_the_shared_tile(respondent_project, db):
     _absence(db, project, date(2025, 11, 12), date(2025, 11, 13))
     text = client.get(f"/absences?project={project.id}").text
     assert "<strong>12</strong><span>Nov</span>" in text and "<span>Nov 2025</span>" in text
-    assert "NOV" not in text
+    # Without the random CSRF tokens: one contained "NOV" (CI failure 08.12).
+    import re as _re
+    assert "NOV" not in _re.sub(r'name="csrf_token" value="[^"]*"', "", text)

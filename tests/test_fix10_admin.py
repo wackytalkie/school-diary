@@ -187,7 +187,7 @@ def test_project_setup_cards_have_captions_like_the_mockup(admin, db, app):
     cards = re.findall(r'<a class="card a9-summary-card[^"]*"[^>]*>(.*?)</a>', grid, re.S)
     assert len(cards) == 3
     # Round 10: status words of the questionnaire list ("3 in progress"), plus the link line to the list.
-    assert "<span>Questionnaires</span><strong>3 in progress</strong><small>Daily and weekly</small>" in cards[1]
+    assert "<span>Questionnaires</span><strong>3 active</strong><small>Daily and weekly</small>" in cards[1]
     assert "<strong>Until 18 Dec</strong><small>Autumn break excluded</small>" in cards[2]
     assert all("<small>" in card for card in cards)
 
@@ -567,8 +567,8 @@ def test_hub_counts_live_questionnaires_and_consistent_totals(admin, db, app):
     project, _live, _draft = _running_with_draft(db, app, "Hub counts")
     page = admin.get(f"/admin/projects/{project.id}")
     assert page.status_code == 200
-    assert "<strong>1 in progress · 1 draft</strong>" in page.text      # Round 10 wording (list chips)
-    assert "<strong>1</strong> questionnaire in progress" in page.text   # Round 10: hero counts in-progress ones
+    assert "<strong>1 active · 1 draft</strong>" in page.text      # Round 10 wording (list chips)
+    assert "<strong>1</strong> active questionnaire" in page.text   # Round 10: hero counts in-progress ones
     pct = int(re.search(r"(\d+)% of expected submissions", page.text).group(1))
     sub, total = (int(x) for x in re.search(r"<strong>(\d+)</strong> of (\d+) expected submitted", page.text).groups())
     exp = int(re.search(r"<strong>(\d+)</strong> still expected", page.text).group(1))

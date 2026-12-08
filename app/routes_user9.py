@@ -17,7 +17,8 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import access, auth, campaigns as C, core9, datefmt, fill as F, lists, mailer, projects, qstore, scheduler
+from . import flash
+from . import access, auth, campaigns as C, core9, datefmt, fill as F, lifecycle13, lists, mailer, projects, qstore, scheduler
 from . import periods as P
 from . import schedules as S
 from . import weekly
@@ -159,11 +160,15 @@ def _project_role(db: Session, project_id: int, user) -> str | None:
 
 def _stage(db: Session, request: Request, sid: int, user) -> tuple[Stage, str]:
     st = db.get(Stage, sid) if 0 < sid <= _ctx(request).max_db_id else None
-    if st is None or st.campaign is None or st.campaign.status == C.DRAFT or st.archived_at is not None:
+    if (st is None or st.campaign is None or st.campaign.status == C.DRAFT or
+            st.archived_at is not None or not lifecycle13.is_launched(st)):
         raise _ctx(request).NotFound()
     role = _project_role(db, st.campaign_id, user)
     if role not in RESPONDENT_ROLES or db.get(StageRespondent, (st.id, norm(user.email))) is None:
         raise _ctx(request).Denied("forbidden")
+    from . import answering
+    if not answering.answers(db, st, norm(user.email)):     # v9.16.1: nothing here for this role
+        raise _ctx(request).NotFound()
     return st, role
 
 
@@ -726,11 +731,14 @@ def project_switcher(request: Request, user=Depends(_user), db: Session = Depend
     overview = F.fill_overview(db, user.email, user.answer_role, today, _ctx(request).settings.tz)
     counts = {group["project"].id: group["open_count"] for group in overview["groups"]}
     cards = []
+    # Round 13: a member of a project that has nothing open for them yet is told so (not "no project").
+    has_membership = False
     for pid in access.visible_project_ids(db, user.email):
         project = db.get(Campaign, pid)
         if project is None:
             continue
         member = access.membership(db, pid, user.email)
+        has_membership = has_membership or (member is not None and project.archived_at is None)
         manager = access.can_manage_project(db, pid, user.email)
         if project.status == C.DRAFT and not manager:
             continue
@@ -770,7 +778,7 @@ def project_switcher(request: Request, user=Depends(_user), db: Session = Depend
     if len(cards) == 1 and cards[0]["action"] == "read" and not archived_cards:
         return _ctx(request).redirect(cards[0]["url"])
     return _render(request, "user5/projects.html", {
-        "cards": cards, "archived_cards": archived_cards,
+        "cards": cards, "archived_cards": archived_cards, "has_membership": has_membership,
         "can_create": projects.can_create_project(db, user.email),
         "open_count": overview["open_count"],
         "open_projects": sum(bool(number) for number in counts.values()), "nav_active": "projects",
@@ -1298,9 +1306,12 @@ async def fill_post(request: Request, sid: int, background: BackgroundTasks,
             if problem_ids:
                 first_part = next(number for number, part_row in enumerate(section_row["parts"], 1)
                                   if any(q["id"] == problem_ids[0] for q in part_row["raw"]))
+                missing = sum(1 for qid in problem_ids if errors[qid] == "required")
                 by_section.append({"index": index + 1, "name": section_row["name"],
                                    "count": len(problem_ids), "first": problem_ids[0],
-                                   "part": first_part})
+                                   "part": first_part,
+                                   # Round 15: an answer that is there but no longer passes is "to correct"
+                                   "missing": missing, "fix": len(problem_ids) - missing})
         model = _form_model(request, db, user, st, role, period=period)
         model.update({"review_errors": errors, "unresolved": by_section, "query": query})
         return _render(request, "user9/review.html", model, status=422)
@@ -1687,6 +1698,7 @@ async def absences_add(request: Request, background: BackgroundTasks,
         background.add_task(scheduler.notify_parent_absence, state.sessionmaker, _ctx(request).settings,
                             state.translations, lambda settings, message: state.mail_sender(settings, message),
                             state.student_label, absence.id)
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return _ctx(request).redirect(f"/absences?project={project.id}")
 
 
@@ -1756,6 +1768,7 @@ async def absence_update(request: Request, aid: int, user=Depends(_user), db: Se
         }, status=422)
     row.start, row.end, row.category, row.note = data["start"], data["end"], data["category"], note or None
     db.commit()
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return _ctx(request).redirect(f"/absences?project={project.id}")
 
 

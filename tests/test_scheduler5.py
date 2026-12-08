@@ -70,9 +70,10 @@ def test_invitations_at_start_and_idempotent(db, env, world):
     assert by_to["sam@school.demo.edu"]["Subject"] == "Suivi — nouveau questionnaire : Observation"
     assert by_to["robin@school.demo.edu"]["Subject"] == "Suivi — new questionnaire: Observation"
     text, html = body(by_to["sam@school.demo.edu"])
-    assert "Bonjour Sam," in text and "Le questionnaire 1 sur 2 du suivi commence aujourd'hui." in text
-    assert "https://diary.example.org/fill/%d" % s1.id in text and "une seule réponse" in text
-    assert "le 11.12.2026 à 16:00 si le questionnaire n'est pas rempli" in text
+    assert "Bonjour Sam," in text and "Vous faites partie des enseignants qui le remplissent." in text
+    assert "https://diary.example.org/fill/%d" % s1.id in text
+    assert "sur 2" not in text and "une seule réponse" not in text
+    assert "si le questionnaire n'est pas rempli" not in text
     assert "Suivi · Alex Martin · 4ème" in html
     # idempotent: same instant and later minutes send nothing more
     assert run(db, env, 2026, 12, 6, 22, 0)[0] == []
@@ -100,11 +101,11 @@ def test_once_reminder_missed_thanks_next_and_final(db, env, world):
     by_to = {m["To"]: m for m in msgs}
     assert by_to["sam@school.demo.edu"]["Subject"] == "Merci ! Questionnaire suivant : Suivi hebdomadaire"
     text, html = body(by_to["sam@school.demo.edu"])
-    assert "Questionnaire 1 terminé · Observation" in text and "Merci pour l'observation !" in text
-    assert "Questionnaire suivant · 2 sur 2" in text and "Remplir cette semaine" in text
+    assert "Questionnaire terminé · Observation" in text and "Merci pour l'observation !" in text
+    assert "Questionnaire suivant" in text and "Remplir cette semaine" in text and "sur 2" not in text
     assert "Merci &lt;b&gt;!&lt;/b&gt;" in html and "Chaque semaine.<br>Merci" in html   # escaped, newlines kept
     assert by_to["jordan@school.demo.edu"]["Subject"] == "Suivi LT — nauja anketa: Suivi hebdomadaire"
-    assert "Ton questionnaire « Mon auto-évaluation » commence aujourd'hui." in body(by_to["kid@school.demo.edu"])[0]
+    assert "Ton questionnaire « Mon auto-évaluation » est prêt." in body(by_to["kid@school.demo.edu"])[0]
     assert "Tu reçois cet e-mail" in body(by_to["kid@school.demo.edu"])[0]
     # campaign end (03.01) → finished, final thanks to every respondent, once
     res, msgs = run(db, env, 2027, 1, 3, 22, 0)
@@ -115,8 +116,8 @@ def test_once_reminder_missed_thanks_next_and_final(db, env, world):
     fin = next(m for m in msgs if m["To"] == "sam@school.demo.edu" and "participation" in m["Subject"])
     assert fin["Subject"] == "Suivi — merci pour votre participation"
     text, _ = body(fin)
-    assert "Merci à tous." in text and "Dernier questionnaire: 2. Suivi hebdomadaire, terminé le 03.01.2027" in text
-    assert "2 questionnaires · 1 réponse sur 4 attendues" in text              # once 1/1 + weekly 0/3
+    assert "Merci à tous." in text and "Vos réponses restent consultables" in text
+    assert "Dernier questionnaire" not in text and "réponse sur" not in text
     assert [r for r in run(db, env, 2027, 1, 4, 9, 0)[0] if r["kind"] == "final"] == []
 
 
@@ -165,7 +166,9 @@ def test_catch_up_after_downtime(db, env, world):
     late = [r for r in res if r["kind"] == "invite" and r["email"] == "jordan@school.demo.edu"]
     assert late
     jordan_msg = next(m for m in msgs if m["To"] == "jordan@school.demo.edu")
-    assert "prasidėjo 14.12.2026" in body(jordan_msg)[0]               # "started on", not "starts today"
+    # Round 13 invitations contain no start-date or period facts, including catch-up mail.
+    jordan_text = body(jordan_msg)[0]
+    assert "Jūs esate tarp mokytojų" in jordan_text and "14.12.2026" not in jordan_text
     # nothing twice
     assert run(db, env, 2026, 12, 16, 10, 0)[0] == []
     # a very long downtime: thanks older than 7 days are dropped

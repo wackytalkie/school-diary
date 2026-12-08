@@ -18,7 +18,7 @@
     <a{% if section == 'schedule' %} class="active"{% endif %} href="?section=schedule">{{ t(rq ~ 'review.schedule') }}</a>
     <a{% if section == 'messages' %} class="active"{% endif %} href="?section=messages">{{ t(rq ~ 'messages') }}</a>
     <a{% if section == 'review' %} class="active"{% endif %} href="?section=review">{{ t(rq ~ 'review') }}</a>
-    <div class="q9-side-status"><strong>{{ t(rq ~ 'draft') if stage.setup_state == 'draft' else t(rq ~ 'ready') }}</strong><span>{{ t(rq ~ 'manual.not_visible') if stage.setup_state == 'draft' else t(rq ~ 'manual.ready_hint') }}</span></div>
+    <div class="q9-side-status"><strong>{{ q_status.label }}</strong><span>{{ q_status.hint }}</span></div>
   </aside>
   <section class="card q9-editor-main">
   {% if read_only %}<div class="alert warn" role="status">{{ t('r11q.read_only') if questionnaire_archived else t(rq ~ 'read_only') }}</div>{% endif %}
@@ -28,13 +28,15 @@
     <div class="q9-editor-head"><div><h2>{{ t(rq ~ 'respondents_frequency') }}</h2><p>{{ t(rq ~ 'who.subtitle') }}</p></div></div>
     <form method="post" action="/admin/stages/{{ stage.id }}/manual" id="respondents-form">
       {{ csrf() }}<input type="hidden" name="section" value="respondents">
+      {% if errors and errors.respondents %}<p class="error" role="alert" id="err-respondents">{{ t('r16.error.silent_place') }}</p>{% endif %}
       <div class="q9-respondent-groups">
       {% for group in respondent_groups %}
         <section class="q9-respondent-group">
           <h3 class="resp-group">{{ t(rq ~ 'role_group.' ~ group.role) }} <span class="muted small">{{ group.selected }} / {{ group.people|length }}</span></h3>
+          {% if not group.asked and group.people %}<p class="q16-no-questions">{{ t('r16.no_questions.' ~ group.role) }}</p>{% endif %}
           <div class="q9-person-picks">
-          {% for person in group.people %}
-            <label class="q9-person"><input type="checkbox" name="respondents" value="{{ person.email }}"{% if person.email in selected_respondents %} checked{% endif %}><span class="q9-avatar role-{{ person.role }}">{{ initials(person.name) }}</span><span><strong>{{ person.name }}</strong><small>{{ t(rq ~ 'role.' ~ person.role) }} · {{ person.email }}{% if person.is_admin %} <span class="badge accent outline">{{ t(rq ~ 'project_admin') }}</span>{% endif %}</small></span></label>
+          {% for person in group.people %}{% set ticked = person.email in selected_respondents %}
+            <label class="q9-person{% if not group.asked %}{% if ticked %} q16-silent{% else %} q16-off{% endif %}{% endif %}"><input type="checkbox" name="respondents" value="{{ person.email }}"{% if not group.asked and not ticked %} disabled{% endif %}{% if ticked %} checked{% endif %}><span class="q9-avatar role-{{ person.role }}">{{ initials(person.name) }}</span><span><strong>{{ person.name }}</strong><small>{{ t(rq ~ 'role.' ~ person.role) }} · {{ person.email }}{% if person.is_admin %} <span class="badge accent outline">{{ t(rq ~ 'project_admin') }}</span>{% endif %}</small>{% if not group.asked and ticked %}<span class="q16-silent-text">{{ t('r16.silent_place') }}</span>{% endif %}</span></label>
           {% endfor %}
           </div>
         </section>
@@ -117,6 +119,8 @@
     <div class="q9-editor-head"><div><h2>{{ t(rq ~ 'review') }}</h2><p>{{ t(rq ~ 'review.subtitle') }}</p></div></div>
     <div class="q9-review-grid"><section><h3>{{ t(rq ~ 'questionnaire') }}</h3><p>{{ pl(rq ~ 'questions.count', questions|length) }} · {{ pl('r11q.respondents', selected_respondents|length) }}</p>{% if not read_only %}<a class="btn ghost" href="?section=messages">{{ t(rq ~ 'edit') }}</a>{% endif %}</section><section><h3>{{ t(rq ~ 'review.schedule') }}</h3><p>{% if stage.start_date and stage.end_date %}{{ fmt_range(stage.start_date, stage.end_date) }}{% elif stage.start_date %}{{ fmt_day(stage.start_date, year=True) }} – {{ t(rq ~ 'schedule.open_ended') }}{% else %}—{% endif %} · {% if is_weekly %}{{ t(rq ~ 'r10.freq.weekly_on', day=t(rq ~ 'r10.weekdays.' ~ due_weekday)) }}{% else %}{{ t(rq ~ 'frequency.' ~ stage.periodicity) }}{% endif %}</p>{% if not read_only %}<a class="btn ghost" href="?section=schedule">{{ t(rq ~ 'edit') }}</a>{% endif %}</section></div>
     <div class="q9-callout"><strong>{{ t(rq ~ 'schedule.expected', n=expected_count) }}</strong></div>
+    {% if q_launch.launched or q_launch.ended or read_only %}{% include "q9/_launch.html" %}
+    {% else %}<form method="post" action="/admin/stages/{{ stage.id }}/launch" class="q13-launch">{{ csrf() }}{% include "q9/_launch.html" %}<div class="q9-form-actions"><button class="btn primary" type="submit">{{ t('form.save') }}</button></div></form>{% endif %}
     {% if not read_only %}<div class="q9-form-actions"><a class="btn danger" href="/admin/stages/{{ stage.id }}/{{ 'archive' if has_answers else 'delete' }}">{{ t('r11q.archive_action') if has_answers else t('r11q.delete_action') }}</a></div>{% endif %}
   {% endif %}
   </section>

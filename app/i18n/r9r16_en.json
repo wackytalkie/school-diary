@@ -1,0 +1,9 @@
+{
+  "r16.no_questions.teacher": "No questions for teachers in this questionnaire.",
+  "r16.no_questions.parent": "No questions for parents in this questionnaire.",
+  "r16.no_questions.student": "No questions for students in this questionnaire.",
+  "r16.silent_place": "Has nothing to answer here and does not see it. Untick and save to remove.",
+  "r16.error.silent_place": "Not saved: some of the ticked people have no question for their role in this questionnaire.",
+  "r9s.launch.problem.silent_places": "Someone is ticked whose role has no question here",
+  "r9q.error.silent_place": "Not saved: some of the ticked people have no question for their role in this questionnaire."
+}

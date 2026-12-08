@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import flash
 from . import access, auth, campaigns as C, charts7 as D, datefmt, trends10 as T10
 from .db import Campaign, QuestionCategory, QuestionGroup, SavedChartView
 from .i18n import request_lang
@@ -1336,6 +1337,7 @@ async def save_analysis(request: Request, cid: int, user=Depends(_user), db: Ses
         return request.app.state.ctx.redirect(_target(project, admin) +
                                                ("&" if not admin else "?") +
                                                f"view_error={exc}")
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return request.app.state.ctx.redirect(_target(project, admin) +
                                            ("&" if not admin else "?") + f"view={row.id}")
 
@@ -1372,6 +1374,7 @@ async def overwrite_analysis(request: Request, cid: int, vid: int, user=Depends(
         db.commit()
     except LookupError:
         raise request.app.state.ctx.NotFound()
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return request.app.state.ctx.redirect(target + ("&" if not admin else "?") + f"view={vid}")
 
 
@@ -1391,6 +1394,7 @@ async def rename_analysis(request: Request, cid: int, vid: int, user=Depends(_us
         return request.app.state.ctx.redirect(_target(project, admin) +
                                                ("&" if not admin else "?") +
                                                f"manage=1&view_error={exc}")
+    flash.saved(request)  # Round 13: "Saved at HH:MM" on the next page
     return request.app.state.ctx.redirect(_target(project, admin) +
                                            ("&" if not admin else "?") + "manage=1")
 

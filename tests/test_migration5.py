@@ -5,7 +5,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.config import PROJECT_ROOT
 from app.db import Campaign, Entry, ListItem, Question, Stage, StageRespondent
@@ -147,3 +147,30 @@ def test_new_teacher_joins_legacy_journal(app, db, login, new_client):
     from tests.conftest import legacy_fill_path
     r = c2.post(legacy_fill_path(c2), data={"mood": "3", "incident": "no", "csrf_token": csrf(c2)})
     assert r.status_code == 403
+
+
+def test_a_deleted_legacy_journal_is_not_recreated_at_the_next_start(app, db):
+    """The owner deleted the legacy "Follow-up diary": a restart (deploy) must not create it again."""
+    from app import campaigns as camp, migrate5
+    legacy = camp.legacy_stage(db)
+    assert legacy is not None                                   # a fresh database gets it once
+    from app import lifecycle10
+    project = db.get(Campaign, legacy.campaign_id)
+    db.execute(delete(Entry).where(Entry.stage_id == legacy.id))
+    lifecycle10.delete_draft_project(db, project, app.state.auth)   # the owner's deletion, as on prod
+    db.commit()
+    before = db.scalar(select(func.count(Campaign.id)))
+    stats = migrate5.migrate(db, app.state.settings)
+    assert stats["campaign_created"] == 0
+    assert db.scalar(select(func.count(Campaign.id))) == before
+    assert camp.legacy_stage(db) is None
+
+
+def test_questionnaire_list_names_the_legacy_journal_frequency(app, db, admin):
+    """The legacy free journal is listed with a real frequency label, never a raw translation key."""
+    from app import campaigns as camp
+    legacy = camp.legacy_stage(db)
+    admin.cookies.set("lang", "en")
+    page = admin.get(f"/admin/projects/{legacy.campaign_id}/questionnaires")
+    assert page.status_code == 200
+    assert "r9q.frequency" not in page.text and "Free entries" in page.text

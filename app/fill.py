@@ -78,6 +78,11 @@ class PeriodState:
     weekly_states: list[Any] | None = None
 
 
+def _answering():
+    from . import answering
+    return answering
+
+
 def entry_day(entry: Entry, tz: ZoneInfo) -> date:
     return entry.observed_on or to_local(entry.created_at, tz).date()
 
@@ -177,8 +182,10 @@ def can_fill(db: Session, sd: C.StageDates, email: str, role: str, today: date) 
     if role not in RESPONDENT_ROLES:
         return False
     st = sd.stage
-    return (st.archived_at is None and st.campaign.status == C.RUNNING and sd.state(today) == C.CURRENT
-            and db.get(StageRespondent, (st.id, norm(email))) is not None)
+    return (getattr(st, "setup_state", "ready") == "ready" and st.archived_at is None and
+            st.campaign.status == C.RUNNING and sd.state(today) == C.CURRENT
+            and db.get(StageRespondent, (st.id, norm(email))) is not None
+            and _answering().answers(db, st, norm(email)))          # v9.16.1: the stage asks this role something
 
 
 # --------------------------------------------------------------------------- home (teacher / student)
@@ -195,11 +202,14 @@ def home(db: Session, email: str, user_id: int | None, role: str, today: date, t
     """
     sids = [r.stage_id for r in db.scalars(select(StageRespondent).where(StageRespondent.email == norm(email))).all()]
     stages = list(db.scalars(select(Stage).where(Stage.id.in_(sids))).all()) if sids else []
+    places = _answering().answering_pairs(db, stages)                 # v9.16.1: places that ask him something
+    stages = [stage for stage in stages if (stage.id, norm(email)) in places]
     active, past, finished = [], [], {}
     cals = CalendarCache(db)
     for st in stages:
         c = st.campaign
-        if st.archived_at is not None or c.status in (C.DRAFT, C.CANCELLED):
+        if (getattr(st, "setup_state", "ready") != "ready" or st.archived_at is not None or
+                c.status in (C.DRAFT, C.CANCELLED)):
             continue
         sd = C.stage_dates(st)
         ps = period_state(db, sd, user_id, today, tz, cals.get(c))
@@ -616,6 +626,8 @@ def can_edit(db: Session, entry: Entry, user_id: int, email: str, role: str, tod
     st = sd.stage
     if not st.campaign.is_legacy and db.get(StageRespondent, (st.id, norm(email))) is None:
         return False
+    if not st.campaign.is_legacy and not _answering().answers(db, st, norm(email)):
+        return False                                    # v9.15.1: the questionnaire no longer asks this role
     if st.periodicity == "custom":
         limit = edit_until(entry)
         return st.campaign.status in (C.RUNNING, C.FINISHED) and limit is not None and today <= limit
@@ -715,7 +727,7 @@ def stage_fill_totals(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo |
         from .schedules import stage_completion
         done, due = stage_completion(db, sd.stage, today)
         return (done, due, 0) if with_optional else (done, due)
-    emails = [r.email for r in sd.stage.respondents]
+    emails = _answering().answering_emails(db, sd.stage)
     users = respondent_users(db, emails)
     cal = calendar_for(db, sd.stage.campaign)
     done = due = opt = 0
@@ -780,7 +792,7 @@ def fill_grid(db: Session, sd: C.StageDates, today: date, tz: ZoneInfo, viewer_r
     def row_key(r):  # readers: no name-based tie-break that could reveal who is behind a label
         return (r["name"].lower(), r.pop("_key"))
     rmap = roles_map(db)
-    emails = sorted(r.email for r in st.respondents)
+    emails = _answering().answering_emails(db, st)
     users = respondent_users(db, emails)
     from baltcore_auth import Account
     names = {a.email: a.name for a in db.scalars(select(Account).where(Account.email.in_(emails))).all()} if emails else {}

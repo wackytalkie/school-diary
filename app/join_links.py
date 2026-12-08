@@ -16,11 +16,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import access, campaigns, datefmt, lists, mailer, project_mails
+from . import access, campaigns, datefmt, lists, mailer, member_mails, project_mails
 from .db import (AccountPref, Campaign, InvitationLink, PendingJoin, ProjectMember,
                  ProjectTeacherSubject, User, utcnow)
 from .i18n import LANG_CODES, request_lang
-from .migrate7b import owner_email
 from .security import CSRF_FIELD, csrf_valid, get_csrf_token
 
 log = logging.getLogger(__name__)
@@ -97,11 +96,7 @@ def _notify_admins(app, db: Session, link: InvitationLink, pending: PendingJoin,
     project = db.get(Campaign, link.project_id)
     if project is None:
         return
-    recipients = set(db.scalars(select(ProjectMember.email).where(
-        ProjectMember.project_id == project.id, ProjectMember.is_admin.is_(True))).all())
-    owner = owner_email(db)
-    if owner:
-        recipients.add(owner)
+    recipients = member_mails.admin_recipients(db, project.id, exclude=pending.email)
     if not recipients:
         return
     accounts = {a.email: a for a in db.scalars(select(Account).where(Account.email.in_(recipients))).all()}
@@ -127,20 +122,28 @@ def _notify_admins(app, db: Session, link: InvitationLink, pending: PendingJoin,
 
 
 def apply_pending(app, db: Session, account: Account, *, login_only: bool = False,
-                  verified_only: bool = False) -> int:
+                  verified_only: bool = False,
+                  verified_token_ids: set[int] | None = None) -> int:
     """Apply eligible acted-in-time pending joins for this proven address."""
     applied = 0
     handled_projects: set[int] = set()
     for pending in _pending_for_account(db, account.email):
-        if login_only and not pending.apply_on_login:
+        issued_ids = {token_id for token_id in (pending.verify_token_ids or [])
+                      if isinstance(token_id, int) and not isinstance(token_id, bool)}
+        # ``on_verified`` is invoked in the same SQLAlchemy session in which
+        # baltcore-auth loaded and consumed the raw token.  The hook passes
+        # that loaded token's identity; invalidated siblings are never
+        # mistaken for the consumed token.
+        consumed = issued_ids & (verified_token_ids or set())
+        if consumed:
+            pending.verify_token_id = min(consumed)
+            db.flush()
+        token_proven = pending.verify_token_id in issued_ids
+        if login_only:
+            if account.email_verified_at is None or not (token_proven or pending.apply_on_login):
+                continue
+        elif verified_only and not token_proven:
             continue
-        if verified_only:
-            if pending.verify_token_id is None or not account.password_hash:
-                continue
-            token = db.get(Token, pending.verify_token_id)
-            if (token is None or token.account_id != account.id or token.purpose != PURPOSE_VERIFY
-                    or token.used_at is None or token.password_hash != account.password_hash):
-                continue
         link = db.get(InvitationLink, pending.link_id)
         if link is None or link.revoked_at is not None or pending.submitted_at > link.valid_until:
             continue
@@ -354,6 +357,9 @@ def _store_pending(db: Session, link: InvitationLink, values: dict, lang: str, *
     pending.lang = lang
     pending.submitted_at = utcnow()
     pending.apply_on_login = apply_on_login
+    # New unauthenticated form data must earn its own proof. In particular,
+    # somebody must not be able to overwrite a previously proven-but-blocked
+    # pending join after the account became active and reuse the older proof.
     pending.verify_token_id = None
     db.flush()
     return pending
@@ -413,7 +419,10 @@ async def join_submit(token: str, request: Request, db: Session = Depends(get_db
         bound = next((token for token in candidates
                       if token.password_hash and passwords.verify_password(token.password_hash, password)), None)
         if bound is not None:
-            pending.verify_token_id = bound.id
+            token_ids = list(pending.verify_token_ids or [])
+            if bound.id not in token_ids:
+                token_ids.append(bound.id)
+            pending.verify_token_ids = token_ids
             db.commit()
     response = _page(request, db, link, values=values, sent=True)
     if mails:
