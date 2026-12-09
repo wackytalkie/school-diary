@@ -15,6 +15,7 @@ scripts/*
 !scripts/backup.sh
 !scripts/offsite.sh
 !scripts/install-cron.sh
+!scripts/audit_archive.py
 Dockerfile
 README.md
 SPEC.md

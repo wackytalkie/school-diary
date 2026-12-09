@@ -63,6 +63,8 @@ def active_tab(path: str, tab_id: str, project_id: int | None = None) -> bool:
         return path.startswith("/admin/users") or path.startswith("/admin/teachers")
     if tab_id == "settings":
         return path.startswith("/admin/settings") or path.startswith("/admin/owner/")
+    if tab_id == "activity":
+        return path == "/admin/activity" or path.startswith("/admin/activity/")
     return False
 
 
@@ -205,7 +207,10 @@ def nav_context(db, account=None, email: str | None = None, role: str = "teacher
             tabs = (("projects", "r9c.nav.projects", "/admin/projects"),
                     ("students", "nav.students", "/admin/students"),
                     ("users", "nav.users", "/admin/users"),
-                    ("settings", "nav.global_settings", "/admin/settings"))
+                    ("settings", "nav.global_settings", "/admin/settings"),
+                    # Round 16: the owner's Activity log is the last global tab. A project admin gets the same
+                    # tab in _nav7.html (after Students, the rule that already gives them Students).
+                    ("activity", "r9r17j.nav.activity", "/admin/activity"))
         if show_fill and (is_admin or owner):
             tabs = (("today", "r9c.nav.today", "/fill"),) + tabs
     projects = []

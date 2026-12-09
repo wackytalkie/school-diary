@@ -1,0 +1,49 @@
+{% extends "admin9/_layout.html" %}
+{#- Round 16: Activity log, per the approved mockup docs/round16/mock/journal*.html. Strings: r9r17j overlay;
+    the router (app/routes_audit16.py) prepares every text, so this template only lays them out. -#}
+{% set p = 'r9r17j.' %}
+{% block head_extra %}{{ super() }}<link rel="stylesheet" href="/static/r16-journal.css">{% endblock %}
+{% block title %}{{ t(p ~ 'title') }}{% endblock %}
+{% block content %}
+{%- set f = v.filters -%}
+<nav class="a9-crumbs" aria-label="{{ t(p ~ 'crumbs') }}"><strong aria-current="page">{{ t(p ~ 'title') }}</strong></nav>
+<header class="page-head9"><div><h1>{{ t(p ~ 'title') }}</h1><p>{{ t(p ~ ('subtitle.owner' if v.owner else 'subtitle.admin')) }}</p></div>{% if v.export_url %}<a class="btn primary" href="{{ v.export_url }}">{{ t(p ~ 'export') }}</a>{% else %}<span class="btn primary" aria-disabled="true">{{ t(p ~ 'export') }}</span>{% endif %}</header>
+
+<form class="card a9-summary-filters" method="get" action="/admin/activity" data-enhance="admin9-custom-range">
+<div class="a9-form-grid four">
+<div class="fld"><label for="log-period">{{ t(p ~ 'f.period') }}</label><select id="log-period" name="range">{% for key in ('today', 'last7', 'last30', 'last365', 'custom') %}<option value="{{ key }}"{% if f.period == key %} selected{% endif %}>{{ t(p ~ 'period.' ~ key) }}</option>{% endfor %}</select></div>
+<div class="fld"><label for="log-person">{{ t(p ~ 'f.person') }}</label><select id="log-person" name="person"><option value=""{% if not f.person %} selected{% endif %}>{{ t(p ~ 'person.all') }}</option>{% if v.owner %}<option value="system"{% if f.person == 'system' %} selected{% endif %}>{{ t(p ~ 'person.system') }}</option>{% endif %}{% for person in v.options.people %}<option value="{{ person.email }}"{% if f.person == person.email %} selected{% endif %}>{{ person.name }}</option>{% endfor %}</select></div>
+<div class="fld"><label for="log-project">{{ t(p ~ 'f.project') }}</label><select id="log-project" name="project"><option value=""{% if not f.project %} selected{% endif %}>{{ t(p ~ ('project.all' if v.owner else 'project.all_mine')) }}</option>{% for project in v.options.projects %}<option value="{{ project.id }}"{% if f.project == project.id %} selected{% endif %}>{{ project.name }}</option>{% endfor %}{% if v.owner %}<option value="none"{% if f.project == 'none' %} selected{% endif %}>{{ t(p ~ 'project.none') }}</option>{% endif %}</select></div>
+<div class="fld"><label for="log-group">{{ t(p ~ 'f.group') }}</label><select id="log-group" name="group"><option value=""{% if not f.group %} selected{% endif %}>{{ t(p ~ 'group.all') }}</option>{% for key in v.options.groups %}<option value="{{ key }}"{% if f.group == key %} selected{% endif %}>{{ t(p ~ 'group.' ~ key) }}</option>{% endfor %}</select></div>
+</div>
+<div class="a9-custom-dates"{% if f.period != 'custom' %} hidden{% endif %}><div class="fld"><label for="log-from">{{ t('r9a.submissions.from') }}</label><input id="log-from" type="date" name="date_from" value="{{ f.date_from }}"></div><div class="fld"><label for="log-to">{{ t('r9a.submissions.to') }}</label><input id="log-to" type="date" name="date_to" value="{{ f.date_to }}"></div></div>
+<div class="r16-filter-row"><label class="a9-check"><input type="checkbox" name="failures" value="1"{% if f.failures %} checked{% endif %}> {{ t(p ~ 'failures') }}</label><div class="a9-filter-actions"><a class="btn ghost" href="{{ v.clear_url }}">{{ t(p ~ 'clear') }}</a><button class="btn primary" type="submit">{{ t(p ~ 'apply') }}</button></div></div>
+<div class="a9-filter-result r16-filter-result"><strong>{{ v.count }}</strong><span>{{ v.summary }}</span></div>
+</form>
+
+<section class="card r16-log" aria-label="{{ t(p ~ 'events_aria') }}">
+{%- if v.total %}
+<div class="r16-cols" aria-hidden="true"><span>{{ t(p ~ 'col.time') }}</span><span>{{ t(p ~ 'col.who') }}</span><span>{{ t(p ~ 'col.event') }}</span><span>{{ t(p ~ 'col.object') }}</span><span>{{ t(p ~ 'col.project') }}</span><span>{{ t(p ~ 'col.result') }}</span></div>
+{% for group in v.days %}
+<h2 class="r16-day">{{ group.heading }}</h2>
+{% for ev in group.events %}
+<article class="r16-ev" id="event-{{ ev.id }}"><details class="a9-sub"{% if ev.open %} open{% endif %}><summary class="r16-ev-row"><div class="r16-time"><time datetime="{{ ev.utc_iso }}">{{ ev.time }}</time></div><div class="r16-who">{% if ev.who.system %}<span class="a9-avatar r16-sys"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="4" rx="1"/><rect x="2.5" y="9.5" width="11" height="4" rx="1"/><path d="M5 4.5h.01M5 11.5h.01"/></svg></span><div><strong>{{ ev.who.name }}</strong><small>{{ ev.who.sub }}</small></div>{% else %}<span class="a9-avatar">{{ ev.who.initials }}</span><div><strong>{{ ev.who.name }}</strong>{% if ev.who.email %}<small><span class="r16-email" title="{{ ev.who.email }}">{{ ev.who.email }}</span></small>{% endif %}</div>{% endif %}</div><div class="r16-what"><strong>{{ ev.title }}</strong>{% if ev.sub %}<small>{{ ev.sub }}</small>{% endif %}</div><div class="r16-objcell">{{ ev.object }}{% if ev.project %}<span class="r16-proj">{{ ev.project }}</span>{% else %}<span class="r16-proj r16-none">—</span>{% endif %}</div><div class="r16-res"><span class="badge {{ ev.badge }}">{{ ev.result }}</span><span class="r16-chev" aria-hidden="true"></span></div></summary>
+<div class="r16-detail"><dl class="r16-facts">{% for label, value in ev.facts %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></div></details></article>
+{% endfor %}
+{% endfor %}
+{%- else %}
+<div class="a9-empty-results"><span class="a9-zero-icon" aria-hidden="true">∅</span><h2>{{ t(p ~ 'empty.title') }}</h2><p>{{ t(p ~ 'empty.hint') }}</p><a class="btn secondary" href="{{ v.clear_url }}">{{ t(p ~ 'clear') }}</a></div>
+{%- endif %}
+</section>
+
+{% if v.total and v.pages > 1 %}<nav class="a9-load-more r16-pager" aria-label="{{ t(p ~ 'pager.aria') }}">{% if v.newer_url %}<a class="btn secondary" href="{{ v.newer_url }}">{{ t(p ~ 'pager.newer') }}</a>{% else %}<span class="btn secondary" aria-disabled="true">{{ t(p ~ 'pager.newer') }}</span>{% endif %}<span>{{ v.page_info }}</span>{% if v.older_url %}<a class="btn secondary" href="{{ v.older_url }}">{{ t(p ~ 'pager.older') }}</a>{% else %}<span class="btn secondary" aria-disabled="true">{{ t(p ~ 'pager.older') }}</span>{% endif %}</nav>
+{% elif v.total %}<div class="a9-load-more r16-pager"><span>{{ v.all_shown }}</span></div>{% endif %}
+
+{% if v.archives is not none %}
+<section class="card a10-lifecycle r16-archive" id="archive"><header><h2>{{ t(p ~ 'archive.title') }}</h2><p>{{ t(p ~ 'archive.text') }}</p></header>
+{% for row in v.archives %}<div class="a10-life-row"><div><strong>{{ row.month }}</strong><span>{{ row.file }} · {{ row.size }}</span></div><div>{% if row.sent %}<span class="badge ok">{{ t(p ~ 'archive.sent') }}</span>{% else %}<span class="badge warn">{{ t(p ~ 'archive.waiting') }}</span>{% endif %}<a class="btn secondary" href="/admin/activity/archive?month={{ row.key }}">{{ t(p ~ 'archive.download') }}</a></div></div>
+{% else %}<p class="r16-archive-none">{{ t(p ~ 'archive.none') }}</p>
+{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

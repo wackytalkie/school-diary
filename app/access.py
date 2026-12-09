@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import audit
 from .db import (Campaign, GlobalDomainRule, ProjectDomainRule, ProjectMember,
                  ProjectTeacherSubject, Stage, StageRespondent, Student, utcnow)
 from .migrate7b import owner_email
@@ -342,6 +343,8 @@ def add_member(db: Session, project_id: int, email: str, role: str, by_email: st
     if role == "student" and _student_count(db, project_id, email):
         raise ValueError("student_exists")
     row = db.get(ProjectMember, (project_id, email))
+    old = None if row is None else {"role": row.role, "is_admin": row.is_admin,
+                                    "read_access": row.read_access}
     if row is None:
         row = ProjectMember(project_id=project_id, email=email, role=role,
                             is_admin=bool(is_admin), read_access=bool(read_access),
@@ -351,6 +354,16 @@ def add_member(db: Session, project_id: int, email: str, role: str, by_email: st
         row.role, row.is_admin = role, bool(is_admin)
         row.read_access = bool(read_access)
     db.flush()
+    if old is None:
+        audit.record(db, "access.member_added", actor_email=by_email, object_type="member",
+                     object_id=email, object_label=email, project_id=project_id,
+                     changes={"role": [None, role]})
+    else:
+        new = {"role": row.role, "is_admin": row.is_admin, "read_access": row.read_access}
+        changed = {key: [old[key], new[key]] for key in old if old[key] != new[key]}
+        if changed:
+            audit.record(db, "access.permissions_changed", actor_email=by_email, object_type="member",
+                         object_id=email, object_label=email, project_id=project_id, changes=changed)
     return row
 
 
@@ -391,6 +404,7 @@ def change_member_role(db: Session, member: ProjectMember, role: str, by_email: 
         raise ValueError("domain_not_allowed")
     if role == "student" and _student_count(db, member.project_id, member.email):
         raise ValueError("student_exists")
+    old_role = member.role
     if member.role != role:
         member.role = role
         for row in db.scalars(select(ProjectTeacherSubject).where(
@@ -403,6 +417,10 @@ def change_member_role(db: Session, member: ProjectMember, role: str, by_email: 
                 StageRespondent.stage_id.in_(sids), StageRespondent.email == member.email)).all():
             db.delete(row)
     db.flush()
+    if old_role != role:
+        audit.record(db, "access.role_changed", actor_email=by_email, object_type="member",
+                     object_id=member.email, object_label=member.email, project_id=member.project_id,
+                     changes={"role": [old_role, role]})
     return member
 
 
@@ -416,9 +434,16 @@ def set_member_access(db: Session, member: ProjectMember, by_email: str, *, is_a
     require_manage(db, member.project_id, by_email)
     if member.is_admin and not is_admin and admin_count(db, member.project_id) <= 1:
         raise ValueError("last_admin")
+    old = {"is_admin": member.is_admin, "read_access": member.read_access}
     member.is_admin = bool(is_admin)
     member.read_access = bool(read_access)
     db.flush()
+    new = {"is_admin": member.is_admin, "read_access": member.read_access}
+    changed = {key: [old[key], new[key]] for key in old if old[key] != new[key]}
+    if changed:
+        audit.record(db, "access.permissions_changed", actor_email=by_email, object_type="member",
+                     object_id=member.email, object_label=member.email, project_id=member.project_id,
+                     changes=changed)
     return member
 
 
@@ -426,6 +451,7 @@ def remove_member(db: Session, member: ProjectMember, by_email: str) -> None:
     require_manage(db, member.project_id, by_email)
     if member.is_admin and admin_count(db, member.project_id) <= 1:
         raise ValueError("last_admin")
+    project_id, email, role = member.project_id, member.email, member.role
     for row in db.scalars(select(ProjectTeacherSubject).where(
             ProjectTeacherSubject.project_id == member.project_id,
             ProjectTeacherSubject.email == member.email)).all():
@@ -436,6 +462,9 @@ def remove_member(db: Session, member: ProjectMember, by_email: str) -> None:
         db.delete(row)
     db.delete(member)
     db.flush()
+    audit.record(db, "access.member_removed", actor_email=by_email, object_type="member",
+                 object_id=email, object_label=email, project_id=project_id,
+                 changes={"role": [role, None]})
 
 
 def set_teacher_subjects(db: Session, project_id: int, email: str, subject_ids, by_email: str):
@@ -450,6 +479,9 @@ def set_teacher_subjects(db: Session, project_id: int, email: str, subject_ids, 
     by_id = {x.id: x for x in subjects}
     if set(by_id) != set(ids):
         raise ValueError("invalid_subject")
+    old_ids = [row.subject_id for row in db.scalars(select(ProjectTeacherSubject).where(
+        ProjectTeacherSubject.project_id == project_id,
+        ProjectTeacherSubject.email == norm(email)).order_by(ProjectTeacherSubject.position)).all()]
     for row in db.scalars(select(ProjectTeacherSubject).where(
             ProjectTeacherSubject.project_id == project_id,
             ProjectTeacherSubject.email == norm(email))).all():
@@ -458,6 +490,10 @@ def set_teacher_subjects(db: Session, project_id: int, email: str, subject_ids, 
         db.add(ProjectTeacherSubject(project_id=project_id, email=norm(email),
                                      subject_id=sid, position=pos))
     db.flush()
+    if old_ids != ids:
+        audit.record(db, "access.teacher_subjects_changed", actor_email=by_email, object_type="member",
+                     object_id=norm(email), object_label=norm(email), project_id=project_id,
+                     changes={"subject_ids": [old_ids, ids]})
     return [by_id[x] for x in ids]
 
 

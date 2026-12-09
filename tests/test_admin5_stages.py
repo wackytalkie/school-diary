@@ -31,6 +31,7 @@ def test_stage_editor_current_stage(admin, world):
     assert r.status_code == 200
     ctx = r.context
     assert ctx["stage_title"] == "2. Suivi hebdomadaire" and ctx["state"] == "current"
+    # r16 (owner decision 09.12, review 9): after answers only daily <-> once may change; this weekly one stays locked
     assert ctx["editable"] == {"start_date": False, "end_date": True, "periodicity": False,
                                "school_days_only": False, "delete": False, "move": False}
     assert len(ctx["questions"]) == 4

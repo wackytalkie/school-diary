@@ -8,7 +8,9 @@
     {% for item in nav7.management_tabs %}
       <a href="{{ item.url }}" class="tab"{% if r9_active_tab(path, item.id, nav7.project_id) %} aria-current="page"{% endif %}>{{ t(item.label_key) }}{% if item.id == 'today' and nav7.fill_count %} ({{ nav7.fill_count }}){% endif %}</a>
       {#- A7: the global admin tab row always offers Students right after Projects (also on /fill with a project chosen). -#}
-      {% if item.id == 'projects' and nav7.manages_any and not nav7.owner %}<a href="/admin/students" class="tab"{% if path.startswith('/admin/students') %} aria-current="page"{% endif %}>{{ t('nav.students') }}</a>{% endif %}
+      {% if item.id == 'projects' and nav7.manages_any and not nav7.owner %}<a href="/admin/students" class="tab"{% if path.startswith('/admin/students') %} aria-current="page"{% endif %}>{{ t('nav.students') }}</a><a href="/admin/activity" class="tab"{% if r9_active_tab(path, 'activity') %} aria-current="page"{% endif %}>{{ t('r9r17j.nav.activity') }}</a>{% endif %}
     {% endfor %}
+    {#- Round 16: a project admin whose global row has no Projects item (e.g. also a teacher) still gets the tab. -#}
+    {% if nav7.manages_any and not nav7.owner and nav7.project_id is none and 'projects' not in (nav7.management_tabs|map(attribute='id')|list) %}<a href="/admin/activity" class="tab"{% if r9_active_tab(path, 'activity') %} aria-current="page"{% endif %}>{{ t('r9r17j.nav.activity') }}</a>{% endif %}
   </div>
 </nav>

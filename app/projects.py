@@ -7,7 +7,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import access
+from . import access, audit
 from .db import (Campaign, ProjectMember, Question, Stage,
                  StageCategory, StageGroup, Student, utcnow)
 
@@ -42,6 +42,9 @@ def create_project(db: Session, *, names: dict, student_id: int, by_email: str,
         db.add(ProjectMember(project_id=c.id, email=access.norm(by_email), role="reader",
                              is_admin=True, read_access=True, added_by=access.norm(by_email), added_at=utcnow()))
     db.flush()
+    audit.record(db, "project.created", actor_email=by_email, object_type="project",
+                 object_id=c.id, object_label=next((v for v in names.values() if v), None), project_id=c.id,
+                 meta={"student_id": student_id})
     return c
 
 
@@ -123,6 +126,9 @@ def copy_project(db: Session, source: Campaign, *, names: dict, student_id: int,
             for new_q in copies:
                 new_q.link_key = fresh
             db.flush()
+    audit.record(db, "project.copied", actor_email=by_email, object_type="project",
+                 object_id=target.id, object_label=next((v for v in names.values() if v), None),
+                 project_id=target.id, meta={"source_project_id": source.id})
     return target
 
 

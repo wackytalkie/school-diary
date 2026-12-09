@@ -166,6 +166,35 @@ class NotifyLog(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("campaigns.id"), nullable=True, index=True)
 
 
+class AuditEvent(Base):
+    """Append-only activity record (naive UTC, as elsewhere in the app)."""
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        CheckConstraint("actor_kind IN ('user','system')", name="ck_audit_actor_kind"),
+        CheckConstraint("result IN ('ok','denied','error')", name="ck_audit_result"),
+        Index("ix_audit_occurred_id", "occurred_at", "id"),
+        Index("ix_audit_project_occurred", "project_id", "occurred_at"),
+        Index("ix_audit_action_occurred", "action", "occurred_at"),
+        Index("ix_audit_actor_occurred", "actor_email", "occurred_at"),
+        Index("ix_audit_result_occurred", "result", "occurred_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    actor_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    actor_kind: Mapped[str] = mapped_column(String(8), nullable=False, default="user")
+    action: Mapped[str] = mapped_column(String(96), nullable=False)
+    object_type: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    object_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    object_label: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Deliberately not a foreign key: an audit snapshot must survive deletion of a draft project.
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    result: Mapped[str] = mapped_column(String(8), nullable=False, default="ok")
+    ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    changes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
 # --------------------------------------------------------------------------- round 5 (R5.2)
 
 class Campaign(Base):

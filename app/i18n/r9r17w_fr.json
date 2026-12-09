@@ -1,0 +1,4 @@
+{
+  "r9r17w.frequency.change_after_answers": "Ce questionnaire a déjà des réponses. Elles restent telles quelles. Sa fréquence ne peut plus passer que de « Une fois » à « Chaque jour », ou inversement, et les réponses continuent de compter : un questionnaire unique retient la dernière réponse quotidienne donnée entre ses dates, et un questionnaire quotidien compte la réponse unique pour son jour.",
+  "r9r17w.frequency.locked_ended": "La fréquence ne peut plus être modifiée : le questionnaire ou son projet est terminé."
+}

@@ -37,11 +37,11 @@ from starlette.middleware.sessions import SessionMiddleware
 from baltcore_auth import Account, Auth, AuthConfig
 from baltcore_auth import csrf as auth_csrf
 
-from . import flash
+from . import audit, flash
 from . import admins, auth, join_links, mailer, ownership, qstore
 from . import campaigns as camp5
 from . import fill as fill5
-from . import (invites5, migrate5, migrate9, migrate10, migrate13, periods as periods5, routes_admin5, routes_admin7,
+from . import (invites5, migrate5, migrate9, migrate10, migrate13, migrate16, periods as periods5, routes_admin5, routes_admin7,
                routes_admin9, routes_q9, routes_trends9, routes_user5, routes_user9, scheduler)
 from .auth import CurrentUser
 from .webctx import RouteContext
@@ -265,6 +265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                   dependencies=[Depends(archived_write_guard)])
     app.state.settings = settings
     app.state.sessionmaker = make_sessionmaker(settings.database_path)
+    migration16 = migrate16.migrate(app.state.sessionmaker.kw["bind"])
     app.state.mail_sender = mailer.smtp_send  # tests replace this to capture messages
     # Package catalogs underneath the diary's own (diary keys win).
     # Empty branding settings mean "use the language catalog".  Build the
@@ -438,14 +439,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mail_override=join_links.mail_override(app, legacy_mail_override),
     )
     app.state.auth = auth_service = Auth(auth_config, app.state.sessionmaker)
+    audit.instrument_auth(auth_service)
     Auth.create_tables(app.state.sessionmaker.kw["bind"])
     with app.state.sessionmaker() as _db:
         qstore.seed(_db, settings.resolved_questions_path(), settings.student_label)
-        auth.migrate_users(_db)
-        migrate5.migrate(_db, settings)
-        migrate9.migrate(_db)
-        migrate10.migrate(_db)
-        migrate13.migrate(_db)
+        startup_migrations = {"schema_r16": migration16}
+        startup_migrations["auth_users"] = auth.migrate_users(_db)
+        startup_migrations["r5"] = migrate5.migrate(_db, settings)
+        startup_migrations["r9"] = migrate9.migrate(_db)
+        startup_migrations["r10"] = migrate10.migrate(_db)
+        startup_migrations["r13"] = migrate13.migrate(_db)
         _db.commit()
         _owner_account, owner_link = ownership.ensure_owner_account(
             _db, auth_service, settings)
@@ -455,6 +458,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth_service.purge(_db)
         join_links.purge_pending(_db, utcnow() - auth_config.unverified_purge_after)
         _db.commit()
+        # r16 w6 (review 12): the startup event never stops the app; an oversized migration report is shortened
+        # by audit.record, any other failure is logged and a minimal event tried once more.
+        try:
+            audit.record(_db, "system.startup", actor_kind="system", object_type="application",
+                         object_label=app_version() or "local", meta={"version": app_version(),
+                                                                      "migrations_applied": startup_migrations})
+            _db.commit()
+        except Exception:  # noqa: BLE001
+            log.exception("audit: startup event not recorded")
+            _db.rollback()
+            try:
+                audit.record(_db, "system.startup", actor_kind="system", object_type="application",
+                             object_label=app_version() or "local", meta={"version": app_version()})
+                _db.commit()
+            except Exception:  # noqa: BLE001
+                log.exception("audit: shortened startup event not recorded either")
+                _db.rollback()
     app.state.clock = None  # tests may set a callable returning a naive-UTC "now"
 
     def now() -> datetime:
@@ -463,6 +483,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def today() -> date:
         return periods5.local_today(now(), tz)
 
+    audit.install_http_audit(app)
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
@@ -484,6 +505,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes_trends9.router)
     app.include_router(routes_user9.router)
     app.include_router(join_links.router)
+    from . import routes_audit16          # Round 16: Activity log (/admin/activity)
+    app.include_router(routes_audit16.router)
     # Package routes; "/" (login page for anonymous visitors) stays a diary route.
     app.include_router(auth_service.make_router(login_page=False))
 
@@ -748,6 +771,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            db: Session = Depends(get_db)):
         entry = editable_entry(db, entry_id, user)
         await read_form(request)
+        audit.record(db, "answer.deleted", actor_email=user.email, object_type="answer", object_id=entry.id,
+                     object_label=camp5.tr(entry.stage.name, "en") if entry.stage else None,
+                     project_id=entry.stage.campaign_id if entry.stage else None,
+                     meta={"questionnaire_id": entry.stage_id, "period_key": entry.period_key})
         db.delete(entry)
         db.commit()
         return _redirect("/entries")

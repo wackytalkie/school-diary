@@ -1,0 +1,4 @@
+{
+  "r9r17w.frequency.change_after_answers": "Šis klausimynas jau turi atsakymų. Jie lieka nepakeisti. Dažnį dabar galima keisti tik tarp „Vieną kartą“ ir „Kasdien“, o atsakymai ir toliau skaičiuojami: vienkartinis klausimynas priima paskutinį kasdienį atsakymą, pateiktą jo datų ribose, o kasdienis įskaito vienkartinį atsakymą tą dieną, kurią jis pateiktas.",
+  "r9r17w.frequency.locked_ended": "Dažnio keisti nebegalima: klausimynas arba jo projektas baigėsi."
+}

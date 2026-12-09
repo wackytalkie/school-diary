@@ -1,0 +1,4 @@
+{
+  "r9r17a.privacy.audit_h": "Activity log",
+  "r9r17a.privacy.audit": "The activity log records who made important changes, sign-ins and data exports. The IP address is recorded only for sign-in attempts. Events remain available in the application for 12 months and are then kept in a permanent protected archive. The owner can see the full log; project administrators can see only events from projects they administer."
+}

@@ -1,0 +1,4 @@
+{
+  "r9r17a.privacy.audit_h": "Journal d’activité",
+  "r9r17a.privacy.audit": "Le journal d’activité enregistre les auteurs des modifications importantes, les connexions et les exports de données. L’adresse IP est enregistrée uniquement lors des tentatives de connexion. Les événements restent disponibles dans l’application pendant 12 mois, puis sont conservés dans une archive permanente protégée. Le propriétaire peut consulter l’ensemble du journal ; les administrateurs de projet voient uniquement les événements des projets qu’ils administrent."
+}

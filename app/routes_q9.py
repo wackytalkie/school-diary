@@ -18,7 +18,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import access, admins as Admins, auth, campaigns as C, core9, hierarchy as H, nav as N, offdays, qstore
+from . import access, admins as Admins, audit, auth, campaigns as C, core9, hierarchy as H, nav as N, offdays, qstore
 from . import flash, lifecycle13
 from . import lists as L
 from . import roles as R
@@ -536,6 +536,9 @@ def questionnaire_delete(request: Request, sid: int, _user=Depends(_admin), form
     if error:
         db.rollback()
         raise HTTPException(403, "forbidden")
+    audit.record(db, "questionnaire.deleted", actor_email=request.state.user.email,
+                 object_type="questionnaire", object_id=sid, object_label=_text(stage.name, "en"),
+                 project_id=project_id)
     db.commit()
     return _redirect(f"/admin/projects/{project_id}/questionnaires")
 
@@ -557,6 +560,9 @@ def questionnaire_archive(request: Request, sid: int, _user=Depends(_admin), for
         raise HTTPException(403, "forbidden")
     stage.archived_at = request.app.state.ctx.now()
     stage.archived_by = access.norm(request.state.user.email)
+    audit.record(db, "questionnaire.archived", actor_email=request.state.user.email,
+                 object_type="questionnaire", object_id=stage.id, object_label=_text(stage.name, "en"),
+                 project_id=stage.campaign_id)
     db.commit()
     return _redirect(f"/admin/projects/{stage.campaign_id}/questionnaires?tab=archived")
 
@@ -569,6 +575,9 @@ def questionnaire_restore(request: Request, sid: int, _user=Depends(_admin), for
         raise HTTPException(403, "forbidden")
     stage.archived_at = None
     stage.archived_by = None
+    audit.record(db, "questionnaire.restored", actor_email=request.state.user.email,
+                 object_type="questionnaire", object_id=stage.id, object_label=_text(stage.name, "en"),
+                 project_id=stage.campaign_id)
     db.commit()
     return _redirect(f"/admin/projects/{stage.campaign_id}/questionnaires")
 
@@ -608,6 +617,9 @@ def duplicate_post(request: Request, sid: int, _user=Depends(_admin), form: dict
     target = db.get(Campaign, target_id)
     copy, dropped = reuse10.duplicate_stage(db, stage, target, name, lang, request.app.state.settings)
     dropped_names = [_person_name(db, email) for email in dropped]
+    audit.record(db, "questionnaire.copied", actor_email=request.state.user.email,
+                 object_type="questionnaire", object_id=copy.id, object_label=name,
+                 project_id=target.id, meta={"source_questionnaire_id": stage.id})
     db.commit()
     request.session["q10_notice"] = {"kind": "duplicated", "name": name, "stage": copy.id,
                                      "project": _text(target.name, lang), "dropped": dropped_names,
@@ -637,6 +649,9 @@ def questionnaire_start(request: Request, cid: int, _user=Depends(_admin),
         return questionnaire_path(request, cid, _user, db)
     stage = _new_stage(db, project, mode, request_lang(request),
                        request.app.state.ctx.today())
+    audit.record(db, "questionnaire.created", actor_email=request.state.user.email,
+                 object_type="questionnaire", object_id=stage.id, object_label=_text(stage.name, "en"),
+                 project_id=project.id, meta={"mode": mode})
     db.commit()
     return _redirect(f"/admin/stages/{stage.id}/setup/1" if mode == "guided"
                      else f"/admin/stages/{stage.id}")
@@ -684,7 +699,9 @@ def _wizard_context(request: Request, db: Session, stage: Stage, step: int, lang
     project = stage.campaign
     expected_count = _expected_count(db, stage)
     questions = _question_rows(db, stage, lang)
+    frequency_choices, frequency_reason = _frequency_choices(db, stage, request.app.state.ctx.today())
     return {
+        "frequency_choices": frequency_choices, "frequency_reason": frequency_reason,
         "stage": stage, "project": project,
         "project_name": _text(project.name, lang),
         "stage_name": _text(stage.name, lang), "step": step,
@@ -752,8 +769,35 @@ def _structure_step_extras(request: Request, db: Session, stage: Stage, lang: st
             "made_group": _positive_int(request.query_params.get("made_group"))}
 
 
+DAILY_ONCE = ("daily", "once")
+
+
+class FrequencyRefused(ValueError):
+    """A frequency change the questionnaire no longer allows (wizard: r9q.error.frequency_locked)."""
+    code = "frequency_locked"
+
+
+def _frequency_choices(db: Session, stage: Stage, today: date,
+                       *, has_entries: bool | None = None) -> tuple[tuple[str, ...], str | None]:
+    """r16 w6 (owner decision 09.12, review 9): the frequencies the questionnaire may take now, and why it is limited.
+
+    Before the first answer every change stays allowed. After it only daily <-> once (fill.matched_key keeps the
+    stored answers counting across that pair only); a weekly or custom questionnaire keeps its frequency. An ended
+    questionnaire, or one in a finished / cancelled / archived project, changes nothing."""
+    try:
+        dates = C.stage_dates(stage)
+    except StopIteration:
+        return PERIODICITIES, None
+    if C.frequency_locked(db, dates, today, has_entries=False):
+        return (), "ended"
+    answered = C.stage_has_entries(db, stage) if has_entries is None else has_entries
+    if not answered:
+        return PERIODICITIES, None
+    return (DAILY_ONCE if stage.periodicity in DAILY_ONCE else ()), "answers"
+
+
 def _save_who(db: Session, stage: Stage, form: dict, lang: str, settings,
-              *, periodicity_editable: bool = True) -> None:
+              *, allowed_periodicities: tuple[str, ...] = PERIODICITIES) -> None:
     name = _first(form, "name")
     if name:
         current = dict(stage.name or {})
@@ -762,7 +806,9 @@ def _save_who(db: Session, stage: Stage, form: dict, lang: str, settings,
             current["fr"] = name
         stage.name = current
     periodicity = _first(form, "periodicity")
-    if periodicity_editable and periodicity in PERIODICITIES:
+    if periodicity in PERIODICITIES and periodicity != stage.periodicity:
+        if periodicity not in allowed_periodicities:
+            raise FrequencyRefused(periodicity)
         stage.periodicity = periodicity
     valid = {row["email"] for row in _respondents(db, stage.campaign_id, settings)}
     picked = sorted({str(value).strip().lower() for value in form.get("respondents", [])
@@ -946,7 +992,8 @@ def wizard_post(request: Request, sid: int, step: int, _user=Depends(_admin),
     action = _first(form, "action", "continue")
     try:
         if step == 1:
-            _save_who(db, stage, form, lang, request.app.state.settings)
+            allowed, _reason = _frequency_choices(db, stage, request.app.state.ctx.today())
+            _save_who(db, stage, form, lang, request.app.state.settings, allowed_periodicities=allowed)
         elif step == 3 and action == "structure":
             made = _save_structure(db, stage, form, lang)
             db.commit()
@@ -1004,6 +1051,11 @@ def _stage_editor_state(request: Request, db: Session, stage: Stage,
                             "periodicity": True, "school_days_only": True,
                             "delete": True, "move": False}
     editable = C.stage_editable_fields(db, dates, request.app.state.ctx.today(), has_entries=has_entries)
+    # r16 (owner decision 09.12, review 9): after the first answer only daily <-> once may change (fill.matched_key keeps
+    # the answers counting across that pair); "periodicity" = some change is still possible, the choices themselves
+    # come from _frequency_choices. The start date and school-days locks stay answer-based.
+    choices, _reason = _frequency_choices(db, stage, request.app.state.ctx.today(), has_entries=has_entries)
+    editable["periodicity"] = bool(choices)
     state = (dates.state(request.app.state.ctx.today())
              if stage.campaign.status != C.DRAFT else C.UPCOMING)
     return state, editable
@@ -1024,6 +1076,8 @@ def _manual_context(request: Request, db: Session, stage: Stage,
     people = _respondents(db, stage.campaign_id, request.app.state.settings)
     has_answers = C.stage_has_entries(db, stage)
     state, editable = _stage_editor_state(request, db, stage, has_entries=has_answers)
+    frequency_choices, frequency_reason = _frequency_choices(db, stage, request.app.state.ctx.today(),
+                                                             has_entries=has_answers)
     try:
         schedule_start = C.stage_dates(stage).start
     except StopIteration:
@@ -1051,6 +1105,7 @@ def _manual_context(request: Request, db: Session, stage: Stage,
         "schedule_rows": S.schedule_rows(db, stage, request.app.state.settings),
         "today": request.app.state.ctx.today(), "has_answers": has_answers,
         "state": state, "editable": editable, "q_status": _status_view(request, stage),
+        "frequency_choices": frequency_choices, "frequency_reason": frequency_reason,
         "q_launched": lifecycle13.is_launched(stage),
         "q_launch": _launch_view(request, db, stage) if section == "review" else None,
         "schedule_start": schedule_start,
@@ -1247,14 +1302,18 @@ def manual_save(request: Request, sid: int, _user=Depends(_admin),
     lang = request_lang(request)
     section = _first(form, "section", "questions")
     if section == "respondents":
-        _state, editable = _stage_editor_state(request, db, stage)
+        allowed, _reason = _frequency_choices(db, stage, request.app.state.ctx.today())
         try:
-            _save_who(db, stage, form, lang, request.app.state.settings,
-                      periodicity_editable=editable["periodicity"])
+            _save_who(db, stage, form, lang, request.app.state.settings, allowed_periodicities=allowed)
         except C.SilentPlaceError:                       # v9.16.1: the page offers no such tick; nothing saved
             db.rollback()
             return _render(request, "q9/editor_section.html",
                            _manual_context(request, db, _stage(db, sid), errors={"respondents": "silent_place"},
+                                           section_override="respondents"), 422)
+        except FrequencyRefused:                         # r16 w6: a forged change the page does not offer
+            db.rollback()
+            return _render(request, "q9/editor_section.html",
+                           _manual_context(request, db, _stage(db, sid), errors={"periodicity": "refused"},
                                            section_override="respondents"), 422)
     elif section == "schedule":
         _state, editable = _stage_editor_state(request, db, stage)
@@ -1349,10 +1408,15 @@ def stage_launch(request: Request, sid: int, _user=Depends(_admin),
     """Review tab of the manual editor: launch the questionnaire, or keep it as a draft (nothing changes)."""
     stage = _stage(db, sid)
     _ensure_stage_editable(stage)
-    if _first(form, "launch_choice", "launch") == "launch" and not _launch(request, db, stage):
+    launching = _first(form, "launch_choice", "launch") == "launch"
+    if launching and not _launch(request, db, stage):
         db.rollback()
         return _render(request, "q9/editor_section.html",
                        _manual_context(request, db, _stage(db, sid), section_override="review"), 422)
+    if launching:
+        audit.record(db, "questionnaire.launched", actor_email=request.state.user.email,
+                     object_type="questionnaire", object_id=stage.id, object_label=_text(stage.name, "en"),
+                     project_id=stage.campaign_id)
     db.commit()
     return _saved(request, _redirect(f"/admin/stages/{stage.id}?section=review"))
 

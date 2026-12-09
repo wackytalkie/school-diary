@@ -1,0 +1,87 @@
+/* Round 16: Activity log (/admin/activity). The approved mockup's journal.css (docs/round16/mock), without its
+   file:// font declarations (style.css already loads Inter), plus one fix: an e-mail address never breaks inside
+   ("example." / "org" on a 390 px phone); it is truncated with the full value in its title. */
+
+/* Filter card: four selects, then "Failures only" and the buttons on one line. */
+.r16-filter-row{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:14px}
+.r16-filter-row .a9-filter-actions{margin-top:0;gap:8px}
+.r16-filter-result span{text-align:right}
+
+/* The list. Desktop columns: time | who | event | object | project | result. */
+.r16-log{overflow:hidden;padding:0}
+.r16-cols,.r16-ev-row{display:grid;grid-template-columns:52px 216px minmax(0,1.2fr) minmax(0,1fr) 150px 96px;align-items:center;gap:14px;padding:12px 20px}
+.r16-cols{padding-top:10px;padding-bottom:10px;border-bottom:1px solid var(--border);background:var(--surface-2);color:var(--text-2);font-size:12px;font-weight:600}
+.r16-day{margin:0;padding:9px 20px;border-top:1px solid var(--border);background:var(--surface-2);color:var(--text-2);font-size:13px;font-weight:600}
+.r16-cols+.r16-day{border-top:0}
+.r16-ev{border-top:1px solid var(--border)}
+.r16-day+.r16-ev{border-top-color:var(--border)}
+.r16-ev-row{font-size:14px}
+.r16-ev-row>div{min-width:0}
+.r16-time{font-variant-numeric:tabular-nums;font-weight:600}
+.r16-who{display:flex;align-items:center;gap:10px}
+.r16-who>div{min-width:0}
+.r16-who .a9-avatar{width:30px;height:30px;font-size:11px;flex:none}
+.r16-who .r16-sys{color:var(--text-2);background:var(--surface-2)}
+.r16-who strong,.r16-what strong{display:block;font-weight:600;overflow-wrap:anywhere}
+.r16-who small,.r16-what small{display:block;margin-top:1px;color:var(--text-2);font-size:12px;overflow-wrap:anywhere}
+.r16-objcell{display:contents}
+.r16-objcell>*{min-width:0}
+.r16-obj{overflow-wrap:anywhere}
+a.r16-obj{font-weight:500}
+.r16-none{color:var(--text-3)}
+.r16-proj{color:var(--text-2);overflow-wrap:anywhere}
+.r16-res{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.r16-chev{display:inline-block;width:8px;height:8px;margin-right:2px;border-right:1.5px solid var(--text-3);border-bottom:1.5px solid var(--text-3);transform:rotate(45deg) translateY(-2px)}
+.a9-sub[open] .r16-chev{transform:rotate(-135deg) translate(-2px,0)}
+
+/* An e-mail address stays whole: one line, cut with an ellipsis when the column is narrower (title = full). */
+.r16-email{display:inline-block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:bottom;overflow-wrap:normal}
+
+/* Expanded event. */
+.r16-detail{padding:4px 20px 18px 86px;border-top:1px solid var(--border);background:var(--surface-2)}
+.r16-facts{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 16px;margin:14px 0 0;font-size:14px}
+.r16-facts dt{color:var(--text-2)}
+.r16-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.r16-changes{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.r16-changes li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.r16-changes .r16-field{min-width:110px;font-weight:600}
+.r16-old{color:var(--text-2);text-decoration:line-through;text-decoration-color:var(--text-3)}
+.r16-arrow{color:var(--text-3)}
+.r16-new{font-weight:600}
+.r16-ref{color:var(--text-3);font-size:12px;font-variant-numeric:tabular-nums}
+.r16-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+
+/* Paging. */
+.r16-pager .btn[aria-disabled=true],.page-head9 .btn[aria-disabled=true]{opacity:.45;pointer-events:none}
+
+/* Archive rows (owner only). */
+.r16-archive .a10-life-row>div:last-child{display:flex;align-items:center;gap:10px;flex:none}
+.r16-archive-none{margin:0;padding:15px 20px 18px;border-top:1px solid var(--border);color:var(--text-2);font-size:14px}
+
+/* Empty result. */
+.r16-log .a9-empty-results{margin:20px;border-radius:10px}
+.r16-log .a9-empty-results .btn{margin-top:14px}
+
+@media(max-width:760px){
+  .r16-cols{display:none}
+  .r16-day{padding:8px 16px}
+  .r16-ev-row{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:"time who res" ". what what" ". obj obj";gap:6px 10px;padding:12px 16px}
+  .r16-time{grid-area:time;align-self:start;padding-top:6px}
+  .r16-who{grid-area:who}
+  .r16-what{grid-area:what}
+  .r16-objcell{grid-area:obj;display:flex;flex-wrap:wrap;gap:2px 6px;font-size:13px}
+  .r16-objcell .r16-none{display:none}
+  .r16-objcell .r16-proj::before{content:"· ";color:var(--text-3)}
+  .r16-objcell .r16-none+.r16-proj::before,.r16-objcell>.r16-proj:first-child::before{content:none}
+  .r16-res{grid-area:res;align-self:start;padding-top:4px}
+  .r16-detail{padding:2px 16px 16px}
+  .r16-facts{grid-template-columns:1fr;gap:2px}
+  .r16-facts dd+dt{margin-top:10px}
+  .r16-filter-row{flex-direction:column;align-items:stretch}
+  .r16-filter-row .a9-filter-actions{justify-content:stretch}
+  .r16-filter-row .a9-filter-actions .btn{flex:1}
+  .r16-filter-result span{text-align:left}
+  .r16-archive .a10-life-row>div:last-child{width:100%;justify-content:space-between}
+  .r16-archive-none{padding:14px 16px 16px}
+  .r16-log .a9-empty-results{margin:16px;padding:24px 16px}
+}

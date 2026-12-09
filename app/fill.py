@@ -4,7 +4,8 @@ Remplissage grid (screens 28–29) and fill totals.
 Rules:
 * Only respondents of a *current* stage of a *running* campaign see / fill it.
 * once / daily / weekly: one entry per (stage, user, period_key) — enforced here and by a partial unique index.
-  free: unlimited (period_key "free").
+  free: unlimited (period_key "free"). r16: after a frequency change daily <-> once, entries keep their key and are
+  matched to the new frequency's periods at lookup (``matched_key``; never re-keyed).
 * An entry can be edited (and deleted) until its period ends (23:59 Vilnius of the period's last day); afterwards
   the period is closed ("Semaine close", assumption 6). Free-stage entries stay editable while the stage is
   current (the open-ended legacy journal: always — the pre-round-5 behaviour).
@@ -16,6 +17,7 @@ Rules:
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -25,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
-from . import campaigns as C
+from . import audit, campaigns as C
 from . import lists
 from . import periods as P
 from . import qstore
@@ -34,6 +36,8 @@ from .questions import date_question
 from .offdays import CalendarCache, OffCalendar, calendar_for, period_optional
 from .roles import PARENT, READ_ROLES, RESPONDENT_ROLES, STUDENT, TEACHER, norm
 from .views import to_local
+
+log = logging.getLogger(__name__)
 
 # Period / card states
 FREE_STATE = "free"            # free stage: unlimited entries
@@ -91,9 +95,57 @@ def user_for_email(db: Session, email: str) -> User | None:
     return db.scalars(select(User).where(func.lower(User.email) == norm(email)).order_by(User.id)).first()
 
 
+def _daily_key_day(key: str | None) -> date | None:
+    """The day of a daily period key ``YYYY-MM-DD``; None for once / weekly / free / custom keys."""
+    if not key or len(key) != 10:
+        return None
+    try:
+        return date.fromisoformat(key)
+    except ValueError:
+        return None
+
+
+def matched_key(st: Stage, entry: Entry, sd: "C.StageDates | None" = None) -> str | None:
+    """r16 (frequency changed after answers, owner decision 09.12): the period key of the stage's *current* frequency that
+    an entry stored under the other frequency answers; None when the entry's own key already fits or nothing
+    matches. Entries are never re-keyed: the match is made where periods are looked up, so changing the frequency
+    back restores the original reading and the stored rows (key, content) stay untouched.
+
+    * daily -> once: a daily entry whose day lies inside the once window (stage start..end) answers the once
+      period (``period_entry`` picks the latest such entry);
+    * once -> daily: the once entry answers the daily period of its own day (``observed_on``)."""
+    if st.periodicity == P.ONCE:
+        day = _daily_key_day(entry.period_key)
+        if day is None:
+            return None
+        sd = sd or C.stage_dates(st)
+        if sd.start <= day and (sd.end is None or day <= sd.end):
+            return P.ONCE_KEY
+        return None
+    if st.periodicity == P.DAILY and entry.period_key == P.ONCE_KEY and entry.observed_on is not None:
+        return entry.observed_on.isoformat()
+    return None
+
+
 def period_entry(db: Session, stage_id: int, user_id: int, key: str) -> Entry | None:
-    return db.scalar(select(Entry).where(Entry.stage_id == stage_id, Entry.user_id == user_id,
-                                         Entry.period_key == key))
+    exact = db.scalar(select(Entry).where(Entry.stage_id == stage_id, Entry.user_id == user_id,
+                                          Entry.period_key == key))
+    if exact is not None:
+        return exact
+    st = db.get(Stage, stage_id)
+    if st is None or st.periodicity not in (P.ONCE, P.DAILY):
+        return None
+    if st.periodicity == P.ONCE and key != P.ONCE_KEY or st.periodicity == P.DAILY and _daily_key_day(key) is None:
+        return None
+    other = (Entry.period_key != P.ONCE_KEY) if st.periodicity == P.ONCE else (Entry.period_key == P.ONCE_KEY)
+    candidates = db.scalars(select(Entry).where(Entry.stage_id == stage_id, Entry.user_id == user_id, other)
+                            .order_by(Entry.created_at.desc(), Entry.id.desc())).all()
+    sd = C.stage_dates(st)
+    found = next((entry for entry in candidates if matched_key(st, entry, sd) == key), None)
+    if found is not None:
+        log.info("r16 frequency match: stage %s (%s) period %s answered by entry %s stored as %s",
+                 stage_id, st.periodicity, key, found.id, found.period_key)
+    return found
 
 
 def _next_period_start(sd: C.StageDates, after: date) -> date | None:
@@ -336,10 +388,11 @@ def fill_overview(db: Session, email: str, role: str, today: date, tz: ZoneInfo)
                           "action": None, "open_count": sum(r["state"] != "no_lesson" for r in rows)})
             continue
         action = "new_entry" if st.periodicity == P.FREE else "fill"
-        if ps.state == DUE:
-            open_count += 1
+        # r16: "Today (N)" counts what Today shows as due; an optional period (holidays / absence) is not due.
+        due = ps.state == DUE and not ps.optional
+        open_count += int(due)
         cards.append({**common, "kind": st.periodicity, "stage": st, "dates": ps.dates, "rows": [],
-                      "state": ps, "action": action, "open_count": 1 if ps.state == DUE else 0})
+                      "state": ps, "action": action, "open_count": int(due)})
     # Actionable custom days precede ordinary questionnaires; a free journal
     # is always last.  Dates remain the stable order inside each kind.
     kind_rank = {S.CUSTOM: 0, P.FREE: 2}
@@ -476,6 +529,10 @@ def create_entry(db: Session, sd: C.StageDates, user_id: int, email: str, role: 
                   author_role=role if role in (STUDENT, PARENT) else TEACHER)
     db.add(entry)
     try:
+        db.flush()
+        audit.record(db, "answer.submitted", actor_email=email, object_type="answer", object_id=entry.id,
+                     object_label=C.tr(sd.stage.name, "en"), project_id=sd.stage.campaign_id,
+                     meta={"questionnaire_id": sd.stage.id, "period_key": entry.period_key})
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -515,6 +572,10 @@ def create_custom_entry(db: Session, sd: C.StageDates, user_id: int, email: str,
                   author_role=role if role in (STUDENT, PARENT) else TEACHER)
     db.add(entry)
     try:
+        db.flush()
+        audit.record(db, "answer.submitted", actor_email=email, object_type="answer", object_id=entry.id,
+                     object_label=C.tr(sd.stage.name, "en"), project_id=sd.stage.campaign_id,
+                     meta={"questionnaire_id": sd.stage.id, "period_key": entry.period_key})
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -565,6 +626,10 @@ def create_weekly_entry(db: Session, sd: C.StageDates, user_id: int, email: str,
                   author_role=role if role in (STUDENT, PARENT) else TEACHER)
     db.add(entry)
     try:
+        db.flush()
+        audit.record(db, "answer.submitted", actor_email=email, object_type="answer", object_id=entry.id,
+                     object_label=C.tr(st.name, "en"), project_id=st.campaign_id,
+                     meta={"questionnaire_id": st.id, "period_key": entry.period_key})
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -586,7 +651,8 @@ def entry_period(entry: Entry) -> tuple[C.StageDates | None, P.Period | None]:
             return sd, None
         _scope, start, end = parsed
         return sd, P.Period(entry.period_key, start, end)
-    return sd, P.period_by_key(sd.start, sd.end, sd.stage.periodicity, sd.stage.school_days_only, entry.period_key)
+    key = matched_key(sd.stage, entry, sd) or entry.period_key      # r16: answered before a frequency change
+    return sd, P.period_by_key(sd.start, sd.end, sd.stage.periodicity, sd.stage.school_days_only, key)
 
 
 def _stage(entry: Entry) -> Stage:
@@ -654,6 +720,10 @@ def update_entry(db: Session, entry: Entry, answers: dict, now_utc: datetime, tz
             entry.stage is None or (entry.stage.periodicity != P.CUSTOM and not r12_weekly)):
         entry.observed_on = _observed_on(questions, entry.answers, entry.observed_on
                                          or to_local(entry.created_at, tz).date())
+    audit.record(db, "answer.edited", actor_email=entry.user.email, object_type="answer", object_id=entry.id,
+                 object_label=C.tr(entry.stage.name, "en") if entry.stage else None,
+                 project_id=entry.stage.campaign_id if entry.stage else None,
+                 meta={"questionnaire_id": entry.stage_id, "period_key": entry.period_key})
     db.commit()
 
 
@@ -756,8 +826,18 @@ def cell_state(filled: bool, p: P.Period, today: date) -> str:
 
 def stage_entries_by_period(db: Session, stage_id: int) -> dict[tuple[int, str], Entry]:
     out = {}
-    for e in db.scalars(select(Entry).where(Entry.stage_id == stage_id).order_by(Entry.created_at)).all():
+    entries = db.scalars(select(Entry).where(Entry.stage_id == stage_id).order_by(Entry.created_at, Entry.id)).all()
+    for e in entries:
         out.setdefault((e.user_id, e.period_key), e)
+    st = db.get(Stage, stage_id)
+    if st is not None and st.periodicity in (P.ONCE, P.DAILY):
+        # r16: entries stored under the frequency before a change answer the matching period (see matched_key);
+        # an exact entry wins, then the latest matching one (same rule as period_entry).
+        sd = C.stage_dates(st)
+        for e in reversed(entries):
+            key = matched_key(st, e, sd)
+            if key is not None:
+                out.setdefault((e.user_id, key), e)
     return out
 
 
@@ -1016,5 +1096,5 @@ def campaign_fills(db: Session, campaign: Campaign, tz: ZoneInfo) -> dict[tuple[
     rows = db.execute(select(Entry, User.email).join(User, Entry.user_id == User.id)
                       .where(Entry.stage_id.in_(sids)).order_by(Entry.created_at)).all()
     for e, email in rows:
-        out.setdefault((norm(email), e.stage_id, e.period_key), to_local(e.created_at, tz))
+        out.setdefault((norm(email), e.stage_id, matched_key(e.stage, e) or e.period_key), to_local(e.created_at, tz))
     return out

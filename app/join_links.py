@@ -16,7 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import access, campaigns, datefmt, lists, mailer, member_mails, project_mails
+from . import access, audit, campaigns, datefmt, lists, mailer, member_mails, project_mails
 from .db import (AccountPref, Campaign, InvitationLink, PendingJoin, ProjectMember,
                  ProjectTeacherSubject, User, utcnow)
 from .i18n import LANG_CODES, request_lang
@@ -189,6 +189,10 @@ def apply_pending(app, db: Session, account: Account, *, login_only: bool = Fals
             user.name = name
         pending.applied_at = utcnow()
         db.flush()
+        audit.record(db, "access.invitation_joined", actor_email=account.email,
+                     object_type="member", object_id=account.email, object_label=name,
+                     project_id=project.id, changes={"role": [None, link.role]},
+                     meta={"invitation_link_id": link.id})
         _notify_admins(app, db, link, pending, name, subjects)
         handled_projects.add(project.id)
         applied += 1

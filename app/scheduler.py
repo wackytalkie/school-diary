@@ -43,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import campaigns as C
+from . import audit, campaigns as C
 from . import mailer
 from . import periods as P
 from . import schedules as S
@@ -938,6 +938,7 @@ def run_due(db: Session, now: datetime, env: SchedEnv) -> list[dict]:
     except Exception:
         log.exception("scheduler: planning failed")
         db.rollback()
+        _record_mail_run(db, now, planned=0, results=results, result="error")
         return results
     for pm in planned:
         subject = ""
@@ -976,7 +977,43 @@ def run_due(db: Session, now: datetime, env: SchedEnv) -> list[dict]:
             db.rollback()
         results.append({"kind": pm.kind, "email": pm.email, "ok": ok, "error": err, "markers": pm.markers,
                         "subject": subject})
+    # r16 w6 (review 5): one event per run that attempted a mail; an idle tick (nothing due) records nothing.
+    if results:
+        _record_mail_run(db, now, planned=len(planned), results=results)
+    else:
+        log.debug("scheduler: tick with %d planned, nothing attempted: no activity-log event", len(planned))
     return results
+
+
+def _is_reserved_skip(error: str | None) -> bool:
+    """The mailer's deliberate refusal of a reserved test domain (``mailer.reserved_recipient_error``)."""
+    return str(error or "").startswith(mailer.RESERVED_DOMAIN)
+
+
+def _record_mail_run(db: Session, now: datetime, *, planned: int, results: list[dict], result: str = "ok") -> None:
+    """The run's activity-log event; a failure here is logged and never affects the mails already sent.
+
+    v9.16.1: a mail the mailer refused on purpose (reserved test domain, ``mailer.RESERVED_DOMAIN``) counts as
+    "skipped", not "failed"; a run with at least one real failure is recorded with result "error"."""
+    by_kind: dict[str, int] = {}
+    for row in results:
+        by_kind[row["kind"]] = by_kind.get(row["kind"], 0) + 1
+    sent = sum(1 for row in results if row["ok"])
+    skipped = sum(1 for row in results if not row["ok"] and _is_reserved_skip(row.get("error")))
+    failed = len(results) - sent - skipped
+    if failed:
+        result = "error"
+    log.info("scheduler: mail run planned=%d attempted=%d sent=%d skipped=%d failed=%d result=%s",
+             planned, len(results), sent, skipped, failed, result)
+    try:
+        audit.record(db, "system.mail_run", actor_kind="system", object_type="scheduler", result=result,
+                     meta={"planned": planned, "attempted": len(results), "sent": sent, "skipped": skipped,
+                           "failed": failed, "by_kind": by_kind},
+                     occurred_at=now)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        log.exception("scheduler: activity-log event of the run not recorded")
+        db.rollback()
 
 
 # --------------------------------------------------------------------------- loop

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import flash
-from . import access, auth, campaigns, member_mails, charts7, datefmt, lifecycle10, fill as fill_service, holidays, invites5, join_links, lifecycle13, lists, projects, qstore, roles
+from . import access, audit, auth, campaigns, member_mails, charts7, datefmt, lifecycle10, fill as fill_service, holidays, invites5, join_links, lifecycle13, lists, projects, qstore, roles
 from .core9 import (member_capabilities, project_dates, project_launch_readiness,
                     validate_project_dates)
 from .db import (Absence, Campaign, CampaignReader, Entry, HolidaySeries, InvitationLink, ListItem,
@@ -1117,6 +1117,8 @@ def project_delete(request: Request, cid: int, user=Depends(require_user), form:
                       _delete_context(request, db, project, typed=typed, error="r9a.del.confirm_error"), 422)
     name = pname(project, request)
     lifecycle10.delete_draft_project(db, project, request.app.state.auth)
+    audit.record(db, "project.deleted", actor_email=user.email, object_type="project",
+                 object_id=cid, object_label=name, project_id=cid)
     db.commit()
     request.session["r10_notice"] = {"kind": "deleted", "name": name}
     return request.app.state.ctx.redirect("/admin/projects")
@@ -1132,6 +1134,8 @@ def project_archive(request: Request, cid: int, user=Depends(require_user), form
             return request.app.state.ctx.redirect(
                 f"/admin/projects/{cid}/settings?archive_error=1#section-lifecycle")
         lifecycle10.archive(db, project, user.email)
+        audit.record(db, "project.archived", actor_email=user.email, object_type="project",
+                     object_id=project.id, object_label=pname(project, request), project_id=project.id)
         db.commit()
     request.session["r10_notice"] = {"kind": "archived", "name": pname(project, request), "id": project.id}
     return request.app.state.ctx.redirect("/admin/projects")
@@ -1142,6 +1146,8 @@ def project_restore(request: Request, cid: int, user=Depends(require_user), form
                     db: Session = Depends(get_db)):
     project = require_project(request, db, cid, user)
     lifecycle10.restore(db, project)
+    audit.record(db, "project.restored", actor_email=user.email, object_type="project",
+                 object_id=project.id, object_label=pname(project, request), project_id=project.id)
     db.commit()
     nxt = first(form, "next")
     if nxt == "undo":                     # Undo in the "moved to Archived" notice: back to the list, no new notice

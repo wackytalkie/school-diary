@@ -1,0 +1,4 @@
+{
+  "r9r17a.privacy.audit_h": "Veiklos žurnalas",
+  "r9r17a.privacy.audit": "Veiklos žurnale registruojama, kas atliko svarbius pakeitimus, prisijungė ar eksportavo duomenis. IP adresas registruojamas tik bandant prisijungti. Įvykiai programoje saugomi 12 mėnesių, o vėliau perkeliami į nuolat saugomą apsaugotą archyvą. Savininkas gali matyti visą žurnalą, o projektų administratoriai – tik jų administruojamų projektų įvykius."
+}

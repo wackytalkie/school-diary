@@ -1,0 +1,4 @@
+{
+  "r9r17w.frequency.change_after_answers": "This questionnaire already has answers. They stay as they are. The frequency can now only switch between Once and Daily, and the answers keep counting: a once questionnaire takes the latest daily answer within its dates, and a daily one counts the once answer on its day.",
+  "r9r17w.frequency.locked_ended": "The frequency cannot change: the questionnaire or its project has ended."
+}

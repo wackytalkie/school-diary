@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import flash
-from . import access, auth, campaigns as C, core9, datefmt, fill as F, lifecycle13, lists, mailer, projects, qstore, scheduler
+from . import access, audit, auth, campaigns as C, core9, datefmt, fill as F, lifecycle13, lists, mailer, projects, qstore, scheduler
 from . import periods as P
 from . import schedules as S
 from . import weekly
@@ -898,6 +898,25 @@ def _ordinary_card(request: Request, db: Session, raw: dict, user, lang: str, t)
     return _weekly_card(request, db, raw, user, card, choice, rows, lang, t) if week is not None else card
 
 
+def day_part(hour: int) -> str:
+    """r16 greeting: 05:00-11:59 morning, 12:00-17:59 afternoon, 18:00-04:59 evening (local hour)."""
+    if 5 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 18:
+        return "afternoon"
+    return "evening"
+
+
+def _due_sentence(t, lang: str, role: str, due: int, done: int) -> str:
+    """r16: the sentence under the parent / student greeting counts the cards shown as due (it was fixed text)."""
+    prefix = f"r9r17t.{'student' if role == STUDENT else 'parent'}."
+    if due == 0:
+        return t(prefix + ("all_done" if done else "none"))
+    if due == 1:
+        return t(prefix + "single")
+    return _plural(t, lang, prefix + "due", due)
+
+
 def _today_model(request: Request, db: Session, user) -> dict[str, Any]:
     lang, t = _lang(request)
     today = _ctx(request).today()
@@ -1029,8 +1048,12 @@ def _today_model(request: Request, db: Session, user) -> dict[str, Any]:
     readable = [m for m in access.memberships(db, user.email) if m.role in RESPONDENT_ROLES and
                 (requested is None or m.project_id == requested) and
                 core9.member_capabilities(m.project_id, user.email, db)["submissions"]]
+    local_now = to_local(_ctx(request).now(), _ctx(request).settings.tz)
     return {"groups": groups, "today": today, "today_text": _day_text(today, t, with_year=True),
             "done": done, "total": total, "percent": round(100 * done / total) if total else 100,
+            # r16: greeting by the time of day in the app's zone; the sentence counts the cards shown as due
+            "greeting_key": f"r9r17t.hello.{day_part(local_now.hour)}",
+            "due_text": _due_sentence(t, lang, user.answer_role, total - done, done),
             "project_id": selected_id, "week": week, "coming": coming, "recent": recent,
             "recent_text": ("" if recent is None else recent.weekly["label"]
                             if recent.weekly and recent.weekly["scope"] == weekly.SCOPE_WEEK
@@ -1901,7 +1924,9 @@ def reader_entries_csv(request: Request, user=Depends(_reader), db: Session = De
                      t("r9r.csv.question"), t("r9r.csv.answer")]
                     + ([t("wk.label.csv_type"), t("wk.label.csv_start"), t("wk.label.csv_end"), t("wk.label.late")]
                        if with_periods else []))
+    exported = 0
     for view in model["all_views"]:   # the export covers every filtered submission, not one page
+        exported += 1
         period = [""] * 4 if with_periods else []
         if view.weekly:
             late = ("" if view.entry.user_id == user.id else
@@ -1912,5 +1937,11 @@ def reader_entries_csv(request: Request, user=Depends(_reader), db: Session = De
             if item["kind"] == "answer":
                 writer.writerow([view.day.isoformat(), view.stage_title, view.author.name,
                                  item["label"], item["value"]] + period)
+    # r16 w6 (review 8): data leaving the app is logged; rows = submissions exported, project = the one the
+    # reader model resolved (and access-checked) for this request.
+    audit.record_export(db, "data.export_csv", actor_email=user.email, what="submissions", fmt="CSV",
+                        rows=exported, filter_text=audit.export_filter(dict(request.query_params)),
+                        project_id=model["project_id"])
+    db.commit()
     return Response(output.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="submissions.csv"'})

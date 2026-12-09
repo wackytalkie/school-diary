@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import flash
-from . import access, campaigns as C, charts7 as D, holidays as H, lists as L, mailer
+from . import access, audit, campaigns as C, charts7 as D, holidays as H, lists as L, mailer
 from . import member_mails, ownership, project_mails, projects, users
 from .db import (Absence, Campaign, NotifyLog, ProjectMember,
                  ProjectNotifyRecipient, Stage, StageRespondent, Student)
@@ -606,6 +606,10 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
                     lang=acc.lang or "fr", project_count=len(result["project_ids"]))
                 try: ctx.send_mail(settings, msg)
                 except Exception: pass
+            audit.record(db, "access.owner_transferred", actor_email=user.email, object_type="account",
+                         object_id=result["new_owner"], object_label=result["new_owner"],
+                         changes={"owner": [result["old_owner"], result["new_owner"]]},
+                         meta={"kept_admin": result["kept_admin"]})
             db.commit()
         except (ownership.OwnerTransferError, ValueError) as exc:
             db.rollback()

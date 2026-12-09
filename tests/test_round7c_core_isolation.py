@@ -40,6 +40,9 @@ OWNER = "owner"      # global data (accounts, settings, holidays, lists): owner 
                      # project admin
 
 ISOLATION_RULES = {
+    "GET /admin/activity": MANAGED,
+    "GET /admin/activity.csv": MANAGED,
+    "GET /admin/activity/archive": OWNER,
     # ---- app.routes_admin9
     "GET /admin/stages/{sid}/questions/new": PROJECT,
     "POST /admin/stages/{sid}/questions": PROJECT,
@@ -379,7 +382,7 @@ def _b_scoped_world(db):
 
     emails = {
         "admin": "admin.a@school.demo.edu", "teacher": "teacher.a@school.demo.edu",
-        "reader": "reader.a@school.demo.edu", "parent": "parent.a@gmail.com",
+        "reader": "reader.a@school.demo.edu", "parent": "parent.a@example.org",
         "none": "none@school.demo.edu", "b_member": "member.b@school.demo.edu",
     }
     for key, email in emails.items():
@@ -463,10 +466,22 @@ def _send(client, method: str, path: str, token: str):
     return client.post(path, data={"csrf_token": token}, follow_redirects=False)
 
 
+def _audit_max(app) -> int:
+    with app.state.sessionmaker.kw["bind"].connect() as conn:
+        return int(conn.execute(text("SELECT COALESCE(MAX(id), 0) FROM audit_events")).scalar())
+
+
+def _audit_results_since(app, since: int) -> list[str]:
+    with app.state.sessionmaker.kw["bind"].connect() as conn:
+        return [row[0] for row in conn.execute(
+            text("SELECT result FROM audit_events WHERE id > :since ORDER BY id"), {"since": since})]
+
+
 def _probe(app, client, who, route, path, token, marker) -> list[tuple]:
     """Refused = 403/404, or a redirect that changed nothing (a form error sent back to the
     caller's own page); never B's data in the body or in the redirect target."""
     before = _fingerprint(app) if route.method == "POST" else None
+    audit_since = _audit_max(app) if route.method == "POST" else 0
     response = _send(client, route.method, path, token)
     location = response.headers.get("location") or ""
     leaked = marker in response.text or marker in location
@@ -474,6 +489,13 @@ def _probe(app, client, who, route, path, token, marker) -> list[tuple]:
     if before is not None:
         after = _fingerprint(app)
         changed = sorted(table for table in after if after[table] != before.get(table))
+        # Round 16: a refused action is itself recorded in the activity log; those new rows are the only write
+        # allowed, earlier rows stay untouched, and every new row's result column must be "denied".
+        if "audit_events" in changed:
+            results = _audit_results_since(app, audit_since)
+            kept = set(before.get("audit_events", [])) <= set(after["audit_events"])
+            if results and kept and all(result == "denied" for result in results):
+                changed.remove("audit_events")
     refused = response.status_code in (403, 404) or (response.status_code == 303 and not changed)
     if refused and not leaked and not changed:
         return []
@@ -519,10 +541,31 @@ def test_every_b_scoped_identifier_route_rejects_all_nonowners(app, new_client, 
     assert not failures, "\n".join(map(str, failures))
 
 
+def test_anonymous_posts_never_write_the_activity_log(app, new_client, db):
+    """Round 16 (review 3, 13): every served POST, sent without a session and with a forged ?project= / project
+    field, leaves the activity log untouched (only a failed sign-in may be recorded without a session, and these
+    posts carry no address to sign in with)."""
+    _marker, _emails, _project_a, project_b, values, overrides = _b_scoped_world(db)
+    posts = [route for route in route_inventory(app).served if route.method == "POST"]
+    assert posts
+    missing = {name for route in posts for name in _params(route.path)} - set(values)
+    probe_values = {**values, **{name: "probe" for name in missing}}
+    client = new_client()
+    since = _audit_max(app)
+    statuses: dict[int, int] = {}
+    for route in posts:
+        path = _concrete(route.path, probe_values, overrides)
+        response = client.post(f"{path}?project={project_b.id}", data={"project": str(project_b.id)},
+                               follow_redirects=False)
+        statuses[response.status_code] = statuses.get(response.status_code, 0) + 1
+    assert sum(statuses.values()) == len(posts) and 500 not in statuses, statuses
+    assert _audit_results_since(app, since) == []
+
+
 def test_parent_absence_routes_never_fall_back_to_all_students(app, new_client, login, db):
     app.state.clock = lambda: datetime(2027, 1, 14, 9)
-    parent = "parent.scope@gmail.com"
-    outsider = "other.parent@gmail.com"
+    parent = "parent.scope@example.org"
+    outsider = "other.parent@example.org"
     account(db, parent, "Parent Scope", role="parent")
     account(db, outsider, "Other Parent", role="parent")
     own_student = Student(name="Own Child", class_label="5e")
@@ -564,7 +607,7 @@ def test_parent_absence_routes_never_fall_back_to_all_students(app, new_client, 
 
 
 def test_absence_creator_uses_the_same_anonymity_policy_as_answers(new_client, login, db):
-    parent, teacher = "parent.creator@gmail.com", "anonymous.creator@school.demo.edu"
+    parent, teacher = "parent.creator@example.org", "anonymous.creator@school.demo.edu"
     account(db, parent, "Parent Creator", role="parent")
     account(db, teacher, "Secret Teacher")
     from app.roles import set_prefs

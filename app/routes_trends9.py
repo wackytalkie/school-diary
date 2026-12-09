@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import flash
-from . import access, auth, campaigns as C, charts7 as D, datefmt, trends10 as T10
+from . import access, audit, auth, campaigns as C, charts7 as D, datefmt, trends10 as T10
 from .db import Campaign, QuestionCategory, QuestionGroup, SavedChartView
 from .i18n import request_lang
 from .qorder import question_sort_key
@@ -1299,8 +1299,14 @@ def trends_csv(request: Request, cid: int, user=Depends(_user), db: Session = De
     is_admin = access.can_manage_project(db, cid, user.email)
     project = _project(request, db, user, cid, admin=is_admin)
     model = _view_model(request, db, project, user, admin=is_admin, paginate=False)["dyn"]
+    rows = D.csv_rows(model)
     stream = io.StringIO(newline="")
-    csv.writer(stream).writerows(D.csv_rows(model))
+    csv.writer(stream).writerows(rows)
+    # r16 w6: the export records itself (rows without the header line, the view's query as the filter)
+    audit.record_export(db, "data.export_csv", actor_email=user.email, what="trends", fmt="CSV",
+                        rows=max(0, len(rows) - 1), filter_text=audit.export_filter(dict(request.query_params)),
+                        project_id=project.id)
+    db.commit()
     return Response(stream.getvalue(), media_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": f'attachment; filename="trends-{cid}.csv"'})
 

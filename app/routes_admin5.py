@@ -25,6 +25,7 @@ from baltcore_auth.mail import plural_form, ttl_text
 from . import flash
 from . import auth as diary_auth
 from . import access
+from . import audit
 from . import campaigns as C
 from . import charts as CH
 from . import fill as F
@@ -1220,16 +1221,27 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
     def export_name(ext: str) -> str:
         return f"student-support-diary-{datetime.now(tz).strftime('%Y%m%d-%H%M')}.{ext}"
 
+    def record_export(request: Request, db: Session, user, action: str, fmt: str, rows: list) -> None:
+        """r16 w6: the export's activity-log event, with its row count and filter (project only when the
+        request named one that export_rows has just checked the admin manages)."""
+        project = as_id(request.query_params.get("project"), MAX)
+        audit.record_export(db, action, actor_email=user.email, what="submissions", fmt=fmt, rows=len(rows),
+                            filter_text=audit.export_filter(dict(request.query_params)), project_id=project)
+        db.commit()
+
     @app.get("/admin/export.csv")
     def export_csv(request: Request, user=Depends(require_admin), db: Session = Depends(get_db)):
         rows = export_rows(request, db, user)
-        return Response(build_csv(rows, qstore.load_all(db), tz), media_type="text/csv; charset=utf-8",
+        body = build_csv(rows, qstore.load_all(db), tz)
+        record_export(request, db, user, "data.export_csv", "CSV", rows)
+        return Response(body, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{export_name("csv")}"'})
 
     @app.get("/admin/export.xlsx")
     def export_xlsx(request: Request, user=Depends(require_admin), db: Session = Depends(get_db)):
         rows = export_rows(request, db, user)
         data = build_xlsx(rows, qstore.load_all(db), tz, ctx.translations.translator("fr"))
+        record_export(request, db, user, "data.export_xlsx", "XLSX", rows)
         return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="{export_name("xlsx")}"'})
 
@@ -1429,11 +1441,15 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             if settings.allowed_domain and not acc.email.lower().endswith("@" + settings.allowed_domain) \
                     and not getattr(acc, "domain_exempt", False):
                 auth_service.set_domain_exempt(db, acc.id, True)
+            audit.record(db, "access.administrator_added", actor_email=user.email, object_type="account",
+                         object_id=acc.id, object_label=acc.email,
+                         changes={"administrator": [False, True]})
             db.commit()
             return ctx.redirect("/admin/teachers")
         if role not in R.ROLES:
             return role_page(request, db, acc, None, error="error.invalid", status=422)
-        if role == R.get_role(db, acc.email, settings):
+        old_role = R.get_role(db, acc.email, settings)
+        if role == old_role:
             return ctx.redirect("/admin/teachers")
         derr = R.role_domain_error(acc.email, role, settings)
         if derr:      # R6.1: teachers and the student stay inside ALLOWED_DOMAIN
@@ -1441,6 +1457,8 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
         if first(form, "confirm") != "1":       # never change without the warning step
             return role_page(request, db, acc, role, status=422)
         R.set_role(db, acc.email, role, settings)
+        audit.record(db, "access.role_changed", actor_email=user.email, object_type="account",
+                     object_id=acc.id, object_label=acc.email, changes={"role": [old_role, role]})
         db.commit()
         return ctx.redirect("/admin/teachers")
 
@@ -1502,6 +1520,9 @@ def register(app: FastAPI, ctx: RouteContext) -> None:
             raise ctx.NotFound()
         acc, _prev = removal_target(db, account_id)
         A.remove_admin(db, acc.email, user.email, settings)
+        audit.record(db, "access.administrator_removed", actor_email=user.email, object_type="account",
+                     object_id=acc.id, object_label=acc.email,
+                     changes={"administrator": [True, False]})
         db.commit()
         return ctx.redirect("/admin/teachers")
 

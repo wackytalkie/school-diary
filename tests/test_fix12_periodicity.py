@@ -71,7 +71,8 @@ def test_started_unanswered_stage_keeps_frequency_and_start_editable(admin, worl
     respondents = admin.get(f"/admin/stages/{stage.id}?section=respondents")
     assert respondents.status_code == 200
     assert 'name="periodicity" value="daily" checked disabled' not in respondents.text
-    assert "You can change this until the first answer arrives." in respondents.text
+    # r16: the frequency no longer locks on the first answer, so no "until the first answer" hint for it
+    assert "The frequency cannot change" not in respondents.text
 
     moved = date(2026, 12, 21)
     changed = _legacy_update(admin, stage, periodicity="weekly", start=moved)
@@ -88,6 +89,8 @@ def test_started_unanswered_stage_keeps_frequency_and_start_editable(admin, worl
 
 
 def test_first_answer_locks_frequency_and_start_and_forged_posts_are_ignored(admin, world, db):
+    """r16 (owner decision 09.12, review 9): after the first answer a weekly questionnaire keeps its frequency (only
+    daily <-> once may still change); a forged editor POST is refused, the legacy settings form ignores it."""
     stage = world["s2"]
     admin.cookies.set("lang", "en")
     original_start = stage.start_date
@@ -101,7 +104,8 @@ def test_first_answer_locks_frequency_and_start_and_forged_posts_are_ignored(adm
     assert f'name="start_date" value="{effective_start.isoformat()}" disabled' in schedule.text
     assert "The start date cannot change: the questionnaire already has answers." in schedule.text
 
-    assert _save_frequency(admin, stage, "daily", [SAM, JORDAN]).status_code == 303
+    refused = _save_frequency(admin, stage, "daily", [SAM, JORDAN])
+    assert refused.status_code == 422 and 'id="err-periodicity"' in refused.text
     assert _save_dates(admin, stage, date(2026, 12, 22)).status_code == 303
     assert _legacy_update(admin, stage, periodicity="once", start=date(2026, 12, 23)).status_code == 303
     db.expire_all()

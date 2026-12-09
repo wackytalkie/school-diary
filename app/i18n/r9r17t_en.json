@@ -1,0 +1,17 @@
+{
+  "r9r17t.hello.morning": "Good morning, {name}",
+  "r9r17t.hello.afternoon": "Good afternoon, {name}",
+  "r9r17t.hello.evening": "Good evening, {name}",
+  "r9r17t.parent.none": "Nothing is due today.",
+  "r9r17t.parent.all_done": "Everything for today is done. Thank you!",
+  "r9r17t.parent.single": "One short task is due today.",
+  "r9r17t.parent.due_one": "{n} short task is due today.",
+  "r9r17t.parent.due_few": "{n} short tasks are due today.",
+  "r9r17t.parent.due_many": "{n} short tasks are due today.",
+  "r9r17t.student.none": "Nothing to fill in today.",
+  "r9r17t.student.all_done": "All done for today. Thank you!",
+  "r9r17t.student.single": "One check-in is ready for you today.",
+  "r9r17t.student.due_one": "{n} check-in is ready for you today.",
+  "r9r17t.student.due_few": "{n} check-ins are ready for you today.",
+  "r9r17t.student.due_many": "{n} check-ins are ready for you today."
+}

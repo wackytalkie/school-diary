@@ -8,6 +8,7 @@ JavaScript.
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
@@ -34,6 +35,8 @@ from . import datefmt
 from .offdays import calendar_for
 from .questions import CHART_TYPES, display_value
 from .roles import PARENT, STUDENT, TEACHER, norm
+
+_log = logging.getLogger(__name__)
 
 MAX_SLOTS = 400
 MAX_FILTER_VALUES = 64
@@ -1923,6 +1926,15 @@ def completion_units(db: Session, project: Campaign, window: Window, tz,
         func.lower(User.email).in_(emails))).all()} if emails else {}
     entries = list(db.scalars(select(Entry).where(Entry.stage_id.in_(stage_ids))).all())
     filled = {(entry.stage_id, entry.user_id, entry.period_key) for entry in entries}
+    # r16: an entry stored before a daily <-> once change answers the matching period, as on Today and in the
+    # completion grid (fill.matched_key); stored keys are never rewritten.
+    stage_by_id = {stage.id: stage for stage in stages}
+    cross = {(entry.stage_id, entry.user_id, key) for entry in entries
+             if (key := F.matched_key(stage_by_id[entry.stage_id], entry)) is not None}
+    if cross:
+        _log.info("r16 frequency match: completion counts %d period(s) answered under the previous frequency",
+                  len(cross - filled))
+    filled |= cross
     assigned = {(norm(row.email), row.subject_id) for row in db.scalars(
         select(ProjectTeacherSubject).where(ProjectTeacherSubject.project_id == project.id)).all()}
     custom_ids = {stage.id for stage in stages if stage.periodicity == S.CUSTOM}
@@ -2640,7 +2652,9 @@ def _r8_event_heatmap(db: Session, project: Campaign, query: DynamicsQuery,
         moment = next((q for q in questions if q.stage_id == entry.stage_id and q.type == "moment"), None)
         moment_value = (entry.answers or {}).get(moment.key) if moment else None
         completed.append({"respondent_id": email, "stage_id": entry.stage_id,
-                          "period_key": entry.period_key, "subject_id": entry.subject_id,
+                          # r16: matched across a daily <-> once change, so the period is not also "missed"
+                          "period_key": F.matched_key(stage, entry) or entry.period_key,
+                          "subject_id": entry.subject_id,
                           "entry_id": entry.id,
                           "at": datetime.combine(day, entry.created_at.time()),
                           "event_date": day, "time_of_day": moment_value,

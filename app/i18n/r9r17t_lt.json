@@ -1,0 +1,17 @@
+{
+  "r9r17t.hello.morning": "Labas rytas, {name}",
+  "r9r17t.hello.afternoon": "Laba diena, {name}",
+  "r9r17t.hello.evening": "Labas vakaras, {name}",
+  "r9r17t.parent.none": "Šiandien nieko atlikti nereikia.",
+  "r9r17t.parent.all_done": "Šiandienos užduotys atliktos. Ačiū!",
+  "r9r17t.parent.single": "Šiandien reikia atlikti vieną trumpą užduotį.",
+  "r9r17t.parent.due_one": "Šiandien reikia atlikti {n} trumpą užduotį.",
+  "r9r17t.parent.due_few": "Šiandien reikia atlikti {n} trumpas užduotis.",
+  "r9r17t.parent.due_many": "Šiandien reikia atlikti {n} trumpų užduočių.",
+  "r9r17t.student.none": "Šiandien nieko pildyti nereikia.",
+  "r9r17t.student.all_done": "Šiandien viskas atlikta. Ačiū!",
+  "r9r17t.student.single": "Šiandien tau paruoštas vienas klausimynas.",
+  "r9r17t.student.due_one": "Šiandien tau paruoštas {n} klausimynas.",
+  "r9r17t.student.due_few": "Šiandien tau paruošti {n} klausimynai.",
+  "r9r17t.student.due_many": "Šiandien tau paruošta {n} klausimynų."
+}

@@ -1,0 +1,17 @@
+{
+  "r9r17t.hello.morning": "Bonjour, {name}",
+  "r9r17t.hello.afternoon": "Bonjour, {name}",
+  "r9r17t.hello.evening": "Bonsoir, {name}",
+  "r9r17t.parent.none": "Rien à faire aujourd’hui.",
+  "r9r17t.parent.all_done": "Tout est fait pour aujourd’hui. Merci !",
+  "r9r17t.parent.single": "Une courte tâche est à faire aujourd’hui.",
+  "r9r17t.parent.due_one": "{n} courte tâche est à faire aujourd’hui.",
+  "r9r17t.parent.due_few": "{n} courtes tâches sont à faire aujourd’hui.",
+  "r9r17t.parent.due_many": "{n} courtes tâches sont à faire aujourd’hui.",
+  "r9r17t.student.none": "Rien à remplir aujourd’hui.",
+  "r9r17t.student.all_done": "C’est fini pour aujourd’hui. Merci !",
+  "r9r17t.student.single": "Un questionnaire est prêt pour toi aujourd’hui.",
+  "r9r17t.student.due_one": "{n} questionnaire est prêt pour toi aujourd’hui.",
+  "r9r17t.student.due_few": "{n} questionnaires sont prêts pour toi aujourd’hui.",
+  "r9r17t.student.due_many": "{n} questionnaires sont prêts pour toi aujourd’hui."
+}
